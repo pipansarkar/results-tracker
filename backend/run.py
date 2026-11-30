@@ -1075,6 +1075,12 @@ class Pipeline:
                 except ValueError:
                     pass
             rows.append({"s": sym, **m})
+        try:  # growth metrics + Growth Score (same rows, no extra reads/writes)
+            import growth
+            growth.enrich(rows, companies, {s: (u.get("sector") or (companies.get(s) or {}).get("sector") or "")
+                                            for s, u in self.universe.items()})
+        except Exception as e:
+            log.warning("growth score failed: %s", e)
         old_chunks = self.state.get("screenerChunks", 0)
         n = 0
         for n, i in enumerate(range(0, len(rows), chunk)):
@@ -1779,9 +1785,9 @@ def main() -> None:
             pipe.save_state()
         if not symbols:
             try:  # after summaries, so the day's concall/guidance filters are current
-                first = pipe.state.get("screenerV") != 3 and pipe.budget_ok("screener rebuild", read_limit=READ_SOFT - 5000)
+                first = pipe.state.get("screenerV") != 4 and pipe.budget_ok("screener rebuild", read_limit=READ_SOFT - 5000)
                 pipe.process_screener(force=first)
-                pipe.state["screenerV"] = 3
+                pipe.state["screenerV"] = 4
             except Exception as e:  # ratios must never block results/summaries
                 log.warning("screener failed: %s", e)
         if not symbols:

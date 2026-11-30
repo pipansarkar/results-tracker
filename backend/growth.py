@@ -1,0 +1,166 @@
+"""Growth signals: extra metrics plus a 0-100 Growth Score per company.
+
+Rule-based and transparent (no AI): each of six pillars averages a few
+banded inputs (0-100), and the score is their weighted average. It is a
+summary of facts, not a prediction or a recommendation.
+
+Row keys added to screener rows (all optional):
+  r3 / p3  sales / profit CAGR %, over cy years (3, else 2)
+  cs / cn  quarters with YoY profit growth / quarters checked (last 8)
+  ac       sales growth acceleration: latest-quarter YoY minus TTM YoY (pp)
+  mt       EBITDA margin change, TTM vs the previous TTM (pp)
+  ol       operating leverage: TTM profit growth / TTM sales growth
+  ph / ih  1-year change in promoter / FII+DII holding (pp); pl pledge %
+  fpeg     P/E divided by management's guided profit growth
+  sg / sp  sector median TTM sales / profit growth %
+  gs, gx   Growth Score and its six pillar scores
+"""
+from __future__ import annotations
+
+from datetime import date
+from statistics import median
+from typing import Dict, List, Optional
+
+from metrics import _pct, _r, _ttm
+
+PILLARS = ("momentum", "quality", "outlook", "track", "sector", "ownership")
+WEIGHTS = (25, 15, 20, 15, 15, 10)
+STALE_CALL_DAYS = 200
+MIN_SECTOR = 5
+
+
+def _band(v: Optional[float], lo: float, hi: float) -> Optional[float]:
+    """0 at or below lo, 100 at or above hi, linear between (lo > hi inverts)."""
+    if v is None:
+        return None
+    return max(0.0, min(100.0, (v - lo) / (hi - lo) * 100))
+
+
+def _avg(vals) -> Optional[int]:
+    vals = [v for v in vals if v is not None]
+    return round(sum(vals) / len(vals)) if vals else None
+
+
+def _cagr(now: Optional[float], before: Optional[float], years: int) -> Optional[float]:
+    if now is None or before is None or before <= 0 or now <= 0:
+        return None
+    return ((now / before) ** (1 / years) - 1) * 100
+
+
+def company_metrics(quarters: List[Dict], holding: Optional[List[Dict]], row: Dict) -> Dict:
+    """New per-company metrics from stored quarters (newest first) and holding history."""
+    out: Dict = {}
+    if quarters:
+        for years in (3, 2):
+            rev0, rev1 = _ttm(quarters, "revenue", 0), _ttm(quarters, "revenue", 4 * years)
+            if rev1 is not None:
+                pat0, pat1 = _ttm(quarters, "pat", 0), _ttm(quarters, "pat", 4 * years)
+                out.update(r3=_r(_cagr(rev0, rev1, years), 1), p3=_r(_cagr(pat0, pat1, years), 1), cy=years)
+                break
+        grew = checked = 0
+        for i, q in enumerate(quarters[:8]):
+            ago = next((x for x in quarters[i + 1:i + 6] if x.get("period", "")[:2] == q.get("period", "")[:2]
+                        and x.get("period") != q.get("period")), None)
+            if ago and q.get("pat") is not None and ago.get("pat") is not None:
+                checked += 1
+                grew += q["pat"] > ago["pat"]
+        if checked >= 4:
+            out.update(cs=grew, cn=checked)
+        e0, s0 = _ttm(quarters, "ebitda", 0), _ttm(quarters, "revenue", 0)
+        e1, s1 = _ttm(quarters, "ebitda", 4), _ttm(quarters, "revenue", 4)
+        if not row.get("bank") and None not in (e0, s0, e1, s1) and s0 > 0 and s1 > 0:
+            out["mt"] = _r((e0 / s0 - e1 / s1) * 100, 1)
+    if row.get("rg") is not None and row.get("rgt") is not None:
+        out["ac"] = _r(row["rg"] - row["rgt"], 1)
+    if row.get("pgt") is not None and row.get("rgt") is not None and row["rgt"] >= 2:
+        out["ol"] = _r(row["pgt"] / row["rgt"], 1)
+    if row.get("pe") and row.get("gp") and row["gp"] > 0:
+        out["fpeg"] = _r(row["pe"] / row["gp"], 2)
+    out.update(_holding_change(holding or []))
+    return {k: v for k, v in out.items() if v is not None}
+
+
+def _holding_change(hist: List[Dict]) -> Dict:
+    pts = sorted((h for h in hist if h.get("date")), key=lambda h: h["date"], reverse=True)
+    if not pts:
+        return {}
+    now = pts[0]
+    out: Dict = {}
+    if now.get("pledge") is not None:
+        out["pl"] = _r(now["pledge"], 1)
+    try:
+        d0 = date.fromisoformat(now["date"][:10])
+        old = next((h for h in pts[1:] if (d0 - date.fromisoformat(h["date"][:10])).days >= 300), None)
+        if old is None and len(pts) > 1 and (d0 - date.fromisoformat(pts[-1]["date"][:10])).days >= 150:
+            old = pts[-1]
+    except ValueError:
+        return out
+    if old:
+        if now.get("promoter") is not None and old.get("promoter") is not None:
+            out["ph"] = _r(now["promoter"] - old["promoter"], 2)
+        inst = [(h.get("fii"), h.get("dii")) for h in (now, old)]
+        if all(a is not None and b is not None for a, b in inst):
+            out["ih"] = _r(sum(inst[0]) - sum(inst[1]), 2)
+    return out
+
+
+def sector_stats(rows: List[Dict], sector_of: Dict[str, str]) -> Dict[str, Dict]:
+    by: Dict[str, Dict[str, List[float]]] = {}
+    for r in rows:
+        sec = sector_of.get(r.get("s"))
+        if not sec:
+            continue
+        b = by.setdefault(sec, {"rg": [], "pg": []})
+        if r.get("rgt") is not None:
+            b["rg"].append(r["rgt"])
+        if r.get("pgt") is not None:
+            b["pg"].append(r["pgt"])
+    out = {}
+    for sec, b in by.items():
+        st = {}
+        if len(b["rg"]) >= MIN_SECTOR:
+            st["sg"] = _r(median(b["rg"]), 1)
+        if len(b["pg"]) >= MIN_SECTOR:
+            st["sp"] = _r(median(b["pg"]), 1)
+        if st:
+            out[sec] = st
+    return out
+
+
+def pillars(row: Dict) -> List[Optional[int]]:
+    g = row.get
+    cons = g("cs") / g("cn") * 100 if g("cn") else None
+    momentum = _avg([_band(g("rgt"), 0, 25), _band(g("pgt"), 0, 30), _band(g("r3"), 0, 25),
+                     _band(g("p3"), 0, 30), _band(cons, 25, 100), _band(g("ac"), -10, 10)])
+    ret = g("roe") if g("bank") else (g("roce") if g("roce") is not None else g("roe"))
+    quality = _avg([_band(ret, 8, 25), _band(g("mt"), -3, 3),
+                    None if g("bank") else _band(g("de"), 2, 0.2),
+                    _band(g("pl"), 30, 0) if g("pl") else None])
+    fresh = g("lc") is not None and g("lc") <= STALE_CALL_DAYS
+    guided = max((x for x in (g("gr"), g("gp")) if x is not None), default=None)
+    outlook = _avg([_band(guided, 0, 25), {1: 100, 0: 60, -1: 0}.get(g("gd")),
+                    {1: 100, 0: 55, -1: 10}.get(g("tn"))]) if fresh else None
+    track = _avg([_band(g("cr"), 30, 90)])
+    sector = _avg([_band(g("sg"), 0, 20), _band(g("sp"), 0, 25)])
+    ownership = _avg([_band(g("ph"), -3, 3), _band(g("ih"), -3, 3)])
+    return [momentum, quality, outlook, track, sector, ownership]
+
+
+def score(row: Dict) -> Dict:
+    """{'gs': 0-100, 'gx': six pillar scores} or {} when there is too little data."""
+    px = pillars(row)
+    have = [(p, w) for p, w in zip(px, WEIGHTS) if p is not None]
+    if px[0] is None or len(have) < 3:
+        return {}
+    return {"gs": round(sum(p * w for p, w in have) / sum(w for _, w in have)), "gx": px}
+
+
+def enrich(rows: List[Dict], companies: Dict[str, Dict], sector_of: Dict[str, str]) -> None:
+    """Add the new metrics, sector medians and Growth Score to screener rows in place."""
+    for r in rows:
+        doc = companies.get(r["s"]) or {}
+        r.update(company_metrics(doc.get("quarters", []), doc.get("holding"), r))
+    stats = sector_stats(rows, sector_of)
+    for r in rows:
+        r.update(stats.get(sector_of.get(r["s"]), {}))
+        r.update(score(r))

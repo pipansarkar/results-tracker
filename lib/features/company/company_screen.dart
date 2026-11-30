@@ -10,6 +10,7 @@ import '../../widgets/common.dart';
 import 'charts.dart';
 import 'events_tab.dart';
 import 'financials_tab.dart';
+import 'growth_tab.dart';
 import 'ownership_tab.dart';
 import 'news_tab.dart';
 
@@ -29,7 +30,7 @@ class CompanyScreen extends ConsumerWidget {
     final sector = company.value?.sector ?? lite?.sector ?? '';
 
     return DefaultTabController(
-      length: 7,
+      length: 8,
       child: Scaffold(
         appBar: AppBar(
           title: Column(
@@ -61,6 +62,7 @@ class CompanyScreen extends ConsumerWidget {
             tabAlignment: TabAlignment.start,
             tabs: [
               Tab(text: 'Results'),
+              Tab(text: 'Growth'),
               Tab(text: 'Financials'),
               Tab(text: 'Ownership'),
               Tab(text: 'Events'),
@@ -98,6 +100,7 @@ class CompanyScreen extends ConsumerWidget {
                     )
                   : _ResultsTab(c),
             ),
+            GrowthTab(symbol: symbol, sector: sector),
             company.when(
               loading: () => loading,
               error: asyncError,

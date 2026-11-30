@@ -789,6 +789,27 @@ class StockMetrics {
   final QuarterStat? quarter;
   final bool isBank;
 
+  /// Growth signals: sales / profit CAGR % over [cagrYears] years,
+  /// quarters with YoY profit growth out of [checkedQuarters], sales growth
+  /// acceleration (pp), EBITDA margin change (pp), operating leverage,
+  /// 1-year promoter / FII+DII holding change (pp), promoter pledge %,
+  /// P/E ÷ guided profit growth, and the sector's median TTM growth.
+  final double? revCagr, profitCagr, cagrYears, growthQuarters, checkedQuarters;
+  final double? salesAccel, marginTrend, opLeverage;
+  final double? promoterChange, instChange, pledge, forwardPeg;
+  final double? sectorRevGrowth, sectorProfitGrowth;
+
+  /// Growth Score 0-100 and its six pillars (momentum, quality, outlook,
+  /// track record, sector, ownership); a pillar is null without data.
+  final double? growthScore;
+  final List<int?> growthPillars;
+
+  /// Share of checked quarters with YoY profit growth (%).
+  double? get growthConsistency =>
+      checkedQuarters == null || checkedQuarters == 0 || growthQuarters == null
+      ? null
+      : growthQuarters! / checkedQuarters! * 100;
+
   double? get revGrowthQoq => quarter?.revQoq;
   double? get profitGrowthQoq => quarter?.profitQoq;
   double? get qtrEbitdaMargin => quarter?.ebitdaMargin;
@@ -879,6 +900,22 @@ class StockMetrics {
     this.years = const [],
     this.quarter,
     this.isBank = false,
+    this.revCagr,
+    this.profitCagr,
+    this.cagrYears,
+    this.growthQuarters,
+    this.checkedQuarters,
+    this.salesAccel,
+    this.marginTrend,
+    this.opLeverage,
+    this.promoterChange,
+    this.instChange,
+    this.pledge,
+    this.forwardPeg,
+    this.sectorRevGrowth,
+    this.sectorProfitGrowth,
+    this.growthScore,
+    this.growthPillars = const [],
   });
 
   factory StockMetrics.fromMap(Map<String, dynamic> m, {String? asOf}) {
@@ -925,6 +962,24 @@ class StockMetrics {
       credibility: _d(m['cr']),
       daysSinceCall: _d(m['lc']),
       isBank: m['bank'] as bool? ?? false,
+      revCagr: _d(m['r3']),
+      profitCagr: _d(m['p3']),
+      cagrYears: _d(m['cy']),
+      growthQuarters: _d(m['cs']),
+      checkedQuarters: _d(m['cn']),
+      salesAccel: _d(m['ac']),
+      marginTrend: _d(m['mt']),
+      opLeverage: _d(m['ol']),
+      promoterChange: _d(m['ph']),
+      instChange: _d(m['ih']),
+      pledge: _d(m['pl']),
+      forwardPeg: _d(m['fpeg']),
+      sectorRevGrowth: _d(m['sg']),
+      sectorProfitGrowth: _d(m['sp']),
+      growthScore: _d(m['gs']),
+      growthPillars: [
+        for (final v in (m['gx'] as List? ?? const [])) (v as num?)?.round(),
+      ],
     );
   }
 }
@@ -955,6 +1010,17 @@ class MetricDef {
 }
 
 final List<MetricDef> metricDefs = [
+  MetricDef(
+    'gs',
+    'Growth Score',
+    'Growth',
+    (m) => m.growthScore,
+    'score',
+    help:
+        'Combines business momentum, quality, management outlook, guidance '
+        'track record, sector growth and ownership trend into one 0-100 '
+        'score. A summary of facts, not a prediction or advice.',
+  ),
   MetricDef(
     'mc',
     'Market cap',
@@ -1226,6 +1292,104 @@ final List<MetricDef> metricDefs = [
     (m) => m.profitTtm,
     'Cr',
     help: 'Profit to shareholders over the last 12 months.',
+  ),
+  ..._growthDefs,
+];
+
+final List<MetricDef> _growthDefs = [
+  MetricDef(
+    'r3',
+    'Sales growth (CAGR)',
+    'Sales CAGR',
+    (m) => m.revCagr,
+    '%',
+    help: 'Average yearly sales growth over the last 3 years (2 if less history).',
+  ),
+  MetricDef(
+    'p3',
+    'Profit growth (CAGR)',
+    'Profit CAGR',
+    (m) => m.profitCagr,
+    '%',
+    help: 'Average yearly profit growth over the last 3 years (2 if less history).',
+  ),
+  MetricDef(
+    'cs',
+    'Growth consistency',
+    'Consistency',
+    (m) => m.growthConsistency,
+    '%',
+    help: 'Share of the last 8 quarters in which profit grew year on year.',
+  ),
+  MetricDef(
+    'ac',
+    'Sales growth acceleration',
+    'Acceleration',
+    (m) => m.salesAccel,
+    'pp',
+    help:
+        'Latest quarter\'s sales growth minus the last 12 months\' growth. '
+        'Positive means growth is speeding up.',
+  ),
+  MetricDef(
+    'mt',
+    'Margin trend',
+    'Margin trend',
+    (m) => m.marginTrend,
+    'pp',
+    help: 'Change in EBITDA margin over the last 12 months vs the year before.',
+  ),
+  MetricDef(
+    'ol',
+    'Operating leverage',
+    'Op. leverage',
+    (m) => m.opLeverage,
+    'x',
+    help:
+        'Profit growth ÷ sales growth (last 12 months). Above 1 means profit '
+        'is growing faster than sales.',
+  ),
+  MetricDef(
+    'fpeg',
+    'PEG on guided growth',
+    'Fwd PEG',
+    (m) => m.forwardPeg,
+    'x',
+    higherIsBetter: false,
+    help: 'P/E ÷ profit growth management guided for. Below 1 is often seen as cheap for the growth.',
+  ),
+  MetricDef(
+    'ph',
+    'Promoter holding change (1y)',
+    'Promoter Δ',
+    (m) => m.promoterChange,
+    'pp',
+    help: 'Change in promoter holding over about a year, in percentage points.',
+  ),
+  MetricDef(
+    'ih',
+    'FII + DII holding change (1y)',
+    'Institutions Δ',
+    (m) => m.instChange,
+    'pp',
+    help: 'Change in foreign + domestic institutional holding over about a year.',
+  ),
+  MetricDef(
+    'pl',
+    'Promoter pledge',
+    'Pledge',
+    (m) => m.pledge,
+    '%',
+    higherIsBetter: false,
+    help: 'Share of promoter shares pledged. High pledging is a risk.',
+  ),
+  MetricDef(
+    'sg',
+    'Sector sales growth',
+    'Sector growth',
+    (m) => m.sectorRevGrowth,
+    '%',
+    help: 'Median sales growth (last 12 months) of companies in the same sector.',
   ),
 ];
 

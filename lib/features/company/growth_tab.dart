@@ -1,0 +1,423 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../core/format.dart';
+import '../../core/theme.dart';
+import '../../data/providers.dart';
+import '../../models/models.dart';
+import '../../widgets/common.dart';
+
+/// Growth Score label for a 0-100 score.
+String growthLabel(double s) => s >= 80
+    ? 'Strong growth signals'
+    : s >= 60
+    ? 'Good growth signals'
+    : s >= 40
+    ? 'Mixed signals'
+    : 'Weak growth signals';
+
+Color growthColor(double s, ColorScheme scheme) => s >= 60
+    ? gainColor
+    : s >= 40
+    ? Colors.amber.shade700
+    : lossColor;
+
+/// Company page "Growth" tab: Growth Score, its six pillars with plain
+/// reasons, and every growth signal with its value.
+class GrowthTab extends ConsumerWidget {
+  const GrowthTab({super.key, required this.symbol, required this.sector});
+  final String symbol;
+  final String sector;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final m = ref.watch(metricsProvider(symbol));
+    if (m == null) {
+      return const EmptyState(
+        icon: Icons.hourglass_top,
+        message: 'Growth signals are still loading.',
+      );
+    }
+    final scheme = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    final px = m.growthPillars;
+    return ListView(
+      padding: const EdgeInsets.only(bottom: 24),
+      children: [
+        _Card(
+          child: m.growthScore == null
+              ? Text(
+                  'Not enough data for a Growth Score yet. It needs at least '
+                  'a year of results plus a few other signals (concall '
+                  'guidance, shareholding, sector). It fills in automatically.',
+                  style: text.bodyMedium,
+                )
+              : Row(
+                  children: [
+                    SizedBox(
+                      width: 84,
+                      height: 84,
+                      child: Stack(
+                        alignment: Alignment.center,
+                        children: [
+                          SizedBox.expand(
+                            child: CircularProgressIndicator(
+                              value: m.growthScore! / 100,
+                              strokeWidth: 8,
+                              backgroundColor: scheme.surfaceContainerHighest,
+                              color: growthColor(m.growthScore!, scheme),
+                            ),
+                          ),
+                          Text(
+                            '${m.growthScore!.round()}',
+                            style: text.headlineSmall?.copyWith(
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('Growth Score', style: text.labelLarge),
+                          Text(
+                            growthLabel(m.growthScore!),
+                            style: text.titleMedium?.copyWith(
+                              color: growthColor(m.growthScore!, scheme),
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'Combines results, concalls, guidance, sector and '
+                            'shareholding. Not a prediction or advice.',
+                            style: text.bodySmall,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+        ),
+        if (px.length == 6)
+          _Card(
+            title: 'What drives the score',
+            child: Column(
+              children: [
+                for (final (i, p) in _pillars.indexed)
+                  _PillarRow(
+                    name: p.$1,
+                    weight: p.$2,
+                    score: px[i],
+                    reasons: _reasons(i, m, sector),
+                  ),
+              ],
+            ),
+          ),
+        _Card(
+          title: 'Growth signals',
+          child: Column(
+            children: [
+              for (final k in _signalKeys)
+                if (metricDef(k).get(m) != null) _SignalRow(metricDef(k), m),
+            ],
+          ),
+        ),
+        const _Card(
+          title: 'How to read this',
+          child: Text(
+            'Strong past growth, good returns on capital, low debt, '
+            'management that meets its guidance, a growing sector and '
+            'rising promoter/institutional holding are common traits of '
+            'companies that kept compounding. None of them guarantees future '
+            'returns, and price matters too: compare with P/E and PEG.\n\n'
+            'Each part is scored 0-100 from simple bands (for example sales '
+            'growth of 25%+ a year scores full marks), and parts without data '
+            'are left out. Updated daily.',
+            style: TextStyle(fontSize: 13),
+          ),
+        ),
+        const Padding(
+          padding: EdgeInsets.fromLTRB(20, 4, 20, 8),
+          child: Text(disclaimerText, style: TextStyle(fontSize: 11)),
+        ),
+      ],
+    );
+  }
+}
+
+const _pillars = [
+  ('Business momentum', 25),
+  ('Quality', 15),
+  ('Management outlook', 20),
+  ('Guidance track record', 15),
+  ('Sector tailwind', 15),
+  ('Ownership trend', 10),
+];
+
+const _signalKeys = [
+  'r3',
+  'p3',
+  'rgt',
+  'pgt',
+  'cs',
+  'ac',
+  'mt',
+  'ol',
+  'roce',
+  'roe',
+  'de',
+  'gr',
+  'gp',
+  'gd',
+  'tn',
+  'cr',
+  'sg',
+  'ph',
+  'ih',
+  'pl',
+  'peg',
+  'fpeg',
+];
+
+String _pct(double v) => '${v >= 0 ? '+' : ''}${v.toStringAsFixed(0)}%';
+String _pp(double v) => '${v >= 0 ? '+' : ''}${v.toStringAsFixed(1)} pts';
+
+/// Plain-English reasons for pillar [i], built from the stored values.
+List<String> _reasons(int i, StockMetrics m, String sector) {
+  final out = <String>[];
+  switch (i) {
+    case 0:
+      if (m.revCagr != null) {
+        out.add(
+          'Sales ${_pct(m.revCagr!)} a year over ${m.cagrYears?.round() ?? 3} years',
+        );
+      }
+      if (m.profitCagr != null) {
+        out.add('Profit ${_pct(m.profitCagr!)} a year');
+      } else if (m.profitGrowthTtm != null) {
+        out.add('Profit ${_pct(m.profitGrowthTtm!)} in the last 12 months');
+      }
+      if (m.checkedQuarters != null && m.growthQuarters != null) {
+        out.add(
+          'Profit grew in ${m.growthQuarters!.round()} of the last '
+          '${m.checkedQuarters!.round()} quarters',
+        );
+      }
+      if (m.salesAccel != null && m.salesAccel!.abs() >= 3) {
+        out.add(
+          m.salesAccel! > 0
+              ? 'Sales growth is speeding up'
+              : 'Sales growth is slowing down',
+        );
+      }
+    case 1:
+      final ret = m.isBank ? m.roe : (m.roce ?? m.roe);
+      if (ret != null) {
+        out.add(
+          '${m.isBank || m.roce == null ? 'ROE' : 'ROCE'} ${ret.toStringAsFixed(0)}%',
+        );
+      }
+      if (m.marginTrend != null && m.marginTrend!.abs() >= 0.5) {
+        out.add(
+          'EBITDA margin ${m.marginTrend! > 0 ? 'up' : 'down'} '
+          '${m.marginTrend!.abs().toStringAsFixed(1)} pts in a year',
+        );
+      }
+      if (!m.isBank && m.debtEquity != null) {
+        out.add(
+          m.debtEquity! < 0.1
+              ? 'Almost debt-free'
+              : 'Debt/equity ${m.debtEquity!.toStringAsFixed(2)}',
+        );
+      }
+      if ((m.pledge ?? 0) > 0) {
+        out.add('${m.pledge!.toStringAsFixed(0)}% of promoter shares pledged');
+      }
+    case 2:
+      if (m.daysSinceCall == null || m.daysSinceCall! > 200) {
+        out.add('No recent concall summarised');
+        break;
+      }
+      final g = [
+        m.guidedRevGrowth,
+        m.guidedPatGrowth,
+      ].whereType<double>().fold<double?>(null, (a, b) => a == null || b > a ? b : a);
+      if (g != null) out.add('Management guides ${_pct(g)} growth');
+      if (m.guidanceDir != null) {
+        out.add(
+          m.guidanceDir! > 0
+              ? 'Guidance raised vs the previous call'
+              : m.guidanceDir! < 0
+              ? 'Guidance cut vs the previous call'
+              : 'Guidance maintained',
+        );
+      }
+      if (m.callTone != null) {
+        out.add(
+          'Concall tone: ${metricValue(m.callTone, 'tone').toLowerCase()}',
+        );
+      }
+    case 3:
+      if (m.credibility != null) {
+        out.add(
+          'Met ${m.credibility!.round()}% of past guidance targets',
+        );
+      } else {
+        out.add('Not enough past guidance checked yet');
+      }
+    case 4:
+      final where = sector.isEmpty ? 'The sector' : sector;
+      if (m.sectorRevGrowth != null) {
+        out.add('$where: median sales ${_pct(m.sectorRevGrowth!)} in a year');
+      }
+      if (m.sectorProfitGrowth != null) {
+        out.add('Median profit ${_pct(m.sectorProfitGrowth!)}');
+      }
+    case 5:
+      if (m.promoterChange != null) {
+        out.add('Promoter holding ${_pp(m.promoterChange!)} in a year');
+      }
+      if (m.instChange != null) {
+        out.add('FII + DII holding ${_pp(m.instChange!)} in a year');
+      }
+  }
+  return out;
+}
+
+class _Card extends StatelessWidget {
+  const _Card({this.title, required this.child});
+  final String? title;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (title != null) ...[
+              Text(title!, style: Theme.of(context).textTheme.titleMedium),
+              const SizedBox(height: 10),
+            ],
+            child,
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PillarRow extends StatelessWidget {
+  const _PillarRow({
+    required this.name,
+    required this.weight,
+    required this.score,
+    required this.reasons,
+  });
+  final String name;
+  final int weight;
+  final int? score;
+  final List<String> reasons;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '$name · $weight%',
+                  style: text.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+                ),
+              ),
+              Text(
+                score == null ? 'No data' : '$score',
+                style: text.bodyMedium?.copyWith(
+                  color: score == null
+                      ? scheme.onSurfaceVariant
+                      : growthColor(score!.toDouble(), scheme),
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: LinearProgressIndicator(
+              value: (score ?? 0) / 100,
+              minHeight: 6,
+              backgroundColor: scheme.surfaceContainerHighest,
+              color: score == null
+                  ? scheme.outline
+                  : growthColor(score!.toDouble(), scheme),
+            ),
+          ),
+          for (final r in reasons)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text('• $r', style: text.bodySmall),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SignalRow extends StatelessWidget {
+  const _SignalRow(this.d, this.m);
+  final MetricDef d;
+  final StockMetrics m;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    return InkWell(
+      onTap: d.help.isEmpty
+          ? null
+          : () => showDialog<void>(
+              context: context,
+              builder: (_) => AlertDialog(
+                title: Text(d.label),
+                content: Text(d.help),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(context),
+                    child: const Text('OK'),
+                  ),
+                ],
+              ),
+            ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 7),
+        child: Row(
+          children: [
+            Expanded(child: Text(d.label, style: text.bodyMedium)),
+            if (d.help.isNotEmpty)
+              const Padding(
+                padding: EdgeInsets.only(right: 8),
+                child: Icon(Icons.info_outline, size: 14),
+              ),
+            Text(
+              metricValue(d.get(m), d.unit),
+              style: text.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

@@ -32,6 +32,8 @@ String metricValue(double? v, String unit) {
     'dir' => v > 0 ? 'Raised' : (v < 0 ? 'Cut' : 'Maintained'),
     'tone' => v > 0 ? 'Positive' : (v < 0 ? 'Cautious' : 'Neutral'),
     'days' => '${v.round()}d ago',
+    'score' => '${v.round()}/100',
+    'pp' => '${v > 0 ? '+' : ''}${v.toStringAsFixed(1)} pts',
     _ => v.toStringAsFixed(2),
   };
 }

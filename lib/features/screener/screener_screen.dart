@@ -29,6 +29,18 @@ const _presets = [
     'pe': (0, 15),
     'roe': (12, null),
   }, sort: 'pe'),
+  _Preset('Strong growth signals', Icons.auto_graph, {
+    'gs': (75, null),
+  }, sort: 'gs'),
+  _Preset('Growth at fair price', Icons.balance, {
+    'gs': (65, null),
+    'peg': (0, 1.5),
+  }, sort: 'gs'),
+  _Preset('Consistent compounders', Icons.stairs_outlined, {
+    'r3': (15, null),
+    'p3': (18, null),
+    'cs': (75, null),
+  }, sort: 'p3'),
   _Preset('Fast growth', Icons.trending_up, {
     'rg': (20, null),
     'pg': (20, null),
@@ -76,6 +88,22 @@ const _filterKeys = [
   'ebm',
   'npm',
   'dy',
+];
+
+/// Growth-signal filters (min/max boxes), Growth Score first.
+const _growthKeys = [
+  'gs',
+  'r3',
+  'p3',
+  'cs',
+  'ac',
+  'mt',
+  'ol',
+  'fpeg',
+  'sg',
+  'ph',
+  'ih',
+  'pl',
 ];
 
 /// Concall & management-guidance filters (min/max boxes).
@@ -701,8 +729,9 @@ class _Pill extends StatelessWidget {
     final v = d.get(m);
     final isGrowth =
         d.unit == '%' &&
-        const {'rg', 'pg', 'rgt', 'pgt', 'rq', 'pq'}.contains(d.key);
-    final signed = isGrowth || d.unit == 'dir' || d.unit == 'tone';
+        const {'rg', 'pg', 'rgt', 'pgt', 'rq', 'pq', 'r3', 'p3', 'sg'}.contains(d.key);
+    final signed =
+        isGrowth || d.unit == 'dir' || d.unit == 'tone' || d.unit == 'pp';
     final color = signed && v != null && (v != 0 || isGrowth)
         ? (v >= 0 ? gainColor : lossColor)
         : (highlight ? scheme.onPrimaryContainer : scheme.onSurface);
@@ -768,7 +797,7 @@ class _FilterSheetState extends State<_FilterSheet> {
     for (final k in _choiceFilters.keys) k: widget.filters[k],
   };
   late final Map<String, (TextEditingController, TextEditingController)> _c = {
-    for (final k in [..._filterKeys, ..._guidanceKeys])
+    for (final k in [..._growthKeys, ..._filterKeys, ..._guidanceKeys])
       k: (
         TextEditingController(text: _fmt(widget.filters[k]?.$1)),
         TextEditingController(text: _fmt(widget.filters[k]?.$2)),
@@ -829,6 +858,36 @@ class _FilterSheetState extends State<_FilterSheet> {
                     onChanged: (v) => setState(() => _n500 = v),
                   ),
                   const Divider(),
+                  Text(
+                    'Growth signals',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Shortlist by Growth Score (0-100) or the signals behind '
+                    'it. Information only, not investment advice.',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final min in const [60, 70, 80])
+                        ChoiceChip(
+                          label: Text('Score $min+'),
+                          selected:
+                              _c['gs']!.$1.text == '$min' &&
+                              _c['gs']!.$2.text.isEmpty,
+                          onSelected: (on) => setState(() {
+                            _c['gs']!.$1.text = on ? '$min' : '';
+                            _c['gs']!.$2.text = '';
+                          }),
+                        ),
+                    ],
+                  ),
+                  for (final k in _growthKeys) _rangeRow(metricDef(k)),
+                  const Divider(height: 28),
                   for (final k in _filterKeys) _rangeRow(metricDef(k)),
                   const Divider(height: 28),
                   Text(
@@ -922,6 +981,8 @@ class _FilterSheetState extends State<_FilterSheet> {
       '%' => '%',
       'x' => '×',
       'days' => 'days',
+      'score' => '/100',
+      'pp' => 'pts',
       _ => d.unit,
     };
     InputDecoration dec(String hint) => InputDecoration(

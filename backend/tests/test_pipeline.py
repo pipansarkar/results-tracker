@@ -684,3 +684,51 @@ def test_scanned_pdfs_do_not_block_other_companies(tmp_path, monkeypatch):
     assert all(i.get("unreadable") for i in pipe._wanted(big))
     assert "BIG" not in pipe.state["trPending"]
     assert st.get("companies/SMALL/concalls/SMALL10") is not None  # the next company still got done
+
+
+def _qs(rev0, growth, n=16, margin=0.2, pm=0.1):
+    """n consecutive quarters, newest first, revenue growing `growth` per quarter."""
+    from datetime import date, timedelta
+    out, end = [], date(2026, 9, 30)
+    fy = {9: 2, 12: 3, 3: 4, 6: 1}
+    for i in range(n):
+        rev = rev0 / ((1 + growth) ** i)
+        yr = end.year + (1 if end.month > 3 else 0)
+        out.append({"period": f"Q{fy[end.month]}FY{yr % 100:02d}", "endDate": end.isoformat(),
+                    "revenue": rev, "ebitda": rev * margin, "pat": rev * pm})
+        end = (end.replace(day=1) - timedelta(days=1))
+        end = (end.replace(day=1) - timedelta(days=1))
+        end = (end.replace(day=1) - timedelta(days=1))
+    return out
+
+
+def test_growth_metrics_and_score():
+    import growth
+    import metrics
+    fast = _qs(1000, 0.06)
+    flat = _qs(1000, -0.01)
+    rows = []
+    for sym, qs in (("FAST", fast), ("FLAT", flat)):
+        m = metrics.compute(qs, 100, None)
+        m.update(s=sym, roce=25 if sym == "FAST" else 6, de=0.1 if sym == "FAST" else 1.5,
+                 gr=25 if sym == "FAST" else None, gd=1 if sym == "FAST" else None,
+                 tn=1 if sym == "FAST" else None, lc=40, cr=85 if sym == "FAST" else 40)
+        rows.append(m)
+    hold = [{"date": "2026-09-30", "promoter": 60, "fii": 10, "dii": 12, "pledge": 0},
+            {"date": "2025-09-30", "promoter": 58, "fii": 8, "dii": 10}]
+    companies = {"FAST": {"quarters": fast, "holding": hold}, "FLAT": {"quarters": flat}}
+    growth.enrich(rows, companies, {"FAST": "IT", "FLAT": "IT"})
+    f, s = rows
+    assert f["cy"] == 3 and f["r3"] > 20 and f["cs"] == f["cn"] == 8
+    assert f["ph"] == 2 and f["ih"] == 4 and abs(f["mt"]) < 0.1
+    assert f["gs"] >= 75 and len(f["gx"]) == 6
+    assert "gs" in s and s["gs"] < 35  # shrinking business scores low
+    assert "sg" not in f  # sector median needs at least 5 companies
+
+
+def test_growth_score_needs_enough_data():
+    import growth
+    assert growth.score({"rgt": 30}) == {}  # one pillar only
+    assert growth.score({"tn": 1, "cr": 90, "sg": 20}) == {}  # no business momentum
+    out = growth.score({"rgt": 30, "pgt": 40, "roce": 30, "cr": 90})
+    assert out["gs"] > 80 and out["gx"][2] is None  # no fresh concall: outlook skipped
