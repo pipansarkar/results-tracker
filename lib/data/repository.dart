@@ -48,6 +48,9 @@ abstract class Repository {
   /// IPOs: open, upcoming, recently listed (one doc).
   Future<IpoBoard> ipos();
 
+  /// Multibagger Potential picks: this month's list + track record (2 docs).
+  Future<PicksBoard> picks();
+
   /// Saves a screen so the pipeline can alert on new qualifiers. Returns its id.
   Future<String?> saveScreen(
     String name,

@@ -8,6 +8,7 @@ tolerance. Beating the upper end of a range still counts as met. Metrics marked
 from __future__ import annotations
 
 import re
+from datetime import date
 from typing import Dict, List, Optional, Tuple
 
 from xbrl import pct_change
@@ -182,6 +183,17 @@ def call_info(concalls: List[Dict], items: List[Dict]) -> Dict:
             vals = [m for m in (_mid(i) for i in mine) if m is not None]
             if vals:
                 out[key] = round(max(vals), 1)
+        # Coverage: calls in the last 12 months; promise keeping; tone trend.
+        last_d = date.fromisoformat(last["date"][:10])
+        out["calls12"] = sum(1 for c in calls if (last_d - date.fromisoformat(c["date"][:10])).days <= 365)
+        prom = [p for p in (last.get("summary") or {}).get("promises") or [] if p.get("status") != "new"]
+        if len(prom) >= 2:
+            kept = sum(p.get("status") in ("completed", "on_track") for p in prom)
+            out["promise"] = round(kept / len(prom) * 100)
+        prev = sorted((c for c in calls if c is not last and c.get("tone") in _TONE),
+                      key=lambda c: c["date"], reverse=True)[:2]
+        if prev and last.get("tone") in _TONE:
+            out["toneTrend"] = round(_TONE[last["tone"]] - sum(_TONE[c["tone"]] for c in prev) / len(prev), 2)
     c = credibility([i for i in items if i.get("status") != "superseded"])
     if c["met"] + c["missed"] >= 2:
         out["cred"] = c["score"]

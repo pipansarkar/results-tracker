@@ -388,8 +388,9 @@ class Pipeline:
     def _slim(cls, q: Dict) -> Dict:
         """Only what the ML model reads (keeps history/{sym} small: free storage)."""
         out = {k: q[k] for k in cls._HIST_KEYS if q.get(k) is not None}
-        bs = {k: v for k, v in (q.get("bs") or {}).items() if k in ("totalAssets", "fixedAssets")}
-        cf = {k: v for k, v in (q.get("cf") or {}).items() if k in ("fcf", "cfo", "months")}
+        bs = {k: v for k, v in (q.get("bs") or {}).items()
+              if k in ("totalAssets", "fixedAssets", "receivables", "inventories")}
+        cf = {k: v for k, v in (q.get("cf") or {}).items() if k in ("fcf", "cfo", "capex", "months")}
         if bs:
             out["bs"] = bs
         if cf:
@@ -1070,6 +1071,10 @@ class Pipeline:
                 fk = "flag:" + (url or str(a.get("seq_id", "")) or _hash([sym, desc, text]))
                 if fk not in self.processed:
                     self.processed.add(fk)
+                    fl_ = self.state.setdefault("flags", {}).setdefault(sym, [])
+                    fl_.append([filed.isoformat(), flag["type"], flag["severity"]])
+                    cut = (self.today - timedelta(days=730)).isoformat()
+                    self.state["flags"][sym] = [f for f in fl_ if f[0] >= cut][-20:]
                     self.add_activity(sym, {"kind": "flag", "date": filed.isoformat(), "type": flag["type"],
                                             "severity": flag["severity"], "text": flag["label"],
                                             "detail": " ".join(text.split())[:240], "url": url or None})
@@ -1169,6 +1174,59 @@ class Pipeline:
         log.info("prices: %d days added, %d stored, %d still to load", added,
                  len(self.state["priceDays"]), len(px.missing_days(stored, no_file, self.today)))
 
+    def process_flows(self, minutes: float = 5) -> None:
+        """Insider trades and bulk/block deals back to 2018 (history fills over
+        a few days), then daily; recent insider trades per company in rotation."""
+        import flows as fl
+        import time as _t
+
+        st = self.state.setdefault("fl", {})
+        deadline = _t.time() + minutes * 60
+        months: Dict[str, List[Dict]] = {}
+        new: List[Dict] = []
+        yesterday = self.today - timedelta(days=1)
+
+        def stop():
+            return _t.time() > deadline
+
+        try:
+            # 1. Bulk/block deals, one day per request (NSE returns <= ~70 rows).
+            d = date.fromisoformat(st.get("bulk") or fl.START.isoformat())
+            while d <= yesterday and not stop():
+                if d.weekday() < 5:
+                    new += fl.fetch_deals(self.nse, d)
+                d += timedelta(days=1)
+                st["bulk"] = d.isoformat()
+            # 2. Market-wide insider trades in 15-day windows.
+            d = date.fromisoformat(st.get("pit") or fl.START.isoformat())
+            while d <= yesterday and not stop():
+                end = min(d + timedelta(days=14), yesterday)
+                new += fl.fetch_pit(self.nse, d, end)
+                d = end + timedelta(days=1)
+                st["pit"] = d.isoformat()
+            # 3. Per-company insider trades for the last ~13 months (the
+            #    market-wide feed is empty for recent weeks).
+            syms = sorted(self.universe)
+            i = st.get("pitSym", 0)
+            n = 0
+            while syms and n < 60 and not stop():
+                s = syms[i % len(syms)]
+                new += fl.fetch_pit(self.nse, self.today - timedelta(days=400), self.today, symbol=s)
+                i += 1
+                n += 1
+            st["pitSym"] = i % max(1, len(syms))
+        except Exception as e:
+            log.warning("flows: NSE error, resuming next run: %s", str(e)[:120])
+        for e in new:
+            months.setdefault(e["d"][:7], []).append(e)
+        for m, evs in months.items():
+            cur = fl.unpack(self.store.get(f"flows/{m}"))
+            merged = fl.merge(cur, evs)
+            if len(merged) != len(cur):
+                self.store.set(f"flows/{m}", fl.pack(merged))
+        log.info("flows: %d events fetched; deals up to %s, insider history up to %s",
+                 len(new), st.get("bulk"), st.get("pit"))
+
     def process_weekly_prices(self, minutes: float = 8) -> None:
         """Ten years of weekly prices for the ML model, built oldest first
         from daily bhavcopy files (exact split/bonus factors). Resumes where
@@ -1250,12 +1308,15 @@ class Pipeline:
             qs = ml.all_quarters(companies.get(s) or {}, h)
             if qs:
                 stocks[s] = {"quarters": qs, "holding": h.get("holding") or (companies.get(s) or {}).get("holding")}
-        snaps, labels = ml.build(stocks, w, sector_of, self.today)
+        import flows as fl
+        flows_ = fl.Flows.load(self.store)
+        snaps, labels = ml.build(stocks, w, sector_of, self.today, flows=flows_)
         wf = ml.walk_forward(snaps, labels)
         ev = ml.gate(wf)
+        ev["x2"] = ml.gate_2x(ml.walk_forward_2x(snaps, labels))
         ev.update(date=self.today.isoformat(), months=len(snaps), labelled=len(labels),
                   rows=sum(len(v) for v in snaps.values()), weeks=len(w.weeks))
-        ens = ml.final_model(snaps, labels) if ev["enabled"] else None
+        ens = ml.final_model(snaps, labels, doubles=ev["x2"]["enabled"]) if ev["enabled"] else None
         self.ML_CACHE.parent.mkdir(exist_ok=True)
         with open(self.ML_CACHE, "wb") as fh:
             pickle.dump({"date": self.today.isoformat(), "eval": ev, "model": ens}, fh)
@@ -1284,6 +1345,8 @@ class Pipeline:
         self.state["mlEval"] = cache["eval"]
         if not cache["eval"].get("enabled") or cache.get("model") is None:
             return {}
+        import flows as fl
+        flows_ = fl.Flows.load(self.store)
         w = wk.Weekly.load(self.store)
         t = self.today.isoformat()
         rows = {}
@@ -1292,11 +1355,57 @@ class Pipeline:
             c = companies.get(s) or {}
             if not key or not c.get("quarters"):
                 continue
-            f = ml.features_asof(ml.all_quarters(c, {}), c.get("holding") or [], w.series(key), t)
+            f = ml.features_asof(ml.all_quarters(c, {}), c.get("holding") or [], w.series(key), t, s, flows_)
             if f:
                 rows[s] = f
         ml.add_cross_section(rows, sector_of)
         return ml.predict(cache["model"], rows)
+
+    def process_picks(self, rows: List[Dict], hist) -> None:
+        """Monthly top-20 Multibagger Potential list (and ML list once it is
+        switched on), saved with entry prices; a live track record since."""
+        import picks as pk
+        from bisect import bisect_right
+        from statistics import median as _median
+
+        month = self.today.strftime("%Y-%m")
+        if self.state.get("picksMonth") != month:
+            items = pk.choose(rows, "mb")
+            if items:
+                self.store.set(f"picks/{month}", {"date": self.today.isoformat(), "kind": "rules", "items": items})
+            ml_items = pk.choose(rows, "ml")
+            if ml_items and (self.state.get("mlEval") or {}).get("enabled"):
+                self.store.set(f"picks/{month}-ml", {"date": self.today.isoformat(), "kind": "ml", "items": ml_items})
+            self.state["picksMonth"] = month
+        docs = {k: v for k, v in self.store.list("picks") if k != "summary"}
+        if not docs:
+            return
+        cache: Dict[str, tuple] = {}
+
+        def series(sym):
+            if sym not in cache:
+                ds, cl, _ = hist.series(sym)
+                cache[sym] = (ds, cl)
+            return cache[sym]
+
+        def price_on(sym, iso):
+            ds, cl = series(sym)
+            i = bisect_right(ds, iso) - 1
+            return cl[i] if i >= 0 else None
+
+        t = self.today.isoformat()
+
+        def bench_since(iso):
+            rets = []
+            for s in self.universe:
+                p0, p1 = price_on(s, iso), price_on(s, t)
+                if p0 and p1:
+                    rets.append(p1 / p0 - 1)
+            return _median(rets) if len(rets) > 100 else None
+
+        summary = pk.track(docs, price_on, bench_since, self.today)
+        self.store.set("picks/summary", summary)
+        log.info("picks: %d months tracked", len(summary["months"]))
 
     def process_screener(self, force: bool = False, chunk: int = 400) -> None:
         """Ratios for every stock -> screener/{n} docs (compact keys, ~400
@@ -1319,14 +1428,16 @@ class Pipeline:
             if sym in prices and "p" not in m:
                 m["p"] = round(prices[sym], 2)
             ci = doc.get("callInfo")
-            if ci is None and "credibility" in doc and backfill_ci < 300:
-                backfill_ci += 1  # companies summarised before callInfo existed
+            stale_ci = ci is not None and ci.get("date") and "calls12" not in ci
+            if (ci is None and "credibility" in doc or stale_ci) and backfill_ci < 300:
+                backfill_ci += 1  # summarised before callInfo (or its newer fields) existed
                 try:
                     ci = self._update_call_info(sym)
                 except Exception as e:
                     log.warning("callInfo %s failed: %s", sym, e)
             for src, key in (("gRev", "gr"), ("gPat", "gp"), ("gMgn", "gm"), ("gDir", "gd"),
-                             ("tone", "tn"), ("cred", "cr")):
+                             ("tone", "tn"), ("cred", "cr"), ("promise", "promise"),
+                             ("toneTrend", "toneTrend"), ("calls12", "calls12")):
                 if (ci or {}).get(src) is not None:
                     m[key] = ci[src]
             if (ci or {}).get("date"):
@@ -1361,6 +1472,23 @@ class Pipeline:
                 r.update(outlook.get(r["s"], {}))
         except Exception as e:
             log.warning("ML outlook failed: %s", e)
+        try:  # red flags, compounding, smart money, multibagger score
+            import flows as fl
+            import picks as pk
+            import quality
+            flows_ = fl.Flows.load(self.store)
+            t = self.today.isoformat()
+            flags = self.state.get("flags", {})
+            for r in rows:
+                doc = companies.get(r["s"]) or {}
+                r.update(quality.checks(doc.get("quarters", []), doc.get("holding"), flags.get(r["s"], []),
+                                        doc.get("callInfo"), self.today))
+                r.update(flows_.signals(r["s"], t, r.get("mc")))
+                r.update(pk.score(r))
+            if hist is not None:
+                self.process_picks(rows, hist)
+        except Exception as e:
+            log.warning("multibagger signals failed: %s", e)
         old_chunks = self.state.get("screenerChunks", 0)
         n = 0
         for n, i in enumerate(range(0, len(rows), chunk)):
@@ -2115,6 +2243,12 @@ def main() -> None:
                 pipe.process_prices(minutes=min(float(os.environ.get("PRICE_MINUTES", "6")), left() - 10))
             except Exception as e:
                 log.warning("prices failed: %s", e)
+            pipe.save_state()
+        if not symbols and left() > 14:
+            try:  # insider trades + bulk/block deals since 2018 (fills over a few days)
+                pipe.process_flows(minutes=min(float(os.environ.get("FLOWS_MINUTES", "5")), left() - 12))
+            except Exception as e:
+                log.warning("flows failed: %s", e)
             pipe.save_state()
         if not symbols and left() > 15:
             try:  # 10 years of weekly prices for the ML model (fills over a few days)

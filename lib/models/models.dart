@@ -820,6 +820,43 @@ class StockMetrics {
   final double? mlTop10Chance;
   final String? mlWhy;
 
+  /// Model's chance (%) of doubling within 2 years (only once that target
+  /// passed its own out-of-sample test).
+  final double? mlDoubleChance;
+
+  /// Multibagger Potential 0-100 (rules: growth, compounding, smart money,
+  /// under-discovered, price, management) for stocks passing safety gates;
+  /// its six parts.
+  final double? multibagger;
+  final List<int?> multibaggerParts;
+
+  /// Red flags: cash conversion (x), change in receivable / inventory days,
+  /// 3-year dilution %, pledge change (pts), high-severity events in 2
+  /// years, flags tripped and their codes.
+  final double? cashConversion, receivableDaysChange, inventoryDaysChange;
+  final double? dilution3y, pledgeChange, eventFlags, redFlagCount;
+  final String? redFlagCodes;
+
+  /// Compounding engine: incremental ROCE %, capex / operating cash flow %,
+  /// consecutive years of sales growth.
+  final double? incrementalRoce, reinvestment, growthYears;
+
+  /// Under-discovered: FII + DII holding %, analyst/earnings calls in 12 months.
+  final double? institutional, calls12m;
+
+  /// Management: % of last call's promises kept, tone vs previous calls.
+  final double? promiseKept, toneTrend;
+
+  /// Smart money (% of market cap unless noted): promoter open-market net
+  /// buying (12m), other insiders' net buys (count), institutions' bulk/
+  /// block net buying (6m), well-known investors' net buying (12m) and
+  /// how many of them bought.
+  final double? promoterBuying,
+      insiderBuys,
+      institutionBuying,
+      starBuying,
+      starBuyers;
+
   /// Growth Score 0-100 and its six pillars (momentum, quality, outlook,
   /// track record, sector, ownership); a pillar is null without data.
   final double? growthScore;
@@ -953,6 +990,29 @@ class StockMetrics {
     this.mlOutlook,
     this.mlTop10Chance,
     this.mlWhy,
+    this.mlDoubleChance,
+    this.multibagger,
+    this.multibaggerParts = const [],
+    this.cashConversion,
+    this.receivableDaysChange,
+    this.inventoryDaysChange,
+    this.dilution3y,
+    this.pledgeChange,
+    this.eventFlags,
+    this.redFlagCount,
+    this.redFlagCodes,
+    this.incrementalRoce,
+    this.reinvestment,
+    this.growthYears,
+    this.institutional,
+    this.calls12m,
+    this.promiseKept,
+    this.toneTrend,
+    this.promoterBuying,
+    this.insiderBuys,
+    this.institutionBuying,
+    this.starBuying,
+    this.starBuyers,
     this.growthScore,
     this.growthPillars = const [],
   });
@@ -1033,6 +1093,31 @@ class StockMetrics {
       mlOutlook: _d(m['ml']),
       mlTop10Chance: _d(m['p10']),
       mlWhy: m['why'] as String?,
+      mlDoubleChance: _d(m['p2x']),
+      multibagger: _d(m['mb']),
+      multibaggerParts: [
+        for (final v in (m['mbx'] as List? ?? const [])) (v as num?)?.round(),
+      ],
+      cashConversion: _d(m['cc']),
+      receivableDaysChange: _d(m['rdd']),
+      inventoryDaysChange: _d(m['idd']),
+      dilution3y: _d(m['dil3']),
+      pledgeChange: _d(m['pld']),
+      eventFlags: _d(m['evf']),
+      redFlagCount: _d(m['rf']),
+      redFlagCodes: m['rfl'] as String?,
+      incrementalRoce: _d(m['iroce']),
+      reinvestment: _d(m['reinv']),
+      growthYears: _d(m['gyrs']),
+      institutional: _d(m['inst']),
+      calls12m: _d(m['calls12']),
+      promiseKept: _d(m['promise']),
+      toneTrend: _d(m['toneTrend']),
+      promoterBuying: _d(m['pb12']),
+      insiderBuys: _d(m['ib12']),
+      institutionBuying: _d(m['inst6']),
+      starBuying: _d(m['star12']),
+      starBuyers: _d(m['nstar']),
       growthScore: _d(m['gs']),
       growthPillars: [
         for (final v in (m['gx'] as List? ?? const [])) (v as num?)?.round(),
@@ -1355,6 +1440,87 @@ final List<MetricDef> metricDefs = [
 
 final List<MetricDef> _growthDefs = [
   MetricDef(
+    'mb',
+    'Multibagger Potential',
+    'MB',
+    (m) => m.multibagger,
+    'score',
+    help:
+        'Rules-based 0-100 shortlist score: Growth Score, compounding engine, '
+        'smart-money buying, how under-discovered it is, price strength and '
+        'management track record. Only for stocks passing safety checks '
+        '(no serious red flags, ≤ ₹20,000 Cr, tradable). Not advice.',
+  ),
+  MetricDef(
+    'p2x',
+    'ML chance of doubling (2y)',
+    '2x chance',
+    (m) => m.mlDoubleChance,
+    '%',
+    help:
+        'Model estimate of the chance the stock doubles within 2 years. '
+        'Shown only after this target passed its own out-of-sample test.',
+  ),
+  MetricDef(
+    'rf',
+    'Red flags',
+    'Red flags',
+    (m) => m.redFlagCount,
+    'x',
+    higherIsBetter: false,
+    help:
+        'Warning signs tripped: weak cash conversion, customers paying '
+        'slower, inventory piling up, heavy share dilution, rising pledge, '
+        'or serious events (auditor exit, default, fraud) in 2 years.',
+  ),
+  MetricDef(
+    'iroce',
+    'Incremental ROCE (3y)',
+    'Incr. ROCE',
+    (m) => m.incrementalRoce,
+    '%',
+    help:
+        'Extra operating profit earned on each extra rupee invested over ~3 '
+        'years. High = new investments earn well (a compounding engine).',
+  ),
+  MetricDef(
+    'cc',
+    'Cash conversion',
+    'Cash conv.',
+    (m) => m.cashConversion,
+    'x',
+    help:
+        'Operating cash flow ÷ net profit over 2 years. Below 0.5 means '
+        'profits are not turning into cash.',
+  ),
+  MetricDef(
+    'pb12',
+    'Promoter buying (1y)',
+    'Promoter buy',
+    (m) => m.promoterBuying,
+    '%',
+    help:
+        'Promoters\' net open-market buying over 12 months, as % of market cap.',
+  ),
+  MetricDef(
+    'star12',
+    'Well-known investor buying',
+    'Star buys',
+    (m) => m.starBuying,
+    '%',
+    help:
+        'Net bulk/block-deal buying by well-known investors over 12 months, '
+        'as % of market cap.',
+  ),
+  MetricDef(
+    'inst',
+    'FII + DII holding',
+    'Institutions',
+    (m) => m.institutional,
+    '%',
+    help: 'Foreign + domestic institutional holding. Low = less discovered.',
+  ),
+  MetricDef(
     'ml',
     'ML outlook',
     'ML',
@@ -1474,7 +1640,8 @@ final List<MetricDef> _growthDefs = [
     'Sales CAGR',
     (m) => m.revCagr,
     '%',
-    help: 'Average yearly sales growth over the last 3 years (2 if less history).',
+    help:
+        'Average yearly sales growth over the last 3 years (2 if less history).',
   ),
   MetricDef(
     'p3',
@@ -1482,7 +1649,8 @@ final List<MetricDef> _growthDefs = [
     'Profit CAGR',
     (m) => m.profitCagr,
     '%',
-    help: 'Average yearly profit growth over the last 3 years (2 if less history).',
+    help:
+        'Average yearly profit growth over the last 3 years (2 if less history).',
   ),
   MetricDef(
     'cs',
@@ -1539,7 +1707,8 @@ final List<MetricDef> _growthDefs = [
     (m) => m.forwardPeg,
     'x',
     higherIsBetter: false,
-    help: 'P/E ÷ profit growth management guided for. Below 1 is often seen as cheap for the growth.',
+    help:
+        'P/E ÷ profit growth management guided for. Below 1 is often seen as cheap for the growth.',
   ),
   MetricDef(
     'ph',
@@ -1555,7 +1724,8 @@ final List<MetricDef> _growthDefs = [
     'Institutions Δ',
     (m) => m.instChange,
     'pp',
-    help: 'Change in foreign + domestic institutional holding over about a year.',
+    help:
+        'Change in foreign + domestic institutional holding over about a year.',
   ),
   MetricDef(
     'pl',
@@ -1572,7 +1742,8 @@ final List<MetricDef> _growthDefs = [
     'Sector growth',
     (m) => m.sectorRevGrowth,
     '%',
-    help: 'Median sales growth (last 12 months) of companies in the same sector.',
+    help:
+        'Median sales growth (last 12 months) of companies in the same sector.',
   ),
 ];
 
@@ -2014,4 +2185,70 @@ List<String> quarterStory(List<QuarterResult> qs, [int i = 0]) {
   final g = pctChange(q.revenue, ago?.revenue);
   if (g != null && g >= 25) out.add('Revenue up ${g.round()}% YoY');
   return out.take(4).toList();
+}
+
+/// One stock in a month's Multibagger Potential list.
+class Pick {
+  final String symbol;
+  final double? price, score, growthScore, marketCap;
+  const Pick(
+    this.symbol, {
+    this.price,
+    this.score,
+    this.growthScore,
+    this.marketCap,
+  });
+
+  factory Pick.fromMap(Map<String, dynamic> m) => Pick(
+    m['s'] as String,
+    price: _d(m['p']),
+    score: _d(m['mb'] ?? m['ml']),
+    growthScore: _d(m['gs']),
+    marketCap: _d(m['mc']),
+  );
+}
+
+/// How one month's list has done since it was published.
+class PickMonth {
+  final String month, date, kind;
+  final int count, doubled;
+  final double? avg, median, bench, bestReturn;
+  final String? bestSymbol;
+  const PickMonth({
+    required this.month,
+    required this.date,
+    this.kind = 'rules',
+    this.count = 0,
+    this.doubled = 0,
+    this.avg,
+    this.median,
+    this.bench,
+    this.bestReturn,
+    this.bestSymbol,
+  });
+
+  factory PickMonth.fromMap(Map<String, dynamic> m) => PickMonth(
+    month: m['m'] as String,
+    date: m['date'] as String? ?? '',
+    kind: m['kind'] as String? ?? 'rules',
+    count: (m['n'] as num?)?.toInt() ?? 0,
+    doubled: (m['doubled'] as num?)?.toInt() ?? 0,
+    avg: _d(m['avg']),
+    median: _d(m['median']),
+    bench: _d(m['bench']),
+    bestReturn: _d((m['best'] as Map?)?['ret']),
+    bestSymbol: (m['best'] as Map?)?['s'] as String?,
+  );
+}
+
+/// This month's picks plus the live track record of every past month.
+class PicksBoard {
+  final String? date;
+  final List<Pick> current;
+  final List<PickMonth> history;
+  const PicksBoard({
+    this.date,
+    this.current = const [],
+    this.history = const [],
+  });
 }

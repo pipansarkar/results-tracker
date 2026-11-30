@@ -57,11 +57,8 @@ class FirestoreRepository implements Repository {
   }
 
   @override
-  Stream<Company?> company(String symbol) => _db
-      .collection('companies')
-      .doc(symbol)
-      .snapshots()
-      .map((s) {
+  Stream<Company?> company(String symbol) =>
+      _db.collection('companies').doc(symbol).snapshots().map((s) {
         final data = s.data();
         return data == null ? null : Company.fromMap(data);
       });
@@ -148,6 +145,32 @@ class FirestoreRepository implements Repository {
       for (final e in (doc.data()?['items'] as List? ?? []))
         OrderWin.fromMap(Map<String, dynamic>.from(e as Map)),
     ];
+  }
+
+  @override
+  Future<PicksBoard> picks() async {
+    final col = _db.collection('picks');
+    final summary = (await col.doc('summary').get()).data();
+    final history = [
+      for (final e in (summary?['months'] as List? ?? []))
+        PickMonth.fromMap(Map<String, dynamic>.from(e as Map)),
+    ];
+    // This month's list, else last month's (before the first run of a month).
+    final now = DateTime.now();
+    Map<String, dynamic>? doc;
+    for (final d in [now, DateTime(now.year, now.month - 1)]) {
+      final id = '${d.year}-${d.month.toString().padLeft(2, '0')}';
+      doc = (await col.doc(id).get()).data();
+      if (doc != null) break;
+    }
+    return PicksBoard(
+      date: doc?['date'] as String?,
+      current: [
+        for (final e in (doc?['items'] as List? ?? []))
+          Pick.fromMap(Map<String, dynamic>.from(e as Map)),
+      ],
+      history: history,
+    );
   }
 
   @override

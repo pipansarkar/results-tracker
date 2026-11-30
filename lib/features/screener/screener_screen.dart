@@ -217,6 +217,11 @@ class _ScreenerScreenState extends ConsumerState<ScreenerScreen> {
         title: const Text('Screener'),
         actions: [
           IconButton(
+            tooltip: 'Multibagger Picks',
+            icon: const Icon(Icons.auto_awesome),
+            onPressed: () => context.push('/picks'),
+          ),
+          IconButton(
             tooltip: 'Save this screen & get alerts',
             icon: const Icon(Icons.bookmark_add_outlined),
             onPressed: _saveScreen,
@@ -750,7 +755,17 @@ class _Pill extends StatelessWidget {
     final v = d.get(m);
     final isGrowth =
         d.unit == '%' &&
-        const {'rg', 'pg', 'rgt', 'pgt', 'rq', 'pq', 'r3', 'p3', 'sg'}.contains(d.key);
+        const {
+          'rg',
+          'pg',
+          'rgt',
+          'pgt',
+          'rq',
+          'pq',
+          'r3',
+          'p3',
+          'sg',
+        }.contains(d.key);
     final signed =
         isGrowth || d.unit == 'dir' || d.unit == 'tone' || d.unit == 'pp';
     final color = signed && v != null && (v != 0 || isGrowth)

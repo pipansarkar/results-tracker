@@ -783,6 +783,14 @@ class SeedRepository implements Repository {
           mlOutlook: 72,
           mlTop10Chance: 18,
           mlWhy: 'rgt+,hi52+,ag-',
+          multibagger: bank ? null : 68,
+          multibaggerParts: bank ? const [] : const [75, 70, 60, 55, 60, 70],
+          redFlagCount: bank ? 0 : 1,
+          redFlagCodes: bank ? null : 'receivables',
+          incrementalRoce: bank ? null : 28,
+          growthYears: 4,
+          promoterBuying: 0.2,
+          institutional: 8,
           growthScore: ((rev / revPrev - 1) * 100 * 3 + 30)
               .clamp(5, 95)
               .roundToDouble(),
@@ -922,6 +930,49 @@ class SeedRepository implements Repository {
       worstReaction: [
         for (final m in sorted.reversed.take(3))
           {'s': m.symbol, 'r': -4.1, 'pg': m.profitGrowth},
+      ],
+    );
+  }
+
+  @override
+  Future<PicksBoard> picks() async {
+    final m = await screener();
+    final top = [...m]
+      ..sort((a, b) => (b.growthScore ?? 0).compareTo(a.growthScore ?? 0));
+    return PicksBoard(
+      date: '2026-11-02',
+      current: [
+        for (final s in top.take(8))
+          Pick(
+            s.symbol,
+            price: s.price,
+            score: s.growthScore,
+            growthScore: s.growthScore,
+            marketCap: s.marketCap,
+          ),
+      ],
+      history: const [
+        PickMonth(
+          month: '2026-09',
+          date: '2026-09-01',
+          count: 20,
+          doubled: 1,
+          avg: 14.2,
+          median: 9.5,
+          bench: 3.1,
+          bestReturn: 108.0,
+          bestSymbol: 'KPITTECH',
+        ),
+        PickMonth(
+          month: '2026-10',
+          date: '2026-10-01',
+          count: 20,
+          avg: 4.8,
+          median: 3.9,
+          bench: 1.2,
+          bestReturn: 31.0,
+          bestSymbol: 'TCS',
+        ),
       ],
     );
   }

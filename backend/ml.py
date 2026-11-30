@@ -33,6 +33,7 @@ from typing import Dict, List, Optional, Tuple
 
 import growth
 import metrics
+import quality
 
 log = logging.getLogger("pipeline")
 
@@ -51,7 +52,12 @@ FEATURES: List[Tuple[str, int]] = [
     ("m1", 0), ("m3", 0), ("m6", 0), ("m12", 0), ("hi52", 0), ("lo52", 0), ("vol", 0), ("logliq", 0),
     ("sg", 1), ("sp", 1), ("sm6", 0),
     ("ph", 0), ("ih", 0), ("pl", -1),
+    # red flags / compounding / smart money (quality.py, flows.py)
+    ("cc", 1), ("rdd", 0), ("idd", 0), ("dil3", -1), ("iroce", 1), ("gyrs", 1), ("inst", 0), ("pld", -1),
+    ("pb12", 0), ("ib12", 0), ("inst6", 0), ("star12", 0),
 ]
+DOUBLE_WEEKS = 104
+GATE_2X = {"folds": 6, "lift": 1.5, "beats_base": 0.8}
 NAMES = [f for f, _ in FEATURES]
 
 
@@ -131,7 +137,8 @@ def _holding_change(holding: List[Dict], t: str) -> Dict:
     return out
 
 
-def features_asof(quarters: List[Dict], holding: List[Dict], series, t: str) -> Optional[Dict]:
+def features_asof(quarters: List[Dict], holding: List[Dict], series, t: str,
+                  sym: Optional[str] = None, flows=None) -> Optional[Dict]:
     """Features for one stock as of t (YYYY-MM-DD), or None if it can't be priced."""
     ds, cl, val = series
     qs = _asof(quarters, t)
@@ -168,6 +175,11 @@ def features_asof(quarters: List[Dict], holding: List[Dict], series, t: str) -> 
         f["pe_rel"] = m["pe"] / median(pes)
     f.update(price_features(ds, cl, val, t))
     f.update(_holding_change(holding, t))
+    held = [h for h in holding or [] if h.get("date") and h["date"][:10] <= t]
+    q = quality.checks(qs, held, None, None, date.fromisoformat(t))
+    f.update({k: q.get(k) for k in ("cc", "rdd", "idd", "dil3", "iroce", "gyrs", "inst", "pld")})
+    if flows is not None and sym:
+        f.update(flows.signals(sym, t, m["mc"]))
     return f
 
 
@@ -234,9 +246,10 @@ def month_ends(weeks: List[str], start: str, end: str) -> List[str]:
 
 
 def build(stocks: Dict[str, Dict], weekly, sector_of: Dict[str, str], today: date,
-          start: str = "2019-06-01"):
+          start: str = "2019-06-01", flows=None):
     """stocks: {sym: {"quarters": [...], "holding": [...]}}.
-    Returns (snapshots {t: {sym: features}}, labels {t: {sym: (pct, top10)}})."""
+    Returns (snapshots {t: {sym: features}},
+             labels {t: {sym: (12m pct rank, top10, doubled in 2y or None)}})."""
     series = {}
     for s in stocks:
         key = weekly.key_of.get(s)
@@ -245,7 +258,7 @@ def build(stocks: Dict[str, Dict], weekly, sector_of: Dict[str, str], today: dat
     for t in month_ends(weekly.weeks, start, today.isoformat()):
         rows = {}
         for s, d in stocks.items():
-            f = features_asof(d["quarters"], d.get("holding") or [], series[s], t)
+            f = features_asof(d["quarters"], d.get("holding") or [], series[s], t, s, flows)
             if f and f["mc"] >= MIN_MCAP_THEN:
                 rows[s] = f
         if len(rows) < 100:
@@ -266,7 +279,16 @@ def build(stocks: Dict[str, Dict], weekly, sector_of: Dict[str, str], today: dat
                 rets[s] = p1 / p0 - 1
         if len(rets) >= 100:
             pr = pct_ranks(rets)
-            labels[t] = {s: (pr[s], pr[s] >= 90) for s in pr}
+            fwd2 = (date.fromisoformat(t) + timedelta(weeks=DOUBLE_WEEKS)).isoformat()
+            dbl = {}
+            if fwd2 <= weekly.weeks[-1]:
+                for s in pr:
+                    ds, cl, _ = series[s]
+                    k = bisect_right(ds, fwd2)
+                    p0 = _price_at(ds, cl, t)
+                    p2 = _price_at(ds, cl, fwd2) or (cl[k - 1] if k > 0 else None)
+                    dbl[s] = bool(p0 and p2 and p2 / p0 >= 2)
+            labels[t] = {s: (pr[s], pr[s] >= 90, dbl.get(s)) for s in pr}
     return snaps, labels
 
 
@@ -290,6 +312,17 @@ def _xy(snaps, labels, months):
     return (np.vstack(X), np.array(y), np.array(top)) if X else (None, None, None)
 
 
+def _xy2(snaps, labels, months):
+    import numpy as np
+    X, y = [], []
+    for t in months:
+        syms = [s for s in labels[t] if s in snaps[t] and len(labels[t][s]) > 2 and labels[t][s][2] is not None]
+        if syms:
+            X.append(_matrix(snaps[t], syms))
+            y += [labels[t][s][2] for s in syms]
+    return (np.vstack(X), np.array(y)) if X else (None, None)
+
+
 def _kw(seed):
     return dict(max_depth=3, learning_rate=0.05, max_iter=150, min_samples_leaf=300,
                 l2_regularization=2.0, monotonic_cst=[d for _, d in FEATURES], random_state=seed)
@@ -298,9 +331,18 @@ def _kw(seed):
 class Ensemble:
     """A few models, each on a random 80% of training months (bagging)."""
 
-    def __init__(self, snaps, labels, months: List[str], classifier: bool = True):
+    def __init__(self, snaps, labels, months: List[str], classifier: bool = True, doubles: bool = False):
         from sklearn.ensemble import HistGradientBoostingClassifier, HistGradientBoostingRegressor
-        self.regs, self.clfs = [], []
+        self.regs, self.clfs, self.dbls = [], [], []
+        if doubles:  # "doubled within 2 years": only months whose 2-year outcome is known
+            for seed in SEEDS:
+                rnd = random.Random(seed + 10)
+                sub = [m for m in months if rnd.random() < 0.8] or months
+                X, y = _xy2(snaps, labels, sub)
+                if X is not None and y.any() and not y.all():
+                    self.dbls.append(HistGradientBoostingClassifier(**_kw(seed)).fit(X, y))
+            if not classifier:
+                return
         for seed in SEEDS:
             rnd = random.Random(seed)
             sub = [m for m in months if rnd.random() < 0.8] or months
@@ -313,6 +355,11 @@ class Ensemble:
 
     def predict(self, X):
         return sum(m.predict(X) for m in self.regs) / len(self.regs)
+
+    def double(self, X):
+        if not self.dbls:
+            return None
+        return sum(m.predict_proba(X)[:, 1] for m in self.dbls) / len(self.dbls)
 
     def top10(self, X):
         if not self.clfs:
@@ -351,6 +398,42 @@ def walk_forward(snaps, labels, every: int = 3, min_train: int = 12) -> List[Dic
     return out
 
 
+def walk_forward_2x(snaps, labels, every: int = 3, top: int = 50) -> List[Dict]:
+    """Out-of-sample test of "doubled within 2 years": of the model's top 50,
+    how many doubled, vs the share of all stocks that doubled (base rate)."""
+    known = sorted(t for t in labels if any(len(v) > 2 and v[2] is not None for v in labels[t].values()))
+    out = []
+    for t in known[::every]:
+        cutoff = (date.fromisoformat(t) - timedelta(weeks=DOUBLE_WEEKS, days=EMBARGO_DAYS)).isoformat()
+        train = [m for m in known if m <= cutoff]
+        if len(train) < 12:
+            continue
+        ens = Ensemble(snaps, labels, train, classifier=False, doubles=True)
+        if not ens.dbls:
+            continue
+        syms = [s for s in labels[t] if s in snaps[t] and labels[t][s][2] is not None]
+        p = ens.double(_matrix(snaps[t], syms))
+        ranked = sorted(zip(p, syms), reverse=True)[:top]
+        hits = sum(labels[t][s][2] for _, s in ranked)
+        base = sum(labels[t][s][2] for s in syms) / len(syms)
+        out.append({"t": t, "n": len(syms), "precision": round(hits / len(ranked) * 100, 1),
+                    "base": round(base * 100, 1)})
+    return out
+
+
+def gate_2x(wf2: List[Dict]) -> Dict:
+    if not wf2:
+        return {"folds": 0, "enabled": False}
+    prec = sum(r["precision"] for r in wf2) / len(wf2)
+    base = sum(r["base"] for r in wf2) / len(wf2)
+    beats = sum(r["precision"] > r["base"] for r in wf2) / len(wf2)
+    res = {"folds": len(wf2), "precision": round(prec, 1), "base": round(base, 1),
+           "lift": round(prec / base, 2) if base else None, "beatsBase": round(beats, 2)}
+    res["enabled"] = (len(wf2) >= GATE_2X["folds"] and base > 0 and prec / base >= GATE_2X["lift"]
+                      and beats >= GATE_2X["beats_base"])
+    return res
+
+
 def gate(wf: List[Dict]) -> Dict:
     """Publish only with real out-of-sample skill (see GATE)."""
     ok = [r for r in wf if not math.isnan(r["ml"])]
@@ -369,8 +452,8 @@ def gate(wf: List[Dict]) -> Dict:
     return res
 
 
-def final_model(snaps, labels) -> Ensemble:
-    return Ensemble(snaps, labels, sorted(labels), classifier=True)
+def final_model(snaps, labels, doubles: bool = False) -> Ensemble:
+    return Ensemble(snaps, labels, sorted(labels), classifier=True, doubles=doubles)
 
 
 def predict(ens: Ensemble, rows: Dict[str, Dict], n_reasons: int = 3) -> Dict[str, Dict]:
@@ -382,6 +465,7 @@ def predict(ens: Ensemble, rows: Dict[str, Dict], n_reasons: int = 3) -> Dict[st
     X = _matrix(rows, syms)
     pred = ens.predict(X)
     p10 = ens.top10(X)
+    p2x = ens.double(X) if getattr(ens, "dbls", None) else None
     ranks = pct_ranks(dict(zip(syms, map(float, pred))))
     # Drivers: set one feature at a time to the market median and see how
     # much the prediction moves.
@@ -401,6 +485,8 @@ def predict(ens: Ensemble, rows: Dict[str, Dict], n_reasons: int = 3) -> Dict[st
         r = {"ml": round(ranks[s])}
         if p10 is not None:
             r["p10"] = round(float(p10[i]) * 100)
+        if p2x is not None:
+            r["p2x"] = round(float(p2x[i]) * 100)
         if why:
             r["why"] = ",".join(why)
         out[s] = r

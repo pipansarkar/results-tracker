@@ -875,3 +875,75 @@ def test_old_xbrl_without_main_contexts_still_parses():
 </xbrli:xbrl>"""
     q = parse_xbrl(xml)
     assert q and q[0].period == "Q2FY20" and q[0].revenue == 38977.0
+
+
+def test_quality_red_flags_and_compounding():
+    from datetime import date
+    import quality
+    qs = _qs(1000, 0.05, n=16)  # growing, 4 years of quarters
+    for i, q in enumerate(qs):
+        q.update(pbt=q["revenue"] * 0.15, financeCost=5, shares=10.0 if i < 12 else 7.0, eps=1.0,
+                 equity=2000 - i * 60, debt=200)
+    qs[0]["bs"] = {"receivables": 600, "inventories": 100}
+    qs[4]["bs"] = {"receivables": 150, "inventories": 100}
+    qs[0]["cf"] = {"months": 12, "cfo": 50, "capex": -40}
+    hold = [{"date": "2026-09-30", "fii": 3, "dii": 2, "pledge": 12},
+            {"date": "2025-09-30", "fii": 3, "dii": 2, "pledge": 2}]
+    flags = [["2026-03-01", "auditor_exit", "high"], ["2021-01-01", "default", "high"]]
+    q = quality.checks(qs, hold, flags, {"calls12": 1}, date(2026, 11, 30))
+    assert q["cc"] < 0.5 and q["rdd"] > 30 and q["dil3"] > 25 and q["pld"] == 10
+    assert q["evf"] == 1 and q["inst"] == 5 and q["calls12"] == 1 and q["gyrs"] == 2
+    assert set(q["rfl"].split(",")) == {"cash", "receivables", "dilution", "pledge", "auditor_exit"}
+    assert q["iroce"] > 0
+
+
+def test_flows_signals_and_party_kinds():
+    import flows as fl
+    assert fl.kind_of_party("ASHISH KACHOLIA") == "star"
+    assert fl.kind_of_party("SBI MUTUAL FUND") == "inst"
+    rows = fl.pit_rows([{"symbol": "ABC", "acqfromDt": "10-Jun-2026", "acqName": "Mr Promoter",
+                         "personCategory": "Promoter Group", "acqMode": "Market Purchase",
+                         "tdpTransactionType": "Buy", "secVal": "50000000", "buyValue": "0", "sellValue": "0"}])
+    deals = [{"s": "ABC", "d": "2026-08-01", "k": "bulk", "w": "ASHISH KACHOLIA", "b": 1, "v": 4.0, "p": 0},
+             {"s": "ABC", "d": "2026-09-01", "k": "block", "w": "XYZ MUTUAL FUND", "b": 1, "v": 10.0, "p": 0},
+             {"s": "ABC", "d": "2024-01-01", "k": "bulk", "w": "ASHISH KACHOLIA", "b": 1, "v": 99.0, "p": 0}]
+    f = fl.Flows(fl.merge(rows, deals + deals))  # duplicates merged away
+    sig = f.signals("ABC", "2026-11-30", 1000)
+    assert sig["pb12"] == 0.5 and sig["star12"] == 0.4 and sig["inst6"] == 1.0 and sig["nstar"] == 1
+    assert fl.unpack(fl.pack(rows)) == rows
+
+
+def test_multibagger_score_gates_and_track_record():
+    from datetime import date
+    import picks as pk
+    good = {"s": "A", "gs": 80, "gx": [80, 70, None, None, 60, None, 70, None], "mc": 2000, "liq": 2,
+            "iroce": 30, "gyrs": 5, "cc": 1.0, "pb12": 0.3, "inst": 4, "calls12": 1, "promise": 90}
+    assert 60 < pk.score(good)["mb"] <= 100
+    assert pk.score({**good, "evf": 1}) == {}       # auditor exit etc.
+    assert pk.score({**good, "mc": 50000}) == {}     # too big to multiply easily
+    assert pk.score({**good, "liq": 0.1}) == {}      # too illiquid
+    rows = [{**good, "s": f"S{i}", "mb": i, "p": 100} for i in range(30)]
+    top = pk.choose(rows)
+    assert len(top) == 20 and top[0]["s"] == "S29"
+    prices = {("S29", "2026-01-02"): 100, ("S29", "2026-11-30"): 250}
+    out = pk.track({"2026-01": {"date": "2026-01-02", "items": top[:1]}},
+                   lambda s, d: prices.get((s, d)), lambda d: 0.05, date(2026, 11, 30))
+    m = out["months"][0]
+    assert m["avg"] == 150.0 and m["doubled"] == 1 and m["bench"] == 5.0
+
+
+def test_ml_doubling_target_is_tested_out_of_sample():
+    import random
+    import ml
+    random.seed(1)
+    months = [f"{y}-{m:02d}-28" for y in range(2019, 2025) for m in range(1, 13)]
+    snaps, labels = {}, {}
+    for t in months:
+        rows = {f"S{i}": {"rgt": random.uniform(-20, 60)} for i in range(400)}
+        snaps[t] = rows
+        pr = ml.pct_ranks({s: f["rgt"] + random.gauss(0, 10) for s, f in rows.items()})
+        labels[t] = {s: (pr[s], pr[s] >= 90, rows[s]["rgt"] + random.gauss(0, 10) > 50) for s in rows}
+    wf2 = ml.walk_forward_2x(snaps, labels)
+    assert wf2 and all(r["t"] >= "2021-02" for r in wf2)  # 2 years + embargo before the first test
+    g = ml.gate_2x(wf2)
+    assert g["lift"] > 2 and g["enabled"]

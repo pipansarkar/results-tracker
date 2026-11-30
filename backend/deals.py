@@ -70,10 +70,12 @@ def insider(nse, start: date, end: date) -> List[Dict]:
                      {"index": "equities", "from_date": nse_date(start), "to_date": nse_date(end)})
     rows = d.get("data", []) if isinstance(d, dict) else d
     out = []
+    from flows import trade_side_value
     for r in rows:
-        buy_v, sell_v = _f(r.get("buyValue")) or 0, _f(r.get("sellValue")) or 0
-        side = "buy" if buy_v >= sell_v else "sell"
-        val = buy_v if side == "buy" else sell_v
+        b, val = trade_side_value(r)
+        if not b:
+            continue  # pledges, revocations etc. are not trades
+        side = "buy" if b > 0 else "sell"
         out.append({
             "symbol": r.get("symbol"), "date": _iso(r.get("date") or r.get("intimDt")),
             "kind": "insider", "who": (r.get("acqName") or "").strip(),

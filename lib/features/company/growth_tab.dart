@@ -102,6 +102,8 @@ class GrowthTab extends ConsumerWidget {
                   ],
                 ),
         ),
+        if (m.multibagger != null) _MbCard(m),
+        _ChecksCard(m),
         if (m.mlOutlook != null) _MlCard(m),
         if (px.length >= 6)
           _Card(
@@ -167,7 +169,15 @@ const _pillars = [
 ];
 
 const _signalKeys = [
+  'mb',
+  'p2x',
   'ml',
+  'rf',
+  'iroce',
+  'cc',
+  'pb12',
+  'star12',
+  'inst',
   'ob',
   'ce',
   'cx',
@@ -431,6 +441,13 @@ class _MlCard extends StatelessWidget {
               ),
             ],
           ),
+          if (m.mlDoubleChance != null) ...[
+            const SizedBox(height: 6),
+            Text(
+              'Chance of doubling within 2 years: ${m.mlDoubleChance!.round()}%',
+              style: text.bodyMedium,
+            ),
+          ],
           if (m.mlTop10Chance != null) ...[
             const SizedBox(height: 6),
             Text(
@@ -602,6 +619,155 @@ class _SignalRow extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+const _mbParts = [
+  'Growth Score',
+  'Compounding engine',
+  'Smart money',
+  'Under-discovered',
+  'Price strength',
+  'Management',
+];
+
+class _MbCard extends StatelessWidget {
+  const _MbCard(this.m);
+  final StockMetrics m;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    final mb = m.multibagger!;
+    return _Card(
+      title: 'Multibagger Potential',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Text(
+                '${mb.round()}',
+                style: text.headlineSmall?.copyWith(
+                  fontWeight: FontWeight.bold,
+                  color: growthColor(mb, scheme),
+                ),
+              ),
+              Text(' / 100', style: text.bodyMedium),
+            ],
+          ),
+          const SizedBox(height: 6),
+          for (final (i, name) in _mbParts.indexed)
+            if (i < m.multibaggerParts.length && m.multibaggerParts[i] != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: 150,
+                      child: Text(name, style: text.bodySmall),
+                    ),
+                    Expanded(
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(4),
+                        child: LinearProgressIndicator(
+                          value: m.multibaggerParts[i]! / 100,
+                          minHeight: 6,
+                          backgroundColor: scheme.surfaceContainerHighest,
+                          color: growthColor(
+                            m.multibaggerParts[i]!.toDouble(),
+                            scheme,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text('${m.multibaggerParts[i]}', style: text.bodySmall),
+                  ],
+                ),
+              ),
+          const SizedBox(height: 8),
+          Text(
+            'Rules-based shortlist score, only for stocks passing the safety '
+            'checks below. See the Picks screen for the monthly top 20 and how '
+            'past lists have done.',
+            style: text.bodySmall,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Plain words for red-flag codes (backend/quality.py + redflags.py).
+const _flagWords = {
+  'cash': 'Profits not turning into cash',
+  'receivables': 'Customers paying much slower',
+  'inventory': 'Inventory piling up',
+  'dilution': 'Heavy share dilution (3 years)',
+  'pledge': 'Promoter pledge rising',
+  'auditor_exit': 'Auditor resigned',
+  'kmp_exit': 'Top management exit',
+  'rating_down': 'Credit rating downgrade',
+  'default': 'Default / delayed payment',
+  'fraud': 'Fraud / forensic audit',
+};
+
+class _ChecksCard extends StatelessWidget {
+  const _ChecksCard(this.m);
+  final StockMetrics m;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final flags = [
+      for (final c in (m.redFlagCodes ?? '').split(','))
+        if (c.isNotEmpty) _flagWords[c] ?? c,
+    ];
+    final good = <String>[
+      if ((m.incrementalRoce ?? 0) >= 20)
+        'New investments earn well: incremental ROCE ${m.incrementalRoce!.toStringAsFixed(0)}%',
+      if ((m.growthYears ?? 0) >= 3)
+        'Sales grew ${m.growthYears!.round()} years in a row',
+      if ((m.cashConversion ?? 0) >= 0.8)
+        'Profits turn into cash (${m.cashConversion!.toStringAsFixed(1)}x)',
+      if ((m.promoterBuying ?? 0) > 0) 'Promoters bought shares in the market',
+      if ((m.starBuyers ?? 0) > 0)
+        'Well-known investor${m.starBuyers! > 1 ? 's' : ''} bought via bulk/block deals',
+      if ((m.institutionBuying ?? 0) > 0) 'Funds bought via bulk/block deals',
+      if (m.institutional != null && m.institutional! < 10)
+        'Under-discovered: institutions own only ${m.institutional!.toStringAsFixed(1)}%',
+      if ((m.promiseKept ?? 0) >= 75)
+        'Management kept ${m.promiseKept!.round()}% of its promises',
+    ];
+    if (flags.isEmpty && good.isEmpty && m.redFlagCount == null) {
+      return const SizedBox.shrink();
+    }
+    Widget line(String t, IconData icon, Color color) => Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, size: 16, color: color),
+          const SizedBox(width: 8),
+          Expanded(child: Text(t, style: text.bodySmall)),
+        ],
+      ),
+    );
+    return _Card(
+      title: 'Safety, compounding & smart money',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (flags.isEmpty && m.redFlagCount != null)
+            line('No red flags found', Icons.verified_outlined, gainColor),
+          for (final f in flags)
+            line(f, Icons.warning_amber_rounded, lossColor),
+          for (final g in good) line(g, Icons.check_circle_outline, gainColor),
+        ],
       ),
     );
   }

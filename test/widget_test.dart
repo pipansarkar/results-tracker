@@ -141,6 +141,7 @@ void main() {
     expect(find.textContaining('Price strength · info only'), findsOneWidget);
     expect(find.text('ML outlook (12 months)'), findsOneWidget);
     expect(find.text('sales growth'), findsOneWidget);
+    expect(find.text('Safety, compounding & smart money'), findsOneWidget);
 
     // Financials tab: balance sheet + cash flow.
     await tapTab('Financials');
@@ -254,6 +255,18 @@ void main() {
     await tester.tap(find.text('Watchlist').last);
     await tester.pumpAndSettle();
     expect(find.text('Find a stock'), findsOneWidget);
+  });
+
+  testWidgets('Multibagger Picks: list and live track record', (tester) async {
+    await pumpApp(tester);
+    await tester.tap(find.text('Screener').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Multibagger Picks'));
+    await tester.pumpAndSettle();
+    expect(find.text('Multibagger Picks'), findsOneWidget);
+    expect(find.text('Track record (live)'), findsOneWidget);
+    expect(find.text('+14.2%'), findsOneWidget);
+    expect(find.byType(ListTile), findsWidgets);
   });
 
   testWidgets('Search bar finds a stock by name', (tester) async {
