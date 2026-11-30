@@ -77,7 +77,7 @@ CAL_FUTURE_DAYS = 45
 UNIVERSE_REFRESH_DAYS = 7
 # Track every NSE company with market cap of at least MIN_MCAP ₹ crore
 # (refreshed weekly). TOP_N > 0 additionally caps the count.
-MIN_MCAP = float(os.environ.get("MIN_MCAP", "500"))
+MIN_MCAP = float(os.environ.get("MIN_MCAP", "100"))
 TOP_N = int(os.environ.get("TOP_N", "0"))
 # Every scheduled run spends up to this long loading history for stocks that
 # don't have it yet, until the whole market is done. Fully automatic.
@@ -227,7 +227,7 @@ class Pipeline:
     # -------------------------------------------------------------- universe
 
     def refresh_universe(self, force: bool = False) -> None:
-        """Weekly: every NSE company with market cap ≥ MIN_MCAP (₹500 Cr by
+        """Weekly: every NSE company with market cap ≥ MIN_MCAP (₹100 Cr by
         default), with names, sectors and the Nifty 500 flag. Automatic."""
         last = self.state.get("universeRefreshed")
         fresh = last and date.fromisoformat(last) > self.today - timedelta(days=UNIVERSE_REFRESH_DAYS)
@@ -1039,6 +1039,76 @@ class Pipeline:
 
     # -------------------------------------------------------------- screener
 
+    def process_prices(self, minutes: float = 6) -> None:
+        """Daily closes for every NSE stock, two years back (bhavcopy files).
+        Newest days first; the backfill finishes over a few runs."""
+        import prices as px
+        import time as _t
+
+        stored = set(self.state.get("priceDays") or [])
+        no_file = set(self.state.get("priceNoFile") or [])
+        todo = px.missing_days(stored, no_file, self.today)
+        if not todo:
+            return
+        deadline = _t.time() + minutes * 60
+        docs: Dict[str, Dict] = {}
+        added = 0
+        for d in todo:
+            if _t.time() > deadline:
+                break
+            day = px.fetch_day(self.nse, d)
+            if day is None:
+                no_file.add(d.isoformat())
+                continue
+            did = px.doc_id(d)
+            if did not in docs:
+                docs[did] = px.unpack(self.store.get(f"prices/{did}"))
+            docs[did][d.isoformat()] = day
+            stored.add(d.isoformat())
+            added += 1
+        for did, days in docs.items():
+            self.store.set(f"prices/{did}", px.pack(days))
+        cutoff = (self.today - timedelta(days=px.HIST_DAYS + 20)).isoformat()
+        self.state["priceDays"] = sorted(x for x in stored if x >= cutoff)
+        self.state["priceNoFile"] = sorted(x for x in no_file if x >= cutoff)
+        log.info("prices: %d days added, %d stored, %d still to load", added,
+                 len(self.state["priceDays"]), len(px.missing_days(stored, no_file, self.today)))
+
+    def ml_outlook(self, hist, companies: Dict[str, Dict], sector_of: Dict[str, str]) -> Dict[str, float]:
+        """ML outlook per symbol, but only once the model has proven itself.
+
+        Weekly, a walk-forward test trains on past months and scores later
+        ones it never saw. The outlook is published only when, over the last
+        6 test months, it beats the Growth Score in at least 4 and averages a
+        rank correlation of 0.03+. Until then nothing is shown."""
+        import math
+        import ml
+        syms = list(self.universe)
+        snaps, labels, series = ml.build(companies, hist, syms, sector_of, self.today)
+        ev = self.state.get("mlEval") or {}
+        if not ev or ev.get("date", "") <= (self.today - timedelta(days=7)).isoformat():
+            wf = ml.walk_forward(snaps, labels)[-6:]
+            ok = [r for r in wf if not math.isnan(r["gs"])]
+            mean_ml = sum(r["ml"] for r in ok) / len(ok) if ok else 0
+            mean_gs = sum(r["gs"] for r in ok) / len(ok) if ok else 0
+            wins = sum(r["ml"] > r["gs"] for r in ok)
+            ev = {"date": self.today.isoformat(), "months": len(ok), "ml": round(mean_ml, 3),
+                  "gs": round(mean_gs, 3), "wins": wins,
+                  "enabled": len(ok) >= 6 and wins >= 4 and mean_ml >= 0.03}
+            self.state["mlEval"] = ev
+            log.info("ML check: %d test months, model %.3f vs Growth Score %.3f, wins %d -> %s",
+                     len(ok), mean_ml, mean_gs, wins, "ON" if ev["enabled"] else "off")
+        if not ev.get("enabled"):
+            return {}
+        t = self.today.isoformat()
+        rows = {}
+        for s in syms:
+            f = ml.features_asof(companies.get(s) or {}, series[s], t)
+            if f:
+                rows[s] = f
+        ml.add_sector(rows, sector_of)
+        return ml.predict_today(snaps, labels, rows)
+
     def process_screener(self, force: bool = False, chunk: int = 400) -> None:
         """Ratios for every stock -> screener/{n} docs (compact keys, ~400
         stocks each, to stay under Firestore's 1 MB document limit).
@@ -1050,6 +1120,7 @@ class Pipeline:
             return
         companies = dict(self.store.list("companies"))
         rows = []
+        numbers_queue: List[str] = []
         backfill_ci = 0
         for sym, info in sorted(self.universe.items()):
             doc = companies.get(sym) or {}
@@ -1075,12 +1146,34 @@ class Pipeline:
                 except ValueError:
                     pass
             rows.append({"s": sym, **m})
+            nums = doc.get("callNumbers") or {}
+            if (ci or {}).get("date") and (not nums or nums.get("needsAi")
+                                           or (nums.get("date") or "") < ci["date"][:10]):
+                numbers_queue.append(sym)
+        self.state["numbersQueue"] = numbers_queue
+        sector_of = {s: (u.get("sector") or (companies.get(s) or {}).get("sector") or "")
+                     for s, u in self.universe.items()}
+        hist = None
+        try:
+            import prices as px
+            hist = px.History.load(self.store, self.today)
+            price_sig = px.all_signals(hist, list(self.universe), self.today)
+        except Exception as e:
+            log.warning("price signals failed: %s", e)
+            price_sig = {}
         try:  # growth metrics + Growth Score (same rows, no extra reads/writes)
             import growth
-            growth.enrich(rows, companies, {s: (u.get("sector") or (companies.get(s) or {}).get("sector") or "")
-                                            for s, u in self.universe.items()})
+            growth.enrich(rows, companies, sector_of, prices=price_sig)
         except Exception as e:
             log.warning("growth score failed: %s", e)
+        if hist is not None and len(hist.dates) > 300:
+            try:
+                outlook = self.ml_outlook(hist, companies, sector_of)
+                for r in rows:
+                    if r["s"] in outlook:
+                        r["ml"] = outlook[r["s"]]
+            except Exception as e:
+                log.warning("ML outlook failed: %s", e)
         old_chunks = self.state.get("screenerChunks", 0)
         n = 0
         for n, i in enumerate(range(0, len(rows), chunk)):
@@ -1112,6 +1205,51 @@ class Pipeline:
             if sym not in q:
                 q.append(sym)  # rewrite "future potential" from the new call
         return info
+
+    def process_call_numbers(self, minutes: float = 2) -> None:
+        """Order book, capex, capacity and targets from each company's latest
+        concall summary (companies queued by the daily screener build)."""
+        import call_numbers as cn
+        import time as _t
+        from summarize import QuotaExceeded
+
+        queue = [s for s in self.state.get("numbersQueue", []) if s in self.universe]
+        if not queue:
+            return
+        deadline = _t.time() + minutes * 60
+        done = 0
+        while queue and _t.time() < deadline:
+            batch, queue = queue[:cn.BATCH], queue[cn.BATCH:]
+            found, ask = {}, []
+            for sym in batch:
+                calls = [c for _, c in self.store.list(f"companies/{sym}/concalls")
+                         if c.get("v", 1) >= 2 and c.get("kind", "earnings") in ("earnings", "analyst")]
+                if not calls:
+                    continue
+                last = max(calls, key=lambda c: c.get("date") or "")
+                found[sym] = cn.from_call(last)
+                if found[sym].get("needsAi"):
+                    ask.append({"symbol": sym, "name": self.universe[sym]["name"], "notes": cn.notes(last)})
+            if ask:
+                try:
+                    plans = cn.extract(ask)
+                except QuotaExceeded as e:
+                    log.warning("concall numbers paused (quota): %s", str(e)[:120])
+                    self.state["numbersQueue"] = batch + queue
+                    break
+                except Exception as e:
+                    log.warning("concall numbers batch failed: %s", e)
+                    plans = {}
+                for a in ask:
+                    if a["symbol"] in plans:
+                        found[a["symbol"]].update(plans[a["symbol"]])
+                        found[a["symbol"]].pop("needsAi", None)
+            for sym, nums in found.items():
+                if not nums.get("needsAi"):
+                    self.store.set(f"companies/{sym}", {"callNumbers": nums}, merge=True)
+                    done += 1
+            self.state["numbersQueue"] = queue
+        log.info("concall numbers: %d companies done, %d queued", done, len(self.state.get("numbersQueue", [])))
 
     def process_profiles(self, minutes: float = 4) -> None:
         """'About', 'future potential' and sector for every company (Gemini
@@ -1586,6 +1724,11 @@ class Pipeline:
             self.store.set(path, doc)
             if not is_doc:  # then capture every Q&A question in a separate pass
                 self._queue_qa(sym, cid, url, item["filed"])
+                wanted = self._wanted(items)
+                if wanted and wanted[0] is item:  # the newest call: its forward numbers
+                    import call_numbers as cn
+                    nums = cn.from_call(doc)
+                    self.store.set(f"companies/{sym}", {"callNumbers": nums}, merge=True)
             for gid, gx in guidance_all:  # replace this call's guidance items
                 if (gx.get("callId") or gx.get("madeIn")) == cid and gx.get("status") != "superseded":
                     self.store.set(f"companies/{sym}/guidance/{gid}", {"madeIn": period, "metric": "other",
@@ -1767,12 +1910,24 @@ def main() -> None:
             except Exception as e:
                 log.warning("Q&A failed: %s", e)
             pipe.save_state()
+        if not symbols and pipe.budget_ok("concall numbers"):
+            try:
+                pipe.process_call_numbers(min(float(os.environ.get("NUMBERS_MINUTES", "2")), left() - 18))
+            except Exception as e:
+                log.warning("concall numbers failed: %s", e)
+            pipe.save_state()
         if not symbols and pipe.budget_ok("profiles"):
             try:
                 pipe.process_profiles(min(float(os.environ.get("PROFILE_MINUTES", "4")), left() - 18))
                 pipe.sync_company_list()  # sectors filled in by profiles
             except Exception as e:
                 log.warning("profiles failed: %s", e)
+            pipe.save_state()
+        if not symbols and left() > 12:
+            try:  # daily closes, two years back (a few runs to fill)
+                pipe.process_prices(minutes=min(float(os.environ.get("PRICE_MINUTES", "6")), left() - 10))
+            except Exception as e:
+                log.warning("prices failed: %s", e)
             pipe.save_state()
         # Catch-up history last, with whatever time is left in this run.
         if not args.backfill_all and not args.backfill and not args.no_history and not symbols \

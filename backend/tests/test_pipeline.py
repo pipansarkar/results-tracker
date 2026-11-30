@@ -721,7 +721,7 @@ def test_growth_metrics_and_score():
     f, s = rows
     assert f["cy"] == 3 and f["r3"] > 20 and f["cs"] == f["cn"] == 8
     assert f["ph"] == 2 and f["ih"] == 4 and abs(f["mt"]) < 0.1
-    assert f["gs"] >= 75 and len(f["gx"]) == 6
+    assert f["gs"] >= 75 and len(f["gx"]) == len(growth.PILLARS)
     assert "gs" in s and s["gs"] < 35  # shrinking business scores low
     assert "sg" not in f  # sector median needs at least 5 companies
 
@@ -740,3 +740,80 @@ def test_share_count_is_checked_against_profit_per_share():
     assert metrics.shares_of(qs) == 25.0
     assert metrics.shares_of([{"shares": 24.0, "pat": 500.0, "eps": 20.0}]) == 24.0  # close enough: keep
     assert metrics.shares_of([{"shares": 24.0}]) == 24.0  # nothing to check against
+
+
+def test_price_history_adjusts_splits_and_gives_signals(tmp_path):
+    from datetime import date, timedelta
+    import prices as px
+    from store import LocalStore
+    st = LocalStore(tmp_path)
+    days, d, price = {}, date(2025, 11, 3), 100.0
+    while d <= date(2026, 11, 27):
+        if d.weekday() < 5:
+            prev = price
+            price *= 1.002
+            row = [round(price, 2), 50, round(prev, 2)]
+            if d == date(2026, 6, 1):  # 1:2 split: price halves, NSE's prev close too
+                price /= 2
+                row = [round(price, 2), 50, round(prev / 2, 2)]
+            days[d.isoformat()] = {"ABC": row}
+        d += timedelta(days=1)
+    by_doc = {}
+    for iso, v in days.items():
+        by_doc.setdefault(px.doc_id(date.fromisoformat(iso)), {})[iso] = v
+    for did, v in by_doc.items():
+        st.set(f"prices/{did}", px.pack(v))
+    hist = px.History.load(st, date(2026, 11, 27))
+    ds, cl, _ = hist.series("ABC")
+    assert all(b > a for a, b in zip(cl, cl[1:]))  # split adjusted away: steady rise
+    sig = px.signals(ds, cl, [50] * len(cl), date(2026, 11, 27))
+    assert 60 < sig["m12"] < 75  # ~0.2% a trading day
+    assert sig["hi52"] == 0 and sig["lo52"] > 50 and sig["liq"] == 0.5
+
+
+def test_missing_price_days_skip_weekends_and_known_holidays():
+    from datetime import date
+    import prices as px
+    today = date(2026, 11, 27)  # Friday
+    todo = px.missing_days({"2026-11-27"}, {"2026-11-20"}, today)
+    assert todo[0] == date(2026, 11, 26)
+    assert all(d.weekday() < 5 for d in todo)
+    assert date(2026, 11, 20) not in todo
+    assert date(2026, 11, 25) in todo
+
+
+def test_concall_numbers_and_visibility():
+    import call_numbers as cn
+    import growth
+    call = {"id": "Q2FY27", "date": "2026-11-10", "period": "Q2FY27", "summary": {
+        "orderBook": {"valueCr": 3000, "asOf": "Sep 2026"},
+        "growthPlan": {"capexCr": 500, "capacityAddPct": 60, "revenueTargetCr": 2000,
+                       "revenueTargetFY": "FY29"}}}
+    nums = cn.from_call(call)
+    assert nums["orderBookCr"] == 3000 and "needsAi" not in nums
+    assert cn.from_call({"summary": {"capex": ["x"]}})["needsAi"] is True  # older summary
+    assert cn.fy_end_year("FY29") == 2029 and cn.fy_end_year("FY2030") == 2030
+    qs = [{"endDate": "2026-09-30", "bs": {"fixedAssets": 1000}}]
+    v = growth.visibility(nums, qs, {"rev": 1000})
+    assert v["ob"] == 3.0 and v["cx"] == 50 and v["ce"] == 60
+    assert 30 < v["tg"] < 35  # 1000 -> 2000 in 2.5 years
+
+
+def test_ml_learns_a_real_signal_and_walk_forward_has_no_lookahead():
+    import random
+    import ml
+    random.seed(0)
+    months = [f"2025-{m:02d}-28" for m in range(1, 13)] + [f"2026-{m:02d}-27" for m in range(1, 7)]
+    snaps, labels = {}, {}
+    for t in months:
+        rows = {f"S{i}": {"rgt": random.uniform(-20, 40), "de": random.uniform(0, 2)} for i in range(300)}
+        snaps[t] = rows
+        # Returns follow sales growth plus noise.
+        rets = {s: f["rgt"] + random.gauss(0, 15) for s, f in rows.items()}
+        labels[t] = ml._pct_ranks(rets)
+    wf = ml.walk_forward(snaps, labels)
+    assert wf and all(r["t"] >= "2025-07" for r in wf)  # needs 3+ months with known outcomes first
+    assert sum(r["ml"] for r in wf) / len(wf) > 0.4
+    today = {"A": {"rgt": 35.0}, "B": {"rgt": -15.0}, "C": {"rgt": 10.0}}
+    pred = ml.predict_today(snaps, labels, today)
+    assert pred["A"] > pred["C"] > pred["B"]

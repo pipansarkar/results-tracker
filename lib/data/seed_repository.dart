@@ -774,6 +774,12 @@ class SeedRepository implements Repository {
           growthQuarters: (pat > patPrev ? 7 : 3).toDouble(),
           marginTrend: 0.8,
           sectorRevGrowth: 11,
+          ret6m: (rev / revPrev - 1) * 60,
+          ret12m: (rev / revPrev - 1) * 120,
+          from52wHigh: -8,
+          relStrength12m: (rev / revPrev - 1) * 80,
+          liquidity: 45,
+          orderBookCover: bank ? null : 1.8,
           growthScore: ((rev / revPrev - 1) * 100 * 3 + 30)
               .clamp(5, 95)
               .roundToDouble(),
@@ -784,6 +790,8 @@ class SeedRepository implements Repository {
             null,
             55,
             null,
+            60,
+            bank ? null : 50,
           ],
         ),
       );

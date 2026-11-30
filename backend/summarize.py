@@ -181,6 +181,21 @@ def pdf_text(content: bytes) -> str:
 
 _STR_LIST = {"type": "ARRAY", "items": {"type": "STRING"}}
 
+# Forward plans in numbers (also used by call_numbers.py for older calls).
+GROWTH_PLAN = {
+    "type": "OBJECT",
+    "nullable": True,
+    "properties": {
+        "capexCr": {"type": "NUMBER", "nullable": True},
+        "capexPeriod": {"type": "STRING", "nullable": True},
+        "capacityAddPct": {"type": "NUMBER", "nullable": True},
+        "capacityNote": {"type": "STRING", "nullable": True},
+        "revenueTargetCr": {"type": "NUMBER", "nullable": True},
+        "revenueTargetFY": {"type": "STRING", "nullable": True},
+        "growthTargetPct": {"type": "NUMBER", "nullable": True},
+    },
+}
+
 # Detailed, English-only summary (version 2).
 _SUMMARY = {
     "type": "OBJECT",
@@ -219,6 +234,7 @@ _SUMMARY = {
                 "commentary": _STR_LIST,
             },
         },
+        "growthPlan": GROWTH_PLAN,
         "promises": {"type": "ARRAY", "items": {
             "type": "OBJECT",
             "properties": {
@@ -307,6 +323,12 @@ summary:
   (₹ crore), asOf, bookToBill (order book ÷ trailing revenue, if given or
   computable), inflowsCr (order inflows in the period), executionYears, and
   commentary (mix, large orders, execution). null if not discussed.
+- growthPlan: forward plans in numbers, null fields when not stated: capexCr
+  (planned capex, ₹ crore) and capexPeriod (e.g. "FY27-FY28"); capacityAddPct
+  (capacity being added as % of current capacity) and capacityNote (what and
+  when, one line); revenueTargetCr and revenueTargetFY (e.g. 5000, "FY29") if
+  management gave a revenue target; growthTargetPct (% a year) if they gave a
+  multi-year growth target instead.
 - promises: concrete commitments with timelines (capacity, plants, launches,
   capex, debt reduction, deliveries). status vs the PREVIOUS CALL if given:
   new, on_track, delayed (with note on the new timeline), completed, dropped

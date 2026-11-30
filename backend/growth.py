@@ -23,8 +23,8 @@ from typing import Dict, List, Optional
 
 from metrics import _pct, _r, _ttm
 
-PILLARS = ("momentum", "quality", "outlook", "track", "sector", "ownership")
-WEIGHTS = (35, 10, 15, 10, 20, 10)
+PILLARS = ("momentum", "quality", "outlook", "track", "sector", "ownership", "price", "visibility")
+WEIGHTS = (35, 10, 15, 10, 20, 10, 0, 0)
 STALE_CALL_DAYS = 200
 MIN_SECTOR = 5
 
@@ -47,9 +47,41 @@ def _cagr(now: Optional[float], before: Optional[float], years: int) -> Optional
     return ((now / before) ** (1 / years) - 1) * 100
 
 
-def company_metrics(quarters: List[Dict], holding: Optional[List[Dict]], row: Dict) -> Dict:
-    """New per-company metrics from stored quarters (newest first) and holding history."""
+def visibility(numbers: Optional[Dict], quarters: List[Dict], row: Dict) -> Dict:
+    """Forward visibility from the latest concall's numbers (call_numbers.py):
+    ob order book / TTM revenue (years), cx planned capex / fixed assets (%),
+    ce capacity being added (%), tg revenue-target or stated growth target (% a year)."""
+    if not numbers:
+        return {}
+    from call_numbers import fy_end_year
     out: Dict = {}
+    rev = row.get("rev")
+    if numbers.get("orderBookCr") and rev and rev > 0:
+        out["ob"] = _r(numbers["orderBookCr"] / rev, 2)
+    fixed = next(((q.get("bs") or {}).get("fixedAssets") for q in quarters
+                  if (q.get("bs") or {}).get("fixedAssets")), None)
+    if numbers.get("capexCr") and fixed and fixed > 0:
+        out["cx"] = _r(numbers["capexCr"] / fixed * 100, 0)
+    if numbers.get("capacityAddPct") is not None:
+        out["ce"] = _r(numbers["capacityAddPct"], 0)
+    target, fy = numbers.get("revenueTargetCr"), fy_end_year(numbers.get("revenueTargetFY"))
+    if target and fy and rev and rev > 0 and quarters:
+        try:
+            years = (date(fy, 3, 31) - date.fromisoformat(quarters[0]["endDate"])).days / 365
+        except (KeyError, ValueError):
+            years = 0
+        if 0.75 <= years <= 6:
+            out["tg"] = _r(((target / rev) ** (1 / years) - 1) * 100, 1)
+    if "tg" not in out and numbers.get("growthTargetPct") is not None:
+        out["tg"] = _r(numbers["growthTargetPct"], 1)
+    return {k: v for k, v in out.items() if v is not None}
+
+
+def company_metrics(quarters: List[Dict], holding: Optional[List[Dict]], row: Dict,
+                    numbers: Optional[Dict] = None) -> Dict:
+    """New per-company metrics from stored quarters (newest first), holding
+    history and the latest concall's numbers."""
+    out: Dict = visibility(numbers, quarters, row)
     if quarters:
         for years in (3, 2):
             rev0, rev1 = _ttm(quarters, "revenue", 0), _ttm(quarters, "revenue", 4 * years)
@@ -154,8 +186,9 @@ def pillars(row: Dict) -> List[Optional[int]]:
     momentum = _wavg([(_band(cons, 25, 100), 3), (_band(g("rgt"), 0, 25), 1), (_band(g("pgt"), 0, 30), 1),
                       (_band(g("r3"), 0, 25), 1), (_band(g("p3"), 0, 30), 1), (_band(g("mt"), -3, 3), 1),
                       (_band(g("ac"), -10, 10), 0.5)])
-    ret = g("roe") if g("bank") else (g("roce") if g("roce") is not None else g("roe"))
-    quality = _wavg([(_band(ret, 8, 25), 1), (None if g("bank") else _band(g("de"), 3, 0.5), 0.5),
+    lender = g("bank") or g("fin")  # borrowing is the business for banks/NBFCs
+    ret = g("roe") if lender else (g("roce") if g("roce") is not None else g("roe"))
+    quality = _wavg([(_band(ret, 8, 25), 1), (None if lender else _band(g("de"), 3, 0.5), 0.5),
                      (_band(g("pl"), 30, 0) if g("pl") else None, 1),
                      (_band(g("ag"), 30, 0), 0.5)])  # assets growing faster than EBITDA
     fresh = g("lc") is not None and g("lc") <= STALE_CALL_DAYS
@@ -165,7 +198,11 @@ def pillars(row: Dict) -> List[Optional[int]]:
     track = _avg([_band(g("cr"), 30, 90)])
     sector = _avg([_band(g("sg"), 0, 20), _band(g("sp"), 0, 25)])
     ownership = _avg([_band(g("ph"), -3, 3), _band(g("ih"), -3, 3)])
-    return [momentum, quality, outlook, track, sector, ownership]
+    # Near the 52-week high and beating the market over 6 months; the
+    # last 1-3 months tend to reverse, so they are left out.
+    price = _avg([_band(g("hi52"), -40, 0), _band(g("rs6"), -30, 30)])
+    visibility = _avg([_band(g("ob"), 0.5, 3), _band(g("ce"), 0, 50), _band(g("tg"), 5, 30)])
+    return [momentum, quality, outlook, track, sector, ownership, price, visibility]
 
 
 def score(row: Dict) -> Dict:
@@ -177,12 +214,16 @@ def score(row: Dict) -> Dict:
     return {"gs": round(sum(p * w for p, w in have) / sum(w for _, w in have)), "gx": px}
 
 
-def enrich(rows: List[Dict], companies: Dict[str, Dict], sector_of: Dict[str, str]) -> None:
-    """Add the new metrics, sector medians and Growth Score to screener rows in place."""
+def enrich(rows: List[Dict], companies: Dict[str, Dict], sector_of: Dict[str, str],
+           prices: Optional[Dict[str, Dict]] = None) -> None:
+    """Add the new metrics, price signals, sector medians and Growth Score to
+    screener rows in place."""
     for r in rows:
         doc = companies.get(r["s"]) or {}
-        r.update(company_metrics(doc.get("quarters", []), doc.get("holding"), r))
+        r.update(company_metrics(doc.get("quarters", []), doc.get("holding"), r, doc.get("callNumbers")))
+        r.update((prices or {}).get(r["s"], {}))
     stats = sector_stats(rows, sector_of)
     for r in rows:
         r.update(stats.get(sector_of.get(r["s"]), {}))
-        r.update(score(r))
+        fin = "financ" in (sector_of.get(r["s"]) or "").lower()
+        r.update(score({**r, "fin": fin}))

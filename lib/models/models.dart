@@ -799,6 +799,22 @@ class StockMetrics {
   final double? promoterChange, instChange, pledge, forwardPeg;
   final double? sectorRevGrowth, sectorProfitGrowth;
 
+  /// Price signals (2 years of daily closes, split-adjusted): returns over
+  /// 1/3/6/12 months (%), % below the 52-week high (≤ 0) and above the low,
+  /// 6/12-month return vs the market median (pts), annual volatility (%),
+  /// median daily traded value (₹ Cr).
+  final double? ret1m, ret3m, ret6m, ret12m, from52wHigh, from52wLow;
+  final double? relStrength6m, relStrength12m, volatility, liquidity;
+
+  /// From the latest concall: order book ÷ yearly revenue, planned capex as
+  /// % of fixed assets, capacity being added (%), and the growth a stated
+  /// revenue / growth target implies (% a year).
+  final double? orderBookCover, capexToAssets, capacityAdd, targetGrowth;
+
+  /// Machine-learning outlook: percentile 0-100 of the model's expected
+  /// 6-month relative return.
+  final double? mlOutlook;
+
   /// Growth Score 0-100 and its six pillars (momentum, quality, outlook,
   /// track record, sector, ownership); a pillar is null without data.
   final double? growthScore;
@@ -915,6 +931,21 @@ class StockMetrics {
     this.forwardPeg,
     this.sectorRevGrowth,
     this.sectorProfitGrowth,
+    this.ret1m,
+    this.ret3m,
+    this.ret6m,
+    this.ret12m,
+    this.from52wHigh,
+    this.from52wLow,
+    this.relStrength6m,
+    this.relStrength12m,
+    this.volatility,
+    this.liquidity,
+    this.orderBookCover,
+    this.capexToAssets,
+    this.capacityAdd,
+    this.targetGrowth,
+    this.mlOutlook,
     this.growthScore,
     this.growthPillars = const [],
   });
@@ -978,6 +1009,21 @@ class StockMetrics {
       forwardPeg: _d(m['fpeg']),
       sectorRevGrowth: _d(m['sg']),
       sectorProfitGrowth: _d(m['sp']),
+      ret1m: _d(m['m1']),
+      ret3m: _d(m['m3']),
+      ret6m: _d(m['m6']),
+      ret12m: _d(m['m12']),
+      from52wHigh: _d(m['hi52']),
+      from52wLow: _d(m['lo52']),
+      relStrength6m: _d(m['rs6']),
+      relStrength12m: _d(m['rs12']),
+      volatility: _d(m['vol']),
+      liquidity: _d(m['liq']),
+      orderBookCover: _d(m['ob']),
+      capexToAssets: _d(m['cx']),
+      capacityAdd: _d(m['ce']),
+      targetGrowth: _d(m['tg']),
+      mlOutlook: _d(m['ml']),
       growthScore: _d(m['gs']),
       growthPillars: [
         for (final v in (m['gx'] as List? ?? const [])) (v as num?)?.round(),
@@ -1299,6 +1345,119 @@ final List<MetricDef> metricDefs = [
 ];
 
 final List<MetricDef> _growthDefs = [
+  MetricDef(
+    'ml',
+    'ML outlook',
+    'ML',
+    (m) => m.mlOutlook,
+    'score',
+    help:
+        'A machine-learning model trained on the last two years of NSE '
+        'results and prices. 0-100: how this stock ranks on the model\'s '
+        'expected 6-month return vs all others. A statistical estimate, '
+        'often wrong for single stocks; not advice.',
+  ),
+  MetricDef(
+    'm3',
+    'Return (3 months)',
+    '3M',
+    (m) => m.ret3m,
+    '%',
+    help: 'Share price change over 3 months (adjusted for splits/bonuses).',
+  ),
+  MetricDef(
+    'm6',
+    'Return (6 months)',
+    '6M',
+    (m) => m.ret6m,
+    '%',
+    help: 'Share price change over 6 months (adjusted for splits/bonuses).',
+  ),
+  MetricDef(
+    'm12',
+    'Return (1 year)',
+    '1Y',
+    (m) => m.ret12m,
+    '%',
+    help: 'Share price change over 1 year (adjusted for splits/bonuses).',
+  ),
+  MetricDef(
+    'rs12',
+    'Relative strength (1 year)',
+    'RS 1Y',
+    (m) => m.relStrength12m,
+    'pp',
+    help: '1-year return minus the median stock\'s 1-year return.',
+  ),
+  MetricDef(
+    'hi52',
+    'From 52-week high',
+    'vs 52W high',
+    (m) => m.from52wHigh,
+    '%',
+    help: 'How far the price is below its 52-week high (0 = at the high).',
+  ),
+  MetricDef(
+    'lo52',
+    'Above 52-week low',
+    'vs 52W low',
+    (m) => m.from52wLow,
+    '%',
+    help: 'How far the price is above its 52-week low.',
+  ),
+  MetricDef(
+    'vol',
+    'Volatility',
+    'Volatility',
+    (m) => m.volatility,
+    '%',
+    higherIsBetter: false,
+    help: 'Yearly swing of daily price moves. Higher = bumpier ride.',
+  ),
+  MetricDef(
+    'liq',
+    'Daily traded value',
+    'Liquidity',
+    (m) => m.liquidity,
+    'Cr',
+    help:
+        'Median value traded per day over 3 months. Under ₹1 Cr can be hard '
+        'to buy or sell without moving the price.',
+  ),
+  MetricDef(
+    'ob',
+    'Order book cover',
+    'Order book',
+    (m) => m.orderBookCover,
+    'x',
+    help: 'Order book ÷ last 12 months\' revenue: years of work in hand.',
+  ),
+  MetricDef(
+    'ce',
+    'Capacity being added',
+    'Capacity +',
+    (m) => m.capacityAdd,
+    '%',
+    help: 'Capacity expansion announced in the latest concall, % of current.',
+  ),
+  MetricDef(
+    'cx',
+    'Planned capex vs fixed assets',
+    'Capex plan',
+    (m) => m.capexToAssets,
+    '%',
+    help: 'Planned capex from the latest concall as % of current fixed assets.',
+  ),
+  MetricDef(
+    'tg',
+    'Management target growth',
+    'Target growth',
+    (m) => m.targetGrowth,
+    '%',
+    help:
+        'Yearly growth implied by a revenue target or multi-year growth '
+        'target given in the latest concall.',
+  ),
   MetricDef(
     'r3',
     'Sales growth (CAGR)',

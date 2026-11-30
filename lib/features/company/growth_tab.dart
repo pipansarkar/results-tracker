@@ -102,18 +102,20 @@ class GrowthTab extends ConsumerWidget {
                   ],
                 ),
         ),
-        if (px.length == 6)
+        if (m.mlOutlook != null) _MlCard(m.mlOutlook!),
+        if (px.length >= 6)
           _Card(
             title: 'What drives the score',
             child: Column(
               children: [
                 for (final (i, p) in _pillars.indexed)
-                  _PillarRow(
-                    name: p.$1,
-                    weight: p.$2,
-                    score: px[i],
-                    reasons: _reasons(i, m, sector),
-                  ),
+                  if (i < px.length)
+                    _PillarRow(
+                      name: p.$1,
+                      weight: p.$2,
+                      score: px[i],
+                      reasons: _reasons(i, m, sector),
+                    ),
               ],
             ),
           ),
@@ -159,9 +161,25 @@ const _pillars = [
   ('Guidance track record', 10),
   ('Sector tailwind', 20),
   ('Ownership trend', 10),
+  // Shown for context; not in the score (no tested edge yet).
+  ('Price strength', 0),
+  ('Visibility', 0),
 ];
 
 const _signalKeys = [
+  'ml',
+  'ob',
+  'ce',
+  'cx',
+  'tg',
+  'm3',
+  'm6',
+  'm12',
+  'rs12',
+  'hi52',
+  'lo52',
+  'vol',
+  'liq',
   'r3',
   'p3',
   'rgt',
@@ -252,10 +270,9 @@ List<String> _reasons(int i, StockMetrics m, String sector) {
         out.add('No recent concall summarised');
         break;
       }
-      final g = [
-        m.guidedRevGrowth,
-        m.guidedPatGrowth,
-      ].whereType<double>().fold<double?>(null, (a, b) => a == null || b > a ? b : a);
+      final g = [m.guidedRevGrowth, m.guidedPatGrowth]
+          .whereType<double>()
+          .fold<double?>(null, (a, b) => a == null || b > a ? b : a);
       if (g != null) out.add('Management guides ${_pct(g)} growth');
       if (m.guidanceDir != null) {
         out.add(
@@ -273,9 +290,7 @@ List<String> _reasons(int i, StockMetrics m, String sector) {
       }
     case 3:
       if (m.credibility != null) {
-        out.add(
-          'Met ${m.credibility!.round()}% of past guidance targets',
-        );
+        out.add('Met ${m.credibility!.round()}% of past guidance targets');
       } else {
         out.add('Not enough past guidance checked yet');
       }
@@ -294,8 +309,95 @@ List<String> _reasons(int i, StockMetrics m, String sector) {
       if (m.instChange != null) {
         out.add('FII + DII holding ${_pp(m.instChange!)} in a year');
       }
+    case 6:
+      if (m.ret12m != null) {
+        out.add('Share price ${_pct(m.ret12m!)} in a year');
+      }
+      if (m.relStrength12m != null) {
+        out.add(
+          m.relStrength12m! >= 0
+              ? 'Beat the median stock by ${m.relStrength12m!.toStringAsFixed(0)} pts'
+              : 'Lagged the median stock by ${(-m.relStrength12m!).toStringAsFixed(0)} pts',
+        );
+      }
+      if (m.from52wHigh != null) {
+        out.add(
+          m.from52wHigh! > -5
+              ? 'Near its 52-week high'
+              : '${(-m.from52wHigh!).toStringAsFixed(0)}% below its 52-week high',
+        );
+      }
+      if (m.liquidity != null && m.liquidity! < 1) {
+        out.add('Thinly traded: under ₹1 Cr a day');
+      }
+    case 7:
+      if (m.orderBookCover != null) {
+        out.add(
+          'Order book ${m.orderBookCover!.toStringAsFixed(1)}x yearly revenue',
+        );
+      }
+      if (m.capacityAdd != null && m.capacityAdd! > 0) {
+        out.add('Adding ${m.capacityAdd!.toStringAsFixed(0)}% capacity');
+      }
+      if (m.targetGrowth != null) {
+        out.add('Management target implies ${_pct(m.targetGrowth!)} a year');
+      }
+      if (out.isEmpty) {
+        out.add('No order book or expansion numbers in the latest concall');
+      }
   }
   return out;
+}
+
+class _MlCard extends StatelessWidget {
+  const _MlCard(this.score);
+  final double score;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    return _Card(
+      title: 'ML outlook (6 months)',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Text(
+                '${score.round()}',
+                style: text.headlineSmall?.copyWith(
+                  fontWeight: FontWeight.bold,
+                  color: growthColor(score, scheme),
+                ),
+              ),
+              Text(' / 100', style: text.bodyMedium),
+              const SizedBox(width: 12),
+              Expanded(
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(4),
+                  child: LinearProgressIndicator(
+                    value: score / 100,
+                    minHeight: 8,
+                    backgroundColor: scheme.surfaceContainerHighest,
+                    color: growthColor(score, scheme),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'A machine-learning model trained on two years of NSE results '
+            'and prices ranks this stock above ${score.round()}% of stocks on '
+            'expected 6-month return. It learns patterns, not the future: '
+            'treat it as one input, not a prediction.',
+            style: text.bodySmall,
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class _Card extends StatelessWidget {
@@ -349,7 +451,7 @@ class _PillarRow extends StatelessWidget {
             children: [
               Expanded(
                 child: Text(
-                  '$name · $weight%',
+                  weight == 0 ? '$name · info only' : '$name · $weight%',
                   style: text.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
                 ),
               ),

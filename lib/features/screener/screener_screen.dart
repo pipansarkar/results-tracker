@@ -36,6 +36,13 @@ const _presets = [
     'gs': (60, null),
     'mc': (null, 2000),
   }, sort: 'gs'),
+  _Preset('Strong growth near 52W high', Icons.north_east, {
+    'gs': (65, null),
+    'hi52': (-10, null),
+  }, sort: 'gs'),
+  _Preset('Big order book', Icons.inventory_2_outlined, {
+    'ob': (2, null),
+  }, sort: 'ob'),
   _Preset('Growth at fair price', Icons.balance, {
     'gs': (65, null),
     'peg': (0, 1.5),
@@ -97,6 +104,15 @@ const _filterKeys = [
 /// Growth-signal filters (min/max boxes), Growth Score first.
 const _growthKeys = [
   'gs',
+  'ml',
+  'm6',
+  'm12',
+  'rs12',
+  'hi52',
+  'liq',
+  'ob',
+  'ce',
+  'tg',
   'r3',
   'p3',
   'cs',

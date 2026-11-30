@@ -3,3 +3,5 @@ pypdf>=4.0
 firebase-admin>=6.5
 google-genai>=1.0
 pytest>=8.0
+numpy>=1.26
+scikit-learn>=1.4

@@ -1,0 +1,90 @@
+"""Forward-looking numbers from a company's latest concall: order book,
+planned capex, capacity being added and revenue / growth targets.
+
+New summaries carry them directly (summary.orderBook, summary.growthPlan).
+Older summaries get growthPlan from one Gemini Flash-Lite request per batch
+of companies, reading only the summary text (small and already stored).
+Stored at companies/{sym}.callNumbers.
+"""
+from __future__ import annotations
+
+import os
+from typing import Dict, List, Optional
+
+from summarize import GROWTH_PLAN, QuotaExceeded, generate_json
+
+BATCH = 10
+_PLAN_KEYS = ("capexCr", "capexPeriod", "capacityAddPct", "capacityNote",
+              "revenueTargetCr", "revenueTargetFY", "growthTargetPct")
+
+PROMPT = """From each company's concall notes below, pull out its forward plans
+in numbers. Use only what the notes say; leave a field null when not stated.
+- capexCr: planned capital expenditure in ₹ crore; capexPeriod e.g. "FY27-FY28".
+- capacityAddPct: capacity being added as % of current capacity (e.g. doubling
+  = 100); capacityNote: one line on what and when.
+- revenueTargetCr + revenueTargetFY (e.g. 5000, "FY29") if a revenue target is
+  given; growthTargetPct (% a year) if a multi-year growth target is given.
+
+COMPANIES:
+{companies}
+"""
+
+SCHEMA = {"type": "ARRAY", "items": {
+    "type": "OBJECT",
+    "properties": {"symbol": {"type": "STRING"}, **GROWTH_PLAN["properties"]},
+    "required": ["symbol"],
+}}
+
+
+def notes(call: Dict) -> str:
+    """Compact text of the summary parts that carry forward plans."""
+    s = call.get("summary") or {}
+    parts = []
+    for key in ("capex", "guidance", "outlook", "highlights", "financials"):
+        for line in s.get(key) or []:
+            parts.append(f"{key}: {line}")
+    return "\n".join(parts)[:1800]
+
+
+def from_call(call: Dict) -> Dict:
+    """callNumbers from one concall doc; 'needsAi' when growthPlan is missing."""
+    s = call.get("summary") or {}
+    out: Dict = {"callId": call.get("id") or call.get("period"), "date": call.get("date"),
+                 "period": call.get("period")}
+    ob = s.get("orderBook") or {}
+    if ob.get("valueCr"):
+        out.update(orderBookCr=ob["valueCr"], orderBookAsOf=ob.get("asOf"),
+                   bookToBill=ob.get("bookToBill"), inflowsCr=ob.get("inflowsCr"))
+    plan = s.get("growthPlan")
+    if plan is None:
+        out["needsAi"] = True
+    else:
+        out.update({k: plan.get(k) for k in _PLAN_KEYS if plan.get(k) is not None})
+    return {k: v for k, v in out.items() if v is not None}
+
+
+def extract(companies: List[Dict], api_key: Optional[str] = None) -> Dict[str, Dict]:
+    """companies: [{symbol, name, notes}] -> {symbol: growthPlan fields}."""
+    from google import genai
+
+    key = api_key or os.environ.get("GEMINI_API_KEY")
+    if not key:
+        raise QuotaExceeded("GEMINI_API_KEY is not set")
+    client = genai.Client(api_key=key)
+    blocks = [f"- {c['symbol']} ({c['name']}):\n{c['notes']}" for c in companies]
+    rows, _ = generate_json(client, PROMPT.format(companies="\n\n".join(blocks)), SCHEMA, lite=True)
+    wanted = {c["symbol"] for c in companies}
+    return {r["symbol"]: {k: r.get(k) for k in _PLAN_KEYS if r.get(k) is not None}
+            for r in rows if r.get("symbol") in wanted}
+
+
+def fy_end_year(label: Optional[str]) -> Optional[int]:
+    """'FY29' / 'FY2029' -> 2029."""
+    if not label:
+        return None
+    digits = "".join(ch for ch in str(label).upper().split("FY")[-1] if ch.isdigit())
+    if len(digits) == 2:
+        return 2000 + int(digits)
+    if len(digits) == 4:
+        return int(digits)
+    return None
