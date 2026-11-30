@@ -32,6 +32,10 @@ const _presets = [
   _Preset('Strong growth signals', Icons.auto_graph, {
     'gs': (75, null),
   }, sort: 'gs'),
+  _Preset('Small caps, strong signals', Icons.rocket_launch, {
+    'gs': (60, null),
+    'mc': (null, 2000),
+  }, sort: 'gs'),
   _Preset('Growth at fair price', Icons.balance, {
     'gs': (65, null),
     'peg': (0, 1.5),
@@ -99,6 +103,7 @@ const _growthKeys = [
   'ac',
   'mt',
   'ol',
+  'ag',
   'fpeg',
   'sg',
   'ph',

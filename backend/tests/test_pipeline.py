@@ -732,3 +732,11 @@ def test_growth_score_needs_enough_data():
     assert growth.score({"tn": 1, "cr": 90, "sg": 20}) == {}  # no business momentum
     out = growth.score({"rgt": 30, "pgt": 40, "roce": 30, "cr": 90})
     assert out["gs"] > 80 and out["gx"][2] is None  # no fresh concall: outlook skipped
+
+
+def test_share_count_is_checked_against_profit_per_share():
+    import metrics
+    qs = [{"shares": 0.01, "pat": 500.0, "eps": 20.0}]  # face value in odd units
+    assert metrics.shares_of(qs) == 25.0
+    assert metrics.shares_of([{"shares": 24.0, "pat": 500.0, "eps": 20.0}]) == 24.0  # close enough: keep
+    assert metrics.shares_of([{"shares": 24.0}]) == 24.0  # nothing to check against

@@ -133,6 +133,12 @@ void main() {
       await tester.pumpAndSettle();
     }
 
+    // Growth tab: score, its parts and the signals behind it.
+    await tapTab('Growth');
+    expect(find.text('Growth Score'), findsOneWidget);
+    expect(find.text('What drives the score'), findsOneWidget);
+    expect(find.textContaining('Business momentum'), findsOneWidget);
+
     // Financials tab: balance sheet + cash flow.
     await tapTab('Financials');
     expect(find.text('Balance sheet'), findsOneWidget);

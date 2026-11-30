@@ -24,7 +24,7 @@ from typing import Dict, List, Optional
 from metrics import _pct, _r, _ttm
 
 PILLARS = ("momentum", "quality", "outlook", "track", "sector", "ownership")
-WEIGHTS = (25, 15, 20, 15, 15, 10)
+WEIGHTS = (35, 10, 15, 10, 20, 10)
 STALE_CALL_DAYS = 200
 MIN_SECTOR = 5
 
@@ -70,6 +70,18 @@ def company_metrics(quarters: List[Dict], holding: Optional[List[Dict]], row: Di
         e1, s1 = _ttm(quarters, "ebitda", 4), _ttm(quarters, "revenue", 4)
         if not row.get("bank") and None not in (e0, s0, e1, s1) and s0 > 0 and s1 > 0:
             out["mt"] = _r((e0 / s0 - e1 / s1) * 100, 1)
+        # Total assets growing faster than EBITDA: spending that isn't
+        # (yet) earning, a warning sign in multibagger studies.
+        bss = [q for q in quarters if (q.get("bs") or {}).get("totalAssets")]
+        if bss and not row.get("bank") and e0 is not None and e1 and e1 > 0:
+            try:
+                d0 = date.fromisoformat(bss[0]["endDate"])
+                a1 = next((q for q in bss[1:] if (d0 - date.fromisoformat(q["endDate"])).days >= 350), None)
+            except (KeyError, ValueError):
+                a1 = None
+            if a1 and a1["bs"]["totalAssets"] > 0:
+                ag = (bss[0]["bs"]["totalAssets"] / a1["bs"]["totalAssets"] - 1) * 100
+                out["ag"] = _r(ag - (e0 / e1 - 1) * 100, 1)
     if row.get("rg") is not None and row.get("rgt") is not None:
         out["ac"] = _r(row["rg"] - row["rgt"], 1)
     if row.get("pgt") is not None and row.get("rgt") is not None and row["rgt"] >= 2:
@@ -127,15 +139,25 @@ def sector_stats(rows: List[Dict], sector_of: Dict[str, str]) -> Dict[str, Dict]
     return out
 
 
+def _wavg(pairs) -> Optional[int]:
+    pairs = [(v, w) for v, w in pairs if v is not None]
+    return round(sum(v * w for v, w in pairs) / sum(w for _, w in pairs)) if pairs else None
+
+
 def pillars(row: Dict) -> List[Optional[int]]:
+    """Weights inside and across pillars follow a backtest on NSE stocks
+    (Nov 2024 / Nov 2025 -> Nov 2026): steady quarter-after-quarter profit
+    growth, sector growth and improving margins predicted returns best;
+    return ratios and valuation alone barely did over 1-2 years."""
     g = row.get
     cons = g("cs") / g("cn") * 100 if g("cn") else None
-    momentum = _avg([_band(g("rgt"), 0, 25), _band(g("pgt"), 0, 30), _band(g("r3"), 0, 25),
-                     _band(g("p3"), 0, 30), _band(cons, 25, 100), _band(g("ac"), -10, 10)])
+    momentum = _wavg([(_band(cons, 25, 100), 3), (_band(g("rgt"), 0, 25), 1), (_band(g("pgt"), 0, 30), 1),
+                      (_band(g("r3"), 0, 25), 1), (_band(g("p3"), 0, 30), 1), (_band(g("mt"), -3, 3), 1),
+                      (_band(g("ac"), -10, 10), 0.5)])
     ret = g("roe") if g("bank") else (g("roce") if g("roce") is not None else g("roe"))
-    quality = _avg([_band(ret, 8, 25), _band(g("mt"), -3, 3),
-                    None if g("bank") else _band(g("de"), 2, 0.2),
-                    _band(g("pl"), 30, 0) if g("pl") else None])
+    quality = _wavg([(_band(ret, 8, 25), 1), (None if g("bank") else _band(g("de"), 3, 0.5), 0.5),
+                     (_band(g("pl"), 30, 0) if g("pl") else None, 1),
+                     (_band(g("ag"), 30, 0), 0.5)])  # assets growing faster than EBITDA
     fresh = g("lc") is not None and g("lc") <= STALE_CALL_DAYS
     guided = max((x for x in (g("gr"), g("gp")) if x is not None), default=None)
     outlook = _avg([_band(guided, 0, 25), {1: 100, 0: 60, -1: 0}.get(g("gd")),

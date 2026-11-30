@@ -41,6 +41,22 @@ def _r(v: Optional[float], nd: int = 2) -> Optional[float]:
     return None if v is None else round(v, nd)
 
 
+def shares_of(quarters: List[Dict]) -> Optional[float]:
+    """Shares outstanding (crore), newest first quarters.
+
+    Filings give paid-up capital and face value, and a few report the face
+    value in odd units, putting the count off by 10x-100,000x. Cross-check
+    against profit / EPS of the latest quarter and use that when they
+    disagree by more than 3x."""
+    shares = next((q["shares"] for q in quarters if q.get("shares")), None)
+    implied = next((q["pat"] / q["eps"] for q in quarters[:4]
+                    if q.get("pat") and q.get("eps") and abs(q["eps"]) >= 0.05
+                    and q["pat"] * q["eps"] > 0 and abs(q["pat"]) >= 1), None)
+    if implied and (not shares or not 1 / 3 < shares / implied < 3):
+        return implied
+    return shares
+
+
 def compute(quarters: List[Dict], price: Optional[float],
             dividends: Optional[List[Dict]] = None, today: Optional[date] = None) -> Dict:
     """quarters: newest first, as stored in companies/{symbol}."""
@@ -58,7 +74,7 @@ def compute(quarters: List[Dict], price: Optional[float],
     bs = next((q for q in quarters if q.get("equity")), {})
     bs_prev = next((q for q in quarters if q.get("equity") and q["endDate"] < bs.get("endDate", "")
                     and (date.fromisoformat(bs["endDate"]) - date.fromisoformat(q["endDate"])).days > 300), None) if bs else None
-    shares = next((q["shares"] for q in quarters if q.get("shares")), None)
+    shares = shares_of(quarters)
     bank = bool(bs.get("isBank"))
     equity, debt, cash = bs.get("equity"), bs.get("debt"), bs.get("cash")
     avg_equity = (equity + bs_prev["equity"]) / 2 if equity and bs_prev else equity

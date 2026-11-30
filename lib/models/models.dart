@@ -795,7 +795,7 @@ class StockMetrics {
   /// 1-year promoter / FII+DII holding change (pp), promoter pledge %,
   /// P/E ÷ guided profit growth, and the sector's median TTM growth.
   final double? revCagr, profitCagr, cagrYears, growthQuarters, checkedQuarters;
-  final double? salesAccel, marginTrend, opLeverage;
+  final double? salesAccel, marginTrend, opLeverage, assetsVsEbitda;
   final double? promoterChange, instChange, pledge, forwardPeg;
   final double? sectorRevGrowth, sectorProfitGrowth;
 
@@ -908,6 +908,7 @@ class StockMetrics {
     this.salesAccel,
     this.marginTrend,
     this.opLeverage,
+    this.assetsVsEbitda,
     this.promoterChange,
     this.instChange,
     this.pledge,
@@ -970,6 +971,7 @@ class StockMetrics {
       salesAccel: _d(m['ac']),
       marginTrend: _d(m['mt']),
       opLeverage: _d(m['ol']),
+      assetsVsEbitda: _d(m['ag']),
       promoterChange: _d(m['ph']),
       instChange: _d(m['ih']),
       pledge: _d(m['pl']),
@@ -1348,6 +1350,18 @@ final List<MetricDef> _growthDefs = [
     help:
         'Profit growth ÷ sales growth (last 12 months). Above 1 means profit '
         'is growing faster than sales.',
+  ),
+  MetricDef(
+    'ag',
+    'Assets vs EBITDA growth',
+    'Assets vs EBITDA',
+    (m) => m.assetsVsEbitda,
+    'pp',
+    higherIsBetter: false,
+    help:
+        'Total-asset growth minus EBITDA growth over a year. Well above 0 '
+        'means money is being spent faster than it earns: a warning sign '
+        'in studies of multibagger stocks.',
   ),
   MetricDef(
     'fpeg',

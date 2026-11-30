@@ -1785,9 +1785,9 @@ def main() -> None:
             pipe.save_state()
         if not symbols:
             try:  # after summaries, so the day's concall/guidance filters are current
-                first = pipe.state.get("screenerV") != 4 and pipe.budget_ok("screener rebuild", read_limit=READ_SOFT - 5000)
+                first = pipe.state.get("screenerV") != 5 and pipe.budget_ok("screener rebuild", read_limit=READ_SOFT - 5000)
                 pipe.process_screener(force=first)
-                pipe.state["screenerV"] = 4
+                pipe.state["screenerV"] = 5
             except Exception as e:  # ratios must never block results/summaries
                 log.warning("screener failed: %s", e)
         if not symbols:

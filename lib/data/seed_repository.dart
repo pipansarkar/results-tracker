@@ -768,6 +768,23 @@ class SeedRepository implements Repository {
                 ),
           ],
           isBank: bank,
+          // Sample growth signals so the Growth tab has something to show.
+          revCagr: (rev / revPrev - 1) * 100,
+          checkedQuarters: 8,
+          growthQuarters: (pat > patPrev ? 7 : 3).toDouble(),
+          marginTrend: 0.8,
+          sectorRevGrowth: 11,
+          growthScore: ((rev / revPrev - 1) * 100 * 3 + 30)
+              .clamp(5, 95)
+              .roundToDouble(),
+          growthPillars: [
+            ((rev / revPrev - 1) * 400).clamp(0, 100).round(),
+            70,
+            null,
+            null,
+            55,
+            null,
+          ],
         ),
       );
     }

@@ -129,11 +129,13 @@ class GrowthTab extends ConsumerWidget {
         const _Card(
           title: 'How to read this',
           child: Text(
-            'Strong past growth, good returns on capital, low debt, '
-            'management that meets its guidance, a growing sector and '
-            'rising promoter/institutional holding are common traits of '
-            'companies that kept compounding. None of them guarantees future '
-            'returns, and price matters too: compare with P/E and PEG.\n\n'
+            'Steady sales and profit growth, improving margins and a growing '
+            'sector mattered most when we tested this on NSE stocks: '
+            'companies scoring 60+ did better over the next year than those '
+            'under 40, most clearly among small and mid caps. Assets growing '
+            'much faster than profits was a warning sign. It is a tilt in '
+            'the odds, not a forecast: many high scorers still fall, and '
+            'price matters too, so compare with P/E and PEG.\n\n'
             'Each part is scored 0-100 from simple bands (for example sales '
             'growth of 25%+ a year scores full marks), and parts without data '
             'are left out. Updated daily.',
@@ -149,12 +151,13 @@ class GrowthTab extends ConsumerWidget {
   }
 }
 
+// Weights from a backtest on NSE stocks (see backend/growth.py).
 const _pillars = [
-  ('Business momentum', 25),
-  ('Quality', 15),
-  ('Management outlook', 20),
-  ('Guidance track record', 15),
-  ('Sector tailwind', 15),
+  ('Business momentum', 35),
+  ('Quality', 10),
+  ('Management outlook', 15),
+  ('Guidance track record', 10),
+  ('Sector tailwind', 20),
   ('Ownership trend', 10),
 ];
 
@@ -167,6 +170,7 @@ const _signalKeys = [
   'ac',
   'mt',
   'ol',
+  'ag',
   'roce',
   'roe',
   'de',
@@ -232,6 +236,12 @@ List<String> _reasons(int i, StockMetrics m, String sector) {
           m.debtEquity! < 0.1
               ? 'Almost debt-free'
               : 'Debt/equity ${m.debtEquity!.toStringAsFixed(2)}',
+        );
+      }
+      if (m.assetsVsEbitda != null && m.assetsVsEbitda! >= 10) {
+        out.add(
+          'Assets grew ${m.assetsVsEbitda!.toStringAsFixed(0)} pts faster '
+          'than EBITDA: spending not yet earning',
         );
       }
       if ((m.pledge ?? 0) > 0) {
