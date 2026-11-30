@@ -815,6 +815,11 @@ class StockMetrics {
   /// 6-month relative return.
   final double? mlOutlook;
 
+  /// Model's chance (%) that the stock lands in the top 10% over 12 months,
+  /// and its top reasons as codes like "rgt+,hi52+,ag-".
+  final double? mlTop10Chance;
+  final String? mlWhy;
+
   /// Growth Score 0-100 and its six pillars (momentum, quality, outlook,
   /// track record, sector, ownership); a pillar is null without data.
   final double? growthScore;
@@ -946,6 +951,8 @@ class StockMetrics {
     this.capacityAdd,
     this.targetGrowth,
     this.mlOutlook,
+    this.mlTop10Chance,
+    this.mlWhy,
     this.growthScore,
     this.growthPillars = const [],
   });
@@ -1024,6 +1031,8 @@ class StockMetrics {
       capacityAdd: _d(m['ce']),
       targetGrowth: _d(m['tg']),
       mlOutlook: _d(m['ml']),
+      mlTop10Chance: _d(m['p10']),
+      mlWhy: m['why'] as String?,
       growthScore: _d(m['gs']),
       growthPillars: [
         for (final v in (m['gx'] as List? ?? const [])) (v as num?)?.round(),
@@ -1352,10 +1361,11 @@ final List<MetricDef> _growthDefs = [
     (m) => m.mlOutlook,
     'score',
     help:
-        'A machine-learning model trained on the last two years of NSE '
-        'results and prices. 0-100: how this stock ranks on the model\'s '
-        'expected 6-month return vs all others. A statistical estimate, '
-        'often wrong for single stocks; not advice.',
+        'A machine-learning model trained on up to 8 years of NSE results, '
+        'prices and shareholding. 0-100: how this stock ranks on the '
+        'model\'s expected 12-month return vs all others. Shown only after '
+        'it beat the Growth Score in out-of-sample tests. A statistical '
+        'estimate, often wrong for single stocks; not advice.',
   ),
   MetricDef(
     'm3',

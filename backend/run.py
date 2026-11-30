@@ -79,6 +79,7 @@ UNIVERSE_REFRESH_DAYS = 7
 # (refreshed weekly). TOP_N > 0 additionally caps the count.
 MIN_MCAP = float(os.environ.get("MIN_MCAP", "100"))
 TOP_N = int(os.environ.get("TOP_N", "0"))
+ML_EXTRA_MCAP = float(os.environ.get("ML_EXTRA_MCAP", "20"))
 # Every scheduled run spends up to this long loading history for stocks that
 # don't have it yet, until the whole market is done. Fully automatic.
 BACKFILL_MINUTES = float(os.environ.get("BACKFILL_MINUTES", "12"))
@@ -231,7 +232,7 @@ class Pipeline:
         default), with names, sectors and the Nifty 500 flag. Automatic."""
         last = self.state.get("universeRefreshed")
         fresh = last and date.fromisoformat(last) > self.today - timedelta(days=UNIVERSE_REFRESH_DAYS)
-        rule = f"{MIN_MCAP}/{TOP_N}/cap1"
+        rule = f"{MIN_MCAP}/{TOP_N}/cap1/ml{ML_EXTRA_MCAP}"
         if not force and fresh and self.state.get("universeRule") == rule:
             return
         try:
@@ -242,6 +243,10 @@ class Pipeline:
             log.warning("universe refresh failed, keeping current list: %s", e)
             return
         ranked = sorted((s for s in caps if s in eq and caps[s] >= MIN_MCAP), key=lambda s: -caps[s])
+        # Smaller listed stocks: history only, so the ML model also sees
+        # companies that fell below the universe minimum.
+        self.state["mlExtra"] = sorted((s for s in caps if s in eq and ML_EXTRA_MCAP <= caps[s] < MIN_MCAP),
+                                       key=lambda s: -caps[s])
         if TOP_N > 0:
             ranked = ranked[:TOP_N]
         if len(ranked) < 500:  # sanity check before replacing
@@ -376,12 +381,102 @@ class Pipeline:
                             pend.append({"symbol": sym, "period": quarters[0].period, "filedAt": filed.isoformat()})
                 self._update_company(sym, quarters, filed, announce)
 
+    _HIST_KEYS = ("period", "endDate", "filedAt", "consolidated", "isBank", "revenue", "ebitda", "pat",
+                  "eps", "pbt", "financeCost", "shares", "equity", "debt", "cash", "totalAssets")
+
+    @classmethod
+    def _slim(cls, q: Dict) -> Dict:
+        """Only what the ML model reads (keeps history/{sym} small: free storage)."""
+        out = {k: q[k] for k in cls._HIST_KEYS if q.get(k) is not None}
+        bs = {k: v for k, v in (q.get("bs") or {}).items() if k in ("totalAssets", "fixedAssets")}
+        cf = {k: v for k, v in (q.get("cf") or {}).items() if k in ("fcf", "cfo", "months")}
+        if bs:
+            out["bs"] = bs
+        if cf:
+            out["cf"] = cf
+        return out
+
+    def _add_history(self, sym: str, old: List[Dict]) -> None:
+        h = self.store.get(f"history/{sym}") or {}
+        by = {q["period"]: q for q in h.get("quarters", [])}
+        for q in old:
+            if not (by.get(q["period"], {}).get("consolidated") and not q.get("consolidated")):
+                by[q["period"]] = self._slim(q)
+        qs = sorted(by.values(), key=lambda q: q["endDate"], reverse=True)
+        self.store.set(f"history/{sym}", {"quarters": qs}, merge=True)
+
+    def process_deep_history(self, minutes: float = 20) -> None:
+        """Results back to 2018-19 (as far as NSE has XBRL) and up to 8 years
+        of shareholding for the ML model, stored in history/{sym} so the app's
+        company pages stay small. Covers the tracked universe and stocks now
+        between ₹20 Cr and the universe minimum (so the model also learns from
+        stocks that fell). A few weeks of runs to finish; resumes each run."""
+        import time as _t
+
+        done = set(self.state.get("deepDone") or [])
+        extra = [s for s in self.state.get("mlExtra", []) if s not in self.universe]
+        todo = sorted((s for s in self.universe if s not in done),
+                      key=lambda s: -float(self.universe[s].get("mcap") or 0))
+        todo += [s for s in extra if s not in done]
+        if not todo:
+            return
+        deadline = _t.time() + minutes * 60
+        n = quarters_added = 0
+        for sym in todo:
+            if _t.time() > deadline:
+                break
+            try:
+                filings = self._one_per_quarter(
+                    [f for f in self.nse.financial_results(symbol=sym, include_legacy=True)
+                     if f.get("symbol") in (sym, None)], keep=40)
+            except Exception as e:
+                log.warning("deep history for %s failed: %s", sym, e)
+                break  # NSE trouble: stop, resume next run
+            in_app = sym in self.universe
+            h = self.store.get(f"history/{sym}") or {}
+            have = {q["endDate"] for q in h.get("quarters", [])}
+            # The newest 12 quarters already sit in companies/{sym}.
+            for f in (filings[12:] if in_app else filings):
+                qe = parse_nse_datetime(f.get("quarterEnd"))
+                if not qe or qe.date().isoformat() in have or _t.time() > deadline:
+                    continue
+                try:
+                    parsed = parse_xbrl(self.nse.download(f["xbrl"]))
+                except Exception as e:
+                    log.debug("XBRL %s failed: %s", f.get("xbrl"), e)
+                    continue
+                if parsed:
+                    filed = parse_nse_datetime(f.get("filingDate"))
+                    if filed:
+                        parsed[0].filedAt = filed.isoformat()
+                    h["quarters"] = [self._slim(q) for q in
+                                     merge_quarters(h.get("quarters", []), parsed[:1], keep=200)]
+                    have.add(qe.date().isoformat())
+                    quarters_added += 1
+            if _t.time() > deadline:  # unfinished company: save what we have, redo next run
+                if h.get("quarters"):
+                    self.store.set(f"history/{sym}", {"quarters": h["quarters"]}, merge=True)
+                break
+            try:
+                h["holding"] = ownership.history(self.nse, sym, quarters=32)
+            except Exception as e:
+                log.debug("deep shareholding %s failed: %s", sym, e)
+            self.store.set(f"history/{sym}", {k: v for k, v in h.items() if k in ("quarters", "holding")}, merge=True)
+            done.add(sym)
+            n += 1
+        self.state["deepDone"] = sorted(done)
+        log.info("deep history: %d companies done (%d quarters added), %d/%d finished",
+                 n, quarters_added, len(done), len(self.universe) + len(extra))
+
     def _update_company(self, sym: str, quarters, filed: Optional[datetime], announce: bool) -> None:
         info = self.universe[sym]
         path = f"companies/{sym}"
         doc = self.store.get(path) or {}
         before = {q["period"]: bool(q.get("consolidated")) for q in doc.get("quarters", [])}
-        merged = merge_quarters(doc.get("quarters", []), quarters)
+        merged_all = merge_quarters(doc.get("quarters", []), quarters, keep=200)
+        merged = merged_all[:12]
+        if len(merged_all) > 12:  # older quarters live on in history/{sym} (ML model)
+            self._add_history(sym, merged_all[12:])
         doc.update({"symbol": sym, "name": info["name"], "sector": info.get("sector", ""),
                     "quarters": merged, "updatedAt": now_ist().isoformat()})
 
@@ -1074,40 +1169,134 @@ class Pipeline:
         log.info("prices: %d days added, %d stored, %d still to load", added,
                  len(self.state["priceDays"]), len(px.missing_days(stored, no_file, self.today)))
 
-    def ml_outlook(self, hist, companies: Dict[str, Dict], sector_of: Dict[str, str]) -> Dict[str, float]:
-        """ML outlook per symbol, but only once the model has proven itself.
+    def process_weekly_prices(self, minutes: float = 8) -> None:
+        """Ten years of weekly prices for the ML model, built oldest first
+        from daily bhavcopy files (exact split/bonus factors). Resumes where
+        the last run stopped; once caught up, adds each finished week."""
+        import requests
+        import time as _t
+        import weekly as wk
 
-        Weekly, a walk-forward test trains on past months and scores later
-        ones it never saw. The outlook is published only when, over the last
-        6 test months, it beats the Growth Score in at least 4 and averages a
-        rank correlation of 0.03+. Until then nothing is shown."""
-        import math
+        st = self.state.setdefault("pw", {})
+        if not st.get("next"):
+            start = self.today.replace(year=self.today.year - wk.YEARS)
+            st["next"] = (start - timedelta(days=start.weekday())).isoformat()  # a Monday
+            st["last"] = {}
+        days = wk.pending_days(date.fromisoformat(st["next"]), self.today)
+        if not days:
+            return
+        deadline = _t.time() + minutes * 60
+        builder = wk.WeekBuilder(st.get("last"))
+        docs: Dict[str, Dict] = {}
+        weeks_done = 0
+        i = 0
+        while i < len(days) and _t.time() < deadline:
+            monday = days[i]
+            week = [d for d in days[i:i + 5] if d - monday < timedelta(days=5)]
+            ok = True
+            for d in week:
+                try:
+                    rows = wk.parse_day(self.nse.download(wk.day_url(d)))
+                except requests.HTTPError as e:
+                    if e.response is not None and e.response.status_code == 404:
+                        continue  # market holiday: no file
+                    ok = False
+                    break
+                except Exception:
+                    ok = False
+                    break
+                builder.add_day(d, rows)
+            if not ok:
+                log.warning("weekly prices: NSE unreachable at %s, retrying next run", d)
+                break
+            done = builder.finish()
+            if done:
+                week_end, rows, names = done
+                did = wk.doc_id(date.fromisoformat(week_end))
+                if did not in docs:
+                    docs[did] = wk.unpack(self.store.get(f"pricesWeekly/{did}"))
+                wk.add_week(docs[did], week_end, rows, names)
+                weeks_done += 1
+            i += len(week)
+            st["next"] = (monday + timedelta(days=7)).isoformat()
+            st["last"] = dict(builder.last)
+        for did, doc in docs.items():
+            self.store.set(f"pricesWeekly/{did}", wk.pack(doc))
+        log.info("weekly prices: %d weeks added, next %s", weeks_done, st["next"])
+
+    ML_CACHE = Path(__file__).resolve().parent / ".mlcache" / "ml.pkl"
+
+    def _ml_train(self, companies: Dict[str, Dict], sector_of: Dict[str, str]):
+        """Weekly: dataset from 10y weekly prices + history/{sym}, walk-forward
+        test, final model. Saved to the Actions cache between runs."""
+        import pickle
         import ml
-        syms = list(self.universe)
-        snaps, labels, series = ml.build(companies, hist, syms, sector_of, self.today)
-        ev = self.state.get("mlEval") or {}
-        if not ev or ev.get("date", "") <= (self.today - timedelta(days=7)).isoformat():
-            wf = ml.walk_forward(snaps, labels)[-6:]
-            ok = [r for r in wf if not math.isnan(r["gs"])]
-            mean_ml = sum(r["ml"] for r in ok) / len(ok) if ok else 0
-            mean_gs = sum(r["gs"] for r in ok) / len(ok) if ok else 0
-            wins = sum(r["ml"] > r["gs"] for r in ok)
-            ev = {"date": self.today.isoformat(), "months": len(ok), "ml": round(mean_ml, 3),
-                  "gs": round(mean_gs, 3), "wins": wins,
-                  "enabled": len(ok) >= 6 and wins >= 4 and mean_ml >= 0.03}
-            self.state["mlEval"] = ev
-            log.info("ML check: %d test months, model %.3f vs Growth Score %.3f, wins %d -> %s",
-                     len(ok), mean_ml, mean_gs, wins, "ON" if ev["enabled"] else "off")
-        if not ev.get("enabled"):
+        import weekly as wk
+
+        want = set(self.universe) | set(self.state.get("mlExtra", []))
+        deep = len(set(self.state.get("deepDone") or []) & want)
+        if deep < 0.9 * len(want):  # judge the model only on (nearly) complete history
+            log.info("ML: deep history %d/%d companies, waiting before training", deep, len(want))
+            return None
+        w = wk.Weekly.load(self.store)
+        if len(w.weeks) < 260:  # need ~5 years of prices before it is worth testing
+            log.info("ML: %d weeks of prices so far, waiting for more history", len(w.weeks))
+            return None
+        hist = dict(self.store.list("history"))
+        syms = set(self.universe) | set(self.state.get("mlExtra", []))
+        stocks = {}
+        for s in syms:
+            h = hist.get(s) or {}
+            qs = ml.all_quarters(companies.get(s) or {}, h)
+            if qs:
+                stocks[s] = {"quarters": qs, "holding": h.get("holding") or (companies.get(s) or {}).get("holding")}
+        snaps, labels = ml.build(stocks, w, sector_of, self.today)
+        wf = ml.walk_forward(snaps, labels)
+        ev = ml.gate(wf)
+        ev.update(date=self.today.isoformat(), months=len(snaps), labelled=len(labels),
+                  rows=sum(len(v) for v in snaps.values()), weeks=len(w.weeks))
+        ens = ml.final_model(snaps, labels) if ev["enabled"] else None
+        self.ML_CACHE.parent.mkdir(exist_ok=True)
+        with open(self.ML_CACHE, "wb") as fh:
+            pickle.dump({"date": self.today.isoformat(), "eval": ev, "model": ens}, fh)
+        log.info("ML check: %s", ev)
+        self.store.set("meta/ml", ev)  # transparency: how the model tested
+        return {"eval": ev, "model": ens}
+
+    def ml_outlook(self, companies: Dict[str, Dict], sector_of: Dict[str, str]) -> Dict[str, Dict]:
+        """{sym: {"ml", "p10", "why"}} once the model has proven itself out of
+        sample (ml.GATE); empty until then."""
+        import pickle
+        import ml
+        import weekly as wk
+
+        cache = None
+        try:
+            with open(self.ML_CACHE, "rb") as fh:
+                cache = pickle.load(fh)
+        except Exception:
+            cache = None
+        stale = not cache or cache["date"] <= (self.today - timedelta(days=7)).isoformat()
+        if stale and getattr(self, "ml_train_ok", False):
+            cache = self._ml_train(companies, sector_of)
+        if not cache:
             return {}
+        self.state["mlEval"] = cache["eval"]
+        if not cache["eval"].get("enabled") or cache.get("model") is None:
+            return {}
+        w = wk.Weekly.load(self.store)
         t = self.today.isoformat()
         rows = {}
-        for s in syms:
-            f = ml.features_asof(companies.get(s) or {}, series[s], t)
+        for s in self.universe:
+            key = w.key_of.get(s)
+            c = companies.get(s) or {}
+            if not key or not c.get("quarters"):
+                continue
+            f = ml.features_asof(ml.all_quarters(c, {}), c.get("holding") or [], w.series(key), t)
             if f:
                 rows[s] = f
-        ml.add_sector(rows, sector_of)
-        return ml.predict_today(snaps, labels, rows)
+        ml.add_cross_section(rows, sector_of)
+        return ml.predict(cache["model"], rows)
 
     def process_screener(self, force: bool = False, chunk: int = 400) -> None:
         """Ratios for every stock -> screener/{n} docs (compact keys, ~400
@@ -1166,14 +1355,12 @@ class Pipeline:
             growth.enrich(rows, companies, sector_of, prices=price_sig)
         except Exception as e:
             log.warning("growth score failed: %s", e)
-        if hist is not None and len(hist.dates) > 300:
-            try:
-                outlook = self.ml_outlook(hist, companies, sector_of)
-                for r in rows:
-                    if r["s"] in outlook:
-                        r["ml"] = outlook[r["s"]]
-            except Exception as e:
-                log.warning("ML outlook failed: %s", e)
+        try:
+            outlook = self.ml_outlook(companies, sector_of)
+            for r in rows:
+                r.update(outlook.get(r["s"], {}))
+        except Exception as e:
+            log.warning("ML outlook failed: %s", e)
         old_chunks = self.state.get("screenerChunks", 0)
         n = 0
         for n, i in enumerate(range(0, len(rows), chunk)):
@@ -1929,6 +2116,12 @@ def main() -> None:
             except Exception as e:
                 log.warning("prices failed: %s", e)
             pipe.save_state()
+        if not symbols and left() > 15:
+            try:  # 10 years of weekly prices for the ML model (fills over a few days)
+                pipe.process_weekly_prices(minutes=min(float(os.environ.get("WEEKLY_MINUTES", "8")), left() - 12))
+            except Exception as e:
+                log.warning("weekly prices failed: %s", e)
+            pipe.save_state()
         # Catch-up history last, with whatever time is left in this run.
         if not args.backfill_all and not args.backfill and not args.no_history and not symbols \
                 and left() > 8 and pipe.budget_ok("history backfill"):
@@ -1938,9 +2131,18 @@ def main() -> None:
             if len(pipe.backfilled) // 300 > before // 300:
                 pipe.state["screenerPriceDate"] = None  # ratios refresh on the next run
             pipe.save_state()
+        if not symbols and not args.backfill_all and left() > 10 and pipe.budget_ok("deep history") \
+                and len(pipe.backfilled & set(pipe.universe)) >= len(pipe.universe) * 0.95:
+            try:  # results back to 2018-19 for the ML model, once current history is loaded
+                pipe.process_deep_history(minutes=min(float(os.environ.get("DEEP_MINUTES", "20")), left() - 8))
+            except Exception as e:
+                log.warning("deep history failed: %s", e)
+            pipe.save_state()
         if not symbols:
             try:  # after summaries, so the day's concall/guidance filters are current
                 first = pipe.state.get("screenerV") != 5 and pipe.budget_ok("screener rebuild", read_limit=READ_SOFT - 5000)
+                # Weekly ML training reads history/{sym} (~3,000 reads) and takes minutes.
+                pipe.ml_train_ok = left() > 18 and pipe.budget_ok("ML training", read_limit=READ_SOFT - 8000)
                 pipe.process_screener(force=first)
                 pipe.state["screenerV"] = 5
             except Exception as e:  # ratios must never block results/summaries

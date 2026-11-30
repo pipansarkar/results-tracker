@@ -780,6 +780,9 @@ class SeedRepository implements Repository {
           relStrength12m: (rev / revPrev - 1) * 80,
           liquidity: 45,
           orderBookCover: bank ? null : 1.8,
+          mlOutlook: 72,
+          mlTop10Chance: 18,
+          mlWhy: 'rgt+,hi52+,ag-',
           growthScore: ((rev / revPrev - 1) * 100 * 3 + 30)
               .clamp(5, 95)
               .roundToDouble(),

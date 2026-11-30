@@ -799,21 +799,79 @@ def test_concall_numbers_and_visibility():
     assert 30 < v["tg"] < 35  # 1000 -> 2000 in 2.5 years
 
 
-def test_ml_learns_a_real_signal_and_walk_forward_has_no_lookahead():
+def test_ml_learns_a_real_signal_without_lookahead():
     import random
     import ml
     random.seed(0)
-    months = [f"2025-{m:02d}-28" for m in range(1, 13)] + [f"2026-{m:02d}-27" for m in range(1, 7)]
+    months = [f"{y}-{m:02d}-28" for y in (2019, 2020, 2021, 2022, 2023) for m in range(1, 13)]
     snaps, labels = {}, {}
     for t in months:
         rows = {f"S{i}": {"rgt": random.uniform(-20, 40), "de": random.uniform(0, 2)} for i in range(300)}
         snaps[t] = rows
-        # Returns follow sales growth plus noise.
-        rets = {s: f["rgt"] + random.gauss(0, 15) for s, f in rows.items()}
-        labels[t] = ml._pct_ranks(rets)
+        rets = {s: f["rgt"] + random.gauss(0, 15) for s, f in rows.items()}  # returns follow sales growth
+        pr = ml.pct_ranks(rets)
+        labels[t] = {s: (pr[s], pr[s] >= 90) for s in pr}
     wf = ml.walk_forward(snaps, labels)
-    assert wf and all(r["t"] >= "2025-07" for r in wf)  # needs 3+ months with known outcomes first
-    assert sum(r["ml"] for r in wf) / len(wf) > 0.4
-    today = {"A": {"rgt": 35.0}, "B": {"rgt": -15.0}, "C": {"rgt": 10.0}}
-    pred = ml.predict_today(snaps, labels, today)
-    assert pred["A"] > pred["C"] > pred["B"]
+    assert wf
+    for r in wf:  # every test month is at least 13 months after the first training month
+        assert r["t"] >= "2020-02"
+    ev = ml.gate(wf)
+    assert ev["ml"] > 0.4 and ev["positive"] == 1.0  # (no Growth Score here, so the gate stays shut)
+    ens = ml.final_model(snaps, labels)
+    out = ml.predict(ens, {"A": {"rgt": 35.0, "de": 1.0}, "B": {"rgt": -15.0, "de": 1.0},
+                           "C": {"rgt": 10.0, "de": 1.0}})
+    assert out["A"]["ml"] > out["C"]["ml"] > out["B"]["ml"]
+    assert out["A"]["why"].startswith("rgt+") and out["B"]["why"].startswith("rgt-")
+    assert out["A"]["p10"] > out["B"]["p10"]
+
+
+def test_ml_gate_stays_off_without_skill():
+    import ml
+    wf = [{"t": f"2022-{m:02d}-28", "ml": 0.01 if m % 2 else -0.02, "gs": 0.05, "top10Hit": 10.0}
+          for m in range(1, 13)]
+    assert ml.gate(wf)["enabled"] is False
+
+
+def test_weekly_prices_adjust_splits_across_weeks():
+    from datetime import date, timedelta
+    import weekly as wk
+    b = wk.WeekBuilder()
+    doc = {"weeks": [], "names": {}, "data": {}}
+    d, price = date(2025, 1, 6), 100.0
+    for week in range(10):
+        for i in range(5):
+            day = d + timedelta(days=7 * week + i)
+            prev = price
+            price *= 1.01
+            row = ("ABC", round(price, 2), 10.0, round(prev, 2))
+            if week == 6 and i == 2:  # 1:5 split on a Wednesday
+                price /= 5
+                row = ("ABC", round(price, 2), 10.0, round(prev / 5, 2))
+            b.add_day(day, {"INE000A01": row})
+        wk.add_week(doc, *b.finish())
+    w = wk.Weekly([doc])
+    ds, cl, _ = w.series("INE000A01")
+    assert len(ds) == 10 and all(y > x for x, y in zip(cl, cl[1:]))  # split adjusted away
+    assert w.key_of["ABC"] == "INE000A01"
+    assert wk.day_url(date(2016, 12, 1)).endswith("cm01DEC2016bhav.csv.zip")
+    assert "BhavCopy_NSE_CM" in wk.day_url(date(2025, 1, 6))
+    assert wk.doc_id(date(2025, 5, 2)) == "2025q2"
+    # Only whole weeks: a Wednesday run stops at the previous Friday.
+    days = wk.pending_days(date(2026, 11, 16), date(2026, 11, 25))
+    assert days[0] == date(2026, 11, 16) and days[-1] == date(2026, 11, 20)
+
+
+
+def test_old_xbrl_without_main_contexts_still_parses():
+    """Pre-2022 filings omit the OneD context; dates come from period facts."""
+    from xbrl import parse_xbrl
+    xml = b"""<?xml version="1.0"?>
+<xbrli:xbrl xmlns:xbrli="http://www.xbrl.org/2003/instance" xmlns:f="http://www.bseindia.com/xbrl/fin">
+  <f:DateOfStartOfReportingPeriod contextRef="OneD">2019-07-01</f:DateOfStartOfReportingPeriod>
+  <f:DateOfEndOfReportingPeriod contextRef="OneD">2019-09-30</f:DateOfEndOfReportingPeriod>
+  <f:NatureOfReportStandaloneConsolidated contextRef="OneD">Consolidated</f:NatureOfReportStandaloneConsolidated>
+  <f:RevenueFromOperations contextRef="OneD" unitRef="INR" decimals="-7">389770000000</f:RevenueFromOperations>
+  <f:ProfitLossForPeriod contextRef="OneD" unitRef="INR" decimals="-7">80420000000</f:ProfitLossForPeriod>
+</xbrli:xbrl>"""
+    q = parse_xbrl(xml)
+    assert q and q[0].period == "Q2FY20" and q[0].revenue == 38977.0

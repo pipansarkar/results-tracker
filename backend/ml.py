@@ -1,19 +1,31 @@
-"""Machine-learning outlook: learns from the last two years which signals
-went with stocks beating the market over the next 6 months.
+"""Machine-learning outlook trained on up to 8 years of NSE history.
 
-Training rows are month-end snapshots. Each uses only results filed before
-that date and prices up to that date; the label is the stock's percentile
-rank of its next-6-month return among all stocks. Gradient-boosted trees
-(scikit-learn) with heavy regularisation; missing values allowed.
+Data (all free, filled automatically by the pipeline):
+- weekly.py: 10 years of weekly, split-adjusted prices for every NSE stock
+- history/{sym}: results back to 2018-19 and up to 8 years of shareholding,
+  also for listed stocks that have since fallen below ₹100 Cr
+  (so the model learns from losers too, not only survivors)
 
-Output: row key "ml" = percentile 0-100 of today's prediction (higher =
-the model expects better relative returns). A statistical estimate, not
-advice. walk_forward() reports out-of-sample skill vs the Growth Score.
+Training rows are month-end snapshots. A stock enters a snapshot only if
+its market cap was ≥ ₹100 Cr *then*, using only results filed and prices
+known by that date. Targets: the percentile rank of its next-12-month
+return (regression) and whether it landed in the top 10% (classifier).
+
+Models: gradient-boosted trees with monotonic constraints (growth,
+returns, margins, sector growth and cheapness may only help; assets
+outgrowing EBITDA and pledging may only hurt), averaged over several seeds.
+Walk-forward testing leaves a 12-month + 1-month embargo between training
+and test snapshots, so no future information leaks in.
+
+Published only when it beats the Growth Score out of sample (see GATE).
+Each stock also gets its top reasons ("drivers"): features whose value
+moves its prediction most vs a median stock.
 """
 from __future__ import annotations
 
 import logging
 import math
+import random
 from bisect import bisect_left, bisect_right
 from datetime import date, timedelta
 from statistics import median
@@ -21,100 +33,172 @@ from typing import Dict, List, Optional, Tuple
 
 import growth
 import metrics
-import prices as px
 
 log = logging.getLogger("pipeline")
 
-HORIZON_DAYS = 182
-FEATURES = ["rgt", "pgt", "rg", "pg", "cons", "ac", "mt", "ol", "ag", "ret", "de", "ebm", "npm",
-            "ey", "bp", "logmc", "m1", "m3", "m6", "m12", "hi52", "lo52", "vol", "logliq", "sg", "sp"]
+HORIZON_WEEKS = 52
+EMBARGO_DAYS = 31
+MIN_MCAP_THEN = 100.0
+SEEDS = (0, 1, 2)
+GATE = {"folds": 8, "ic": 0.03, "positive": 0.7, "beats_gs": 0.6}
+
+# name, monotonic direction (+1 may only help, -1 may only hurt, 0 free)
+FEATURES: List[Tuple[str, int]] = [
+    ("rgt", 1), ("pgt", 1), ("rg", 0), ("pg", 0), ("cons", 1), ("ac", 0), ("pac", 0),
+    ("mt", 1), ("ol", 0), ("ag", -1), ("r3c", 1), ("p3c", 1),
+    ("ret", 1), ("de", 0), ("ebm", 0), ("npm", 0),
+    ("ey", 1), ("bp", 1), ("pe_rel", 0), ("logmc", 0),
+    ("m1", 0), ("m3", 0), ("m6", 0), ("m12", 0), ("hi52", 0), ("lo52", 0), ("vol", 0), ("logliq", 0),
+    ("sg", 1), ("sp", 1), ("sm6", 0),
+    ("ph", 0), ("ih", 0), ("pl", -1),
+]
+NAMES = [f for f, _ in FEATURES]
 
 
-def _quarters_asof(quarters: List[Dict], t: str) -> List[Dict]:
-    out = []
-    for q in quarters or []:
-        filed = (q.get("filedAt") or "")[:10]
-        if not filed:  # assume ~45 days after the quarter ends
-            try:
-                filed = (date.fromisoformat(q["endDate"]) + timedelta(days=45)).isoformat()
-            except (KeyError, ValueError):
-                continue
-        if filed <= t:
-            out.append(q)
-    return sorted(out, key=lambda q: q["endDate"], reverse=True)
+# ----------------------------------------------------------------- helpers
+
+def _filed(q: Dict) -> Optional[str]:
+    f = (q.get("filedAt") or "")[:10]
+    if f:
+        return f
+    try:
+        return (date.fromisoformat(q["endDate"]) + timedelta(days=45)).isoformat()
+    except (KeyError, ValueError):
+        return None
 
 
-def _price_at(ds: List[str], cl: List[float], t: str) -> Optional[float]:
+def all_quarters(company: Dict, hist: Dict) -> List[Dict]:
+    by = {q["period"]: q for q in (hist or {}).get("quarters", [])}
+    by.update({q["period"]: q for q in (company or {}).get("quarters", [])})
+    return sorted(by.values(), key=lambda q: q["endDate"], reverse=True)
+
+
+def _asof(quarters: List[Dict], t: str) -> List[Dict]:
+    return [q for q in quarters if (_filed(q) or "9") <= t]
+
+
+def _price_at(ds: List[str], cl: List[float], t: str, max_gap: int = 14) -> Optional[float]:
     i = bisect_right(ds, t) - 1
-    if i < 0 or (date.fromisoformat(t) - date.fromisoformat(ds[i])).days > 7:
+    if i < 0 or (date.fromisoformat(t) - date.fromisoformat(ds[i])).days > max_gap:
         return None
     return cl[i]
 
 
-def features_asof(doc: Dict, series: Tuple[List[str], List[float], List[float]], t: str) -> Optional[Dict]:
-    """Feature dict for one company as of date t (YYYY-MM-DD), or None."""
+def _week_ret(ds, cl, t: str, weeks: int) -> Optional[float]:
+    p0 = _price_at(ds, cl, (date.fromisoformat(t) - timedelta(weeks=weeks)).isoformat())
+    p1 = _price_at(ds, cl, t)
+    return (p1 / p0 - 1) * 100 if p0 and p1 else None
+
+
+def price_features(ds, cl, val, t: str) -> Dict:
+    f: Dict = {}
+    for key, w in (("m1", 4), ("m3", 13), ("m6", 26), ("m12", 52)):
+        f[key] = _week_ret(ds, cl, t, w)
+    k = bisect_right(ds, t)
+    j = bisect_left(ds, (date.fromisoformat(t) - timedelta(weeks=52)).isoformat())
+    year = cl[j:k]
+    if len(year) >= 26:
+        f["hi52"] = (year[-1] / max(year) - 1) * 100
+        f["lo52"] = (year[-1] / min(year) - 1) * 100
+        rets = [b / a - 1 for a, b in zip(year, year[1:]) if a]
+        if len(rets) > 20:
+            m = sum(rets) / len(rets)
+            f["vol"] = math.sqrt(sum((r - m) ** 2 for r in rets) / len(rets)) * math.sqrt(52) * 100
+    j3 = bisect_left(ds, (date.fromisoformat(t) - timedelta(weeks=13)).isoformat())
+    liq = [v for v in val[j3:k] if v]
+    if len(liq) >= 6:
+        f["logliq"] = math.log(median(liq) / 100 + 0.01)
+    return f
+
+
+def _holding_change(holding: List[Dict], t: str) -> Dict:
+    pts = sorted((h for h in holding or [] if h.get("date") and h["date"][:10] <= t),
+                 key=lambda h: h["date"], reverse=True)
+    out: Dict = {}
+    if not pts:
+        return out
+    now = pts[0]
+    if now.get("pledge") is not None:
+        out["pl"] = now["pledge"]
+    d0 = date.fromisoformat(now["date"][:10])
+    old = next((h for h in pts[1:] if (d0 - date.fromisoformat(h["date"][:10])).days >= 300), None)
+    if old:
+        if now.get("promoter") is not None and old.get("promoter") is not None:
+            out["ph"] = now["promoter"] - old["promoter"]
+        a = [(h.get("fii"), h.get("dii")) for h in (now, old)]
+        if all(x is not None and y is not None for x, y in a):
+            out["ih"] = sum(a[0]) - sum(a[1])
+    return out
+
+
+def features_asof(quarters: List[Dict], holding: List[Dict], series, t: str) -> Optional[Dict]:
+    """Features for one stock as of t (YYYY-MM-DD), or None if it can't be priced."""
     ds, cl, val = series
-    qs = _quarters_asof(doc.get("quarters"), t)
+    qs = _asof(quarters, t)
     price = _price_at(ds, cl, t) if ds else None
     if not qs or not price:
         return None
     m = metrics.compute(qs, price)
+    if not m.get("mc"):
+        return None
     g = growth.company_metrics(qs, None, m)
-    k = bisect_right(ds, t)
-    sig = px.signals(ds[:k], cl[:k], val[:k], date.fromisoformat(t))
-    f = {key: m.get(key) for key in ("rgt", "pgt", "rg", "pg", "de", "ebm", "npm")}
-    f.update({key: g.get(key) for key in ("ac", "mt", "ol", "ag")})
-    f.update({key: sig.get(key) for key in ("m1", "m3", "m6", "m12", "hi52", "lo52", "vol")})
+    f: Dict = {k: m.get(k) for k in ("rgt", "pgt", "rg", "pg", "ebm", "npm")}
+    f.update({k: g.get(k) for k in ("ac", "mt", "ol", "ag")})
+    f["r3c"], f["p3c"] = g.get("r3"), g.get("p3")
     f["cons"] = g["cs"] / g["cn"] * 100 if g.get("cn") else None
+    f["pac"] = m["pg"] - m["pgt"] if m.get("pg") is not None and m.get("pgt") is not None else None
+    f["bank"] = m.get("bank")
     f["ret"] = m.get("roe") if m.get("bank") else (m.get("roce") if m.get("roce") is not None else m.get("roe"))
+    f["de"] = None if m.get("bank") else m.get("de")
     f["ey"] = 100 / m["pe"] if m.get("pe") else None
     f["bp"] = 1 / m["pb"] if m.get("pb") else None
-    f["logmc"] = math.log(m["mc"]) if m.get("mc") else None
-    f["logliq"] = math.log(sig["liq"] + 0.01) if sig.get("liq") is not None else None
-    f["bank"] = m.get("bank")
+    f["logmc"] = math.log(m["mc"])
+    f["mc"] = m["mc"]
+    # P/E vs its own last 3 years (quarter-end prices and TTM EPS then).
+    pes = []
+    for i in range(1, 13):
+        sub = qs[i:]
+        if len(sub) < 4:
+            break
+        eps = metrics._ttm(sub, "eps", 0)
+        p = _price_at(ds, cl, sub[0]["endDate"])
+        if eps and eps > 0 and p:
+            pes.append(p / eps)
+    if m.get("pe") and len(pes) >= 6:
+        f["pe_rel"] = m["pe"] / median(pes)
+    f.update(price_features(ds, cl, val, t))
+    f.update(_holding_change(holding, t))
     return f
 
 
-def add_sector(rows: Dict[str, Dict], sector_of: Dict[str, str]) -> None:
+def add_cross_section(rows: Dict[str, Dict], sector_of: Dict[str, str]) -> None:
+    """Sector medians: sales/profit growth and 6-month price trend."""
     by: Dict[str, Dict[str, list]] = {}
     for s, f in rows.items():
         sec = sector_of.get(s)
-        if sec:
-            b = by.setdefault(sec, {"rgt": [], "pgt": []})
-            for k in ("rgt", "pgt"):
-                if f.get(k) is not None:
-                    b[k].append(f[k])
+        if not sec:
+            continue
+        b = by.setdefault(sec, {"rgt": [], "pgt": [], "m6": []})
+        for k in b:
+            if f.get(k) is not None:
+                b[k].append(f[k])
     for s, f in rows.items():
         b = by.get(sector_of.get(s) or "", {})
-        f["sg"] = median(b["rgt"]) if len(b.get("rgt", [])) >= 5 else None
-        f["sp"] = median(b["pgt"]) if len(b.get("pgt", [])) >= 5 else None
+        for src, dst in (("rgt", "sg"), ("pgt", "sp"), ("m6", "sm6")):
+            vals = b.get(src, [])
+            f[dst] = median(vals) if len(vals) >= 5 else None
 
 
 def growth_score(f: Dict) -> Optional[float]:
-    """The rule-based Growth Score from the same as-of features (pillars with history)."""
-    row = {"rgt": f.get("rgt"), "pgt": f.get("pgt"), "mt": f.get("mt"), "ac": f.get("ac"),
-           "ag": f.get("ag"), "de": f.get("de"), "bank": f.get("bank"), "sg": f.get("sg"),
-           "sp": f.get("sp"), "roce": f.get("ret")}
+    """Rule-based Growth Score from the same as-of features (pillars with history)."""
+    row = {k: f.get(k) for k in ("rgt", "pgt", "mt", "ac", "ag", "de", "bank", "sg", "sp", "ph", "ih", "pl")}
+    row.update(roce=f.get("ret"), r3=f.get("r3c"), p3=f.get("p3c"))
     if f.get("cons") is not None:
-        row["cs"], row["cn"] = f["cons"] / 25, 4
+        row["cs"], row["cn"] = f["cons"] / 12.5, 8
     return growth.score(row).get("gs")
 
 
-def month_ends(dates: List[str], start: str, end: str) -> List[str]:
-    """Last stored trading day of each month between start and end."""
-    out, last = [], None
-    for d in dates:
-        if d < start or d > end:
-            continue
-        if last and d[:7] != last[:7]:
-            out.append(last)
-        last = d
-    if last and last[:7] != (out[-1][:7] if out else ""):
-        out.append(last)
-    return out
-
-
-def _pct_ranks(values: Dict[str, float]) -> Dict[str, float]:
+def pct_ranks(values: Dict[str, float]) -> Dict[str, float]:
     xs = sorted(values.items(), key=lambda kv: kv[1])
     n = len(xs)
     out, i = {}, 0
@@ -128,103 +212,196 @@ def _pct_ranks(values: Dict[str, float]) -> Dict[str, float]:
     return out
 
 
-def build(companies: Dict[str, Dict], hist: "px.History", symbols, sector_of: Dict[str, str],
-          today: date):
-    """(snapshots {t: {sym: features}}, labels {t: {sym: percentile}}, series)."""
-    series = {s: hist.series(s) for s in symbols}
-    dates = hist.dates
-    if not dates:
-        return {}, {}, series
-    start = (date.fromisoformat(dates[0]) + timedelta(days=30)).isoformat()
-    snaps, labels = {}, {}
-    for t in month_ends(dates, start, today.isoformat()):
-        rows = {}
-        for s in symbols:
-            f = features_asof(companies.get(s) or {}, series[s], t)
-            if f:
-                rows[s] = f
-        add_sector(rows, sector_of)
-        snaps[t] = rows
-        fwd = (date.fromisoformat(t) + timedelta(days=HORIZON_DAYS)).isoformat()
-        if fwd <= dates[-1]:
-            rets = {}
-            for s in rows:
-                ds, cl, _ = series[s]
-                p0, p1 = _price_at(ds, cl, t), _price_at(ds, cl, fwd)
-                if p0 and p1:
-                    rets[s] = p1 / p0 - 1
-            if len(rets) >= 200:
-                labels[t] = _pct_ranks(rets)
-    return snaps, labels, series
-
-
-def _matrix(rows: Dict[str, Dict], syms: List[str]):
-    import numpy as np
-    return np.array([[(rows[s].get(k) if rows[s].get(k) is not None else np.nan) for k in FEATURES]
-                     for s in syms], dtype=float)
-
-
-def _model():
-    from sklearn.ensemble import HistGradientBoostingRegressor
-    return HistGradientBoostingRegressor(max_depth=3, learning_rate=0.05, max_iter=150,
-                                         min_samples_leaf=200, l2_regularization=1.0, random_state=0)
-
-
-def _fit(snaps, labels, train_ts):
-    import numpy as np
-    X, y = [], []
-    for t in train_ts:
-        syms = [s for s in labels[t] if s in snaps[t]]
-        if syms:
-            X.append(_matrix(snaps[t], syms))
-            y.extend(labels[t][s] for s in syms)
-    if not X:
-        return None
-    m = _model()
-    m.fit(np.vstack(X), np.array(y))
-    return m
-
-
-def _spearman(a: List[float], b: List[float]) -> float:
+def spearman(a: List[float], b: List[float]) -> float:
     if len(a) < 3:
         return float("nan")
-    ra, rb = _pct_ranks(dict(enumerate(a))), _pct_ranks(dict(enumerate(b)))
+    ra, rb = pct_ranks(dict(enumerate(a))), pct_ranks(dict(enumerate(b)))
     xs, ys = [ra[i] for i in range(len(a))], [rb[i] for i in range(len(b))]
     mx, my = sum(xs) / len(xs), sum(ys) / len(ys)
     cov = sum((x - mx) * (y - my) for x, y in zip(xs, ys))
-    vx = sum((x - mx) ** 2 for x in xs)
-    vy = sum((y - my) ** 2 for y in ys)
+    vx, vy = sum((x - mx) ** 2 for x in xs), sum((y - my) ** 2 for y in ys)
     return cov / math.sqrt(vx * vy) if vx and vy else 0.0
 
 
-def walk_forward(snaps, labels) -> List[Dict]:
-    """Per test month: out-of-sample rank correlation of the model and of
-    the Growth Score with the next-6-month return ranks."""
+# ----------------------------------------------------------------- dataset
+
+def month_ends(weeks: List[str], start: str, end: str) -> List[str]:
     out = []
-    labelled = sorted(labels)
-    for t in labelled:
-        cutoff = (date.fromisoformat(t) - timedelta(days=HORIZON_DAYS)).isoformat()
-        train = [x for x in labelled if x <= cutoff]  # labels known by t: no look-ahead
-        if len(train) < 3:
-            continue
-        model = _fit(snaps, labels, train)
-        syms = [s for s in labels[t] if s in snaps[t]]
-        pred = list(model.predict(_matrix(snaps[t], syms)))
-        y = [labels[t][s] for s in syms]
-        gs_pairs = [(growth_score(snaps[t][s]), labels[t][s]) for s in syms]
-        gs_pairs = [(a, b) for a, b in gs_pairs if a is not None]
-        top = sorted(zip(pred, y), reverse=True)[:max(1, len(y) // 5)]
-        out.append({"t": t, "n": len(syms), "ml": round(_spearman(pred, y), 3),
-                    "gs": round(_spearman([a for a, _ in gs_pairs], [b for _, b in gs_pairs]), 3),
-                    "mlTop20": round(sum(b for _, b in top) / len(top), 1)})
+    for a, b in zip(weeks, weeks[1:] + [""]):
+        if start <= a <= end and (not b or b[:7] != a[:7]):
+            out.append(a)
     return out
 
 
-def predict_today(snaps, labels, rows_today: Dict[str, Dict]) -> Dict[str, float]:
-    """Train on every labelled month, score today's rows -> {sym: percentile}."""
-    model = _fit(snaps, labels, sorted(labels))
-    if model is None or not rows_today:
+def build(stocks: Dict[str, Dict], weekly, sector_of: Dict[str, str], today: date,
+          start: str = "2019-06-01"):
+    """stocks: {sym: {"quarters": [...], "holding": [...]}}.
+    Returns (snapshots {t: {sym: features}}, labels {t: {sym: (pct, top10)}})."""
+    series = {}
+    for s in stocks:
+        key = weekly.key_of.get(s)
+        series[s] = weekly.series(key) if key else ([], [], [])
+    snaps, labels = {}, {}
+    for t in month_ends(weekly.weeks, start, today.isoformat()):
+        rows = {}
+        for s, d in stocks.items():
+            f = features_asof(d["quarters"], d.get("holding") or [], series[s], t)
+            if f and f["mc"] >= MIN_MCAP_THEN:
+                rows[s] = f
+        if len(rows) < 100:
+            continue
+        add_cross_section(rows, sector_of)
+        snaps[t] = rows
+        fwd = (date.fromisoformat(t) + timedelta(weeks=HORIZON_WEEKS)).isoformat()
+        if fwd > weekly.weeks[-1]:
+            continue
+        rets = {}
+        for s in rows:
+            ds, cl, _ = series[s]
+            p0 = _price_at(ds, cl, t)
+            k = bisect_right(ds, fwd)
+            # Stopped trading before the horizon: use the last price we have.
+            p1 = _price_at(ds, cl, fwd) or (cl[k - 1] if k > 0 else None)
+            if p0 and p1:
+                rets[s] = p1 / p0 - 1
+        if len(rets) >= 100:
+            pr = pct_ranks(rets)
+            labels[t] = {s: (pr[s], pr[s] >= 90) for s in pr}
+    return snaps, labels
+
+
+# ----------------------------------------------------------------- models
+
+def _matrix(rows: Dict[str, Dict], syms: List[str]):
+    import numpy as np
+    return np.array([[(rows[s].get(k) if rows[s].get(k) is not None else np.nan) for k in NAMES]
+                     for s in syms], dtype=float)
+
+
+def _xy(snaps, labels, months):
+    import numpy as np
+    X, y, top = [], [], []
+    for t in months:
+        syms = [s for s in labels[t] if s in snaps[t]]
+        if syms:
+            X.append(_matrix(snaps[t], syms))
+            y += [labels[t][s][0] for s in syms]
+            top += [labels[t][s][1] for s in syms]
+    return (np.vstack(X), np.array(y), np.array(top)) if X else (None, None, None)
+
+
+def _kw(seed):
+    return dict(max_depth=3, learning_rate=0.05, max_iter=150, min_samples_leaf=300,
+                l2_regularization=2.0, monotonic_cst=[d for _, d in FEATURES], random_state=seed)
+
+
+class Ensemble:
+    """A few models, each on a random 80% of training months (bagging)."""
+
+    def __init__(self, snaps, labels, months: List[str], classifier: bool = True):
+        from sklearn.ensemble import HistGradientBoostingClassifier, HistGradientBoostingRegressor
+        self.regs, self.clfs = [], []
+        for seed in SEEDS:
+            rnd = random.Random(seed)
+            sub = [m for m in months if rnd.random() < 0.8] or months
+            X, y, top = _xy(snaps, labels, sub)
+            if X is None:
+                continue
+            self.regs.append(HistGradientBoostingRegressor(**_kw(seed)).fit(X, y))
+            if classifier and top.any() and not top.all():
+                self.clfs.append(HistGradientBoostingClassifier(**_kw(seed)).fit(X, top))
+
+    def predict(self, X):
+        return sum(m.predict(X) for m in self.regs) / len(self.regs)
+
+    def top10(self, X):
+        if not self.clfs:
+            return None
+        return sum(m.predict_proba(X)[:, 1] for m in self.clfs) / len(self.clfs)
+
+
+def _train_months(labelled: List[str], test_t: str) -> List[str]:
+    cutoff = (date.fromisoformat(test_t) - timedelta(weeks=HORIZON_WEEKS, days=EMBARGO_DAYS)).isoformat()
+    return [m for m in labelled if m <= cutoff]
+
+
+def walk_forward(snaps, labels, every: int = 3, min_train: int = 12) -> List[Dict]:
+    """Out-of-sample test: every `every`-th labelled month, trained only on
+    months whose 12-month outcome was known a month before it."""
+    labelled = sorted(labels)
+    out = []
+    for t in labelled[::every]:
+        train = _train_months(labelled, t)
+        if len(train) < min_train:
+            continue
+        ens = Ensemble(snaps, labels, train, classifier=False)
+        if not ens.regs:
+            continue
+        syms = [s for s in labels[t] if s in snaps[t]]
+        pred = list(ens.predict(_matrix(snaps[t], syms)))
+        y = [labels[t][s][0] for s in syms]
+        gs = [(growth_score(snaps[t][s]), labels[t][s][0]) for s in syms]
+        gs = [p for p in gs if p[0] is not None]
+        ranked = sorted(zip(pred, syms), reverse=True)
+        top = [labels[t][s] for _, s in ranked[:max(1, len(ranked) // 10)]]
+        out.append({"t": t, "n": len(syms), "ml": round(spearman(pred, y), 3),
+                    "gs": round(spearman([a for a, _ in gs], [b for _, b in gs]), 3) if len(gs) > 50 else None,
+                    "top10Pct": round(sum(p for p, _ in top) / len(top), 1),
+                    "top10Hit": round(sum(h for _, h in top) / len(top) * 100, 1)})
+    return out
+
+
+def gate(wf: List[Dict]) -> Dict:
+    """Publish only with real out-of-sample skill (see GATE)."""
+    ok = [r for r in wf if not math.isnan(r["ml"])]
+    if not ok:
+        return {"folds": 0, "enabled": False}
+    mean_ml = sum(r["ml"] for r in ok) / len(ok)
+    with_gs = [r for r in ok if r.get("gs") is not None and not math.isnan(r["gs"])]
+    beats = sum(r["ml"] > r["gs"] for r in with_gs) / len(with_gs) if with_gs else 0
+    pos = sum(r["ml"] > 0 for r in ok) / len(ok)
+    res = {"folds": len(ok), "ml": round(mean_ml, 3),
+           "gs": round(sum(r["gs"] for r in with_gs) / len(with_gs), 3) if with_gs else None,
+           "positive": round(pos, 2), "beatsGs": round(beats, 2),
+           "top10Hit": round(sum(r["top10Hit"] for r in ok) / len(ok), 1)}
+    res["enabled"] = (len(ok) >= GATE["folds"] and mean_ml >= GATE["ic"]
+                      and pos >= GATE["positive"] and beats >= GATE["beats_gs"])
+    return res
+
+
+def final_model(snaps, labels) -> Ensemble:
+    return Ensemble(snaps, labels, sorted(labels), classifier=True)
+
+
+def predict(ens: Ensemble, rows: Dict[str, Dict], n_reasons: int = 3) -> Dict[str, Dict]:
+    """{sym: {"ml": 0-100, "p10": % chance of top 10%, "why": "rgt+,hi52+,ag-"}}."""
+    import numpy as np
+    if not rows or not ens.regs:
         return {}
-    syms = list(rows_today)
-    pred = model.predict(_matrix(rows_today, syms))
-    return {s: round(p) for s, p in _pct_ranks(dict(zip(syms, map(float, pred)))).items()}
+    syms = list(rows)
+    X = _matrix(rows, syms)
+    pred = ens.predict(X)
+    p10 = ens.top10(X)
+    ranks = pct_ranks(dict(zip(syms, map(float, pred))))
+    # Drivers: set one feature at a time to the market median and see how
+    # much the prediction moves.
+    med = np.nanmedian(X, axis=0)
+    deltas = np.zeros_like(X)
+    for j in range(X.shape[1]):
+        if np.isnan(med[j]):
+            continue
+        Xj = X.copy()
+        Xj[:, j] = med[j]
+        deltas[:, j] = pred - ens.predict(Xj)
+    out = {}
+    for i, s in enumerate(syms):
+        order = np.argsort(-np.abs(deltas[i]))
+        why = [f"{NAMES[j]}{'+' if deltas[i, j] > 0 else '-'}" for j in order[:n_reasons]
+               if abs(deltas[i, j]) >= 0.5]
+        r = {"ml": round(ranks[s])}
+        if p10 is not None:
+            r["p10"] = round(float(p10[i]) * 100)
+        if why:
+            r["why"] = ",".join(why)
+        out[s] = r
+    return out

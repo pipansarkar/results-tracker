@@ -139,6 +139,8 @@ void main() {
     expect(find.text('What drives the score'), findsOneWidget);
     expect(find.textContaining('Business momentum'), findsOneWidget);
     expect(find.textContaining('Price strength · info only'), findsOneWidget);
+    expect(find.text('ML outlook (12 months)'), findsOneWidget);
+    expect(find.text('sales growth'), findsOneWidget);
 
     // Financials tab: balance sheet + cash flow.
     await tapTab('Financials');

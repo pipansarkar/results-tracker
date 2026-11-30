@@ -102,7 +102,7 @@ class GrowthTab extends ConsumerWidget {
                   ],
                 ),
         ),
-        if (m.mlOutlook != null) _MlCard(m.mlOutlook!),
+        if (m.mlOutlook != null) _MlCard(m),
         if (px.length >= 6)
           _Card(
             title: 'What drives the score',
@@ -349,16 +349,61 @@ List<String> _reasons(int i, StockMetrics m, String sector) {
   return out;
 }
 
+/// Plain words for the ML model's reason codes (backend/ml.py FEATURES).
+const _mlReason = {
+  'rgt': 'sales growth',
+  'pgt': 'profit growth',
+  'rg': 'latest-quarter sales growth',
+  'pg': 'latest-quarter profit growth',
+  'cons': 'steady profit growth',
+  'ac': 'sales speeding up',
+  'pac': 'profit surprise vs trend',
+  'mt': 'margin trend',
+  'ol': 'operating leverage',
+  'ag': 'assets vs profit growth',
+  'r3c': '3-year sales growth',
+  'p3c': '3-year profit growth',
+  'ret': 'return on capital',
+  'de': 'debt level',
+  'ebm': 'EBITDA margin',
+  'npm': 'net margin',
+  'ey': 'valuation (earnings)',
+  'bp': 'valuation (book value)',
+  'pe_rel': 'P/E vs its own history',
+  'logmc': 'company size',
+  'm1': 'last month\'s move',
+  'm3': '3-month move',
+  'm6': '6-month trend',
+  'm12': '1-year trend',
+  'hi52': 'distance from 52-week high',
+  'lo52': 'distance from 52-week low',
+  'vol': 'volatility',
+  'logliq': 'trading liquidity',
+  'sg': 'sector sales growth',
+  'sp': 'sector profit growth',
+  'sm6': 'sector price trend',
+  'ph': 'promoter holding change',
+  'ih': 'institutional holding change',
+  'pl': 'promoter pledge',
+};
+
 class _MlCard extends StatelessWidget {
-  const _MlCard(this.score);
-  final double score;
+  const _MlCard(this.m);
+  final StockMetrics m;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
+    final score = m.mlOutlook!;
+    final why = [
+      for (final code in (m.mlWhy ?? '').split(','))
+        if (code.length > 1 &&
+            _mlReason.containsKey(code.substring(0, code.length - 1)))
+          (_mlReason[code.substring(0, code.length - 1)]!, code.endsWith('+')),
+    ];
     return _Card(
-      title: 'ML outlook (6 months)',
+      title: 'ML outlook (12 months)',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -386,12 +431,40 @@ class _MlCard extends StatelessWidget {
               ),
             ],
           ),
+          if (m.mlTop10Chance != null) ...[
+            const SizedBox(height: 6),
+            Text(
+              'Chance of a top-10% year: ${m.mlTop10Chance!.round()}% '
+              '(1 in 10 stocks gets there)',
+              style: text.bodyMedium,
+            ),
+          ],
+          if (why.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text('Main reasons', style: text.labelLarge),
+            for (final (label, up) in why)
+              Padding(
+                padding: const EdgeInsets.only(top: 3),
+                child: Row(
+                  children: [
+                    Icon(
+                      up ? Icons.arrow_upward : Icons.arrow_downward,
+                      size: 14,
+                      color: up ? gainColor : lossColor,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(child: Text(label, style: text.bodySmall)),
+                  ],
+                ),
+              ),
+          ],
           const SizedBox(height: 8),
           Text(
-            'A machine-learning model trained on two years of NSE results '
-            'and prices ranks this stock above ${score.round()}% of stocks on '
-            'expected 6-month return. It learns patterns, not the future: '
-            'treat it as one input, not a prediction.',
+            'A machine-learning model trained on up to 8 years of NSE results, '
+            'prices and shareholding ranks this stock above ${score.round()}% '
+            'of stocks on expected 12-month return. It is shown only because it '
+            'beat the Growth Score on years it had not seen. It learns '
+            'patterns, not the future: treat it as one input.',
             style: text.bodySmall,
           ),
         ],

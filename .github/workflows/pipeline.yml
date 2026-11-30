@@ -33,6 +33,14 @@ jobs:
         working-directory: backend
     steps:
       - uses: actions/checkout@v4
+      # The ML model is trained weekly and kept between runs in the free
+      # Actions cache (a few MB), so daily runs only score today's stocks.
+      - name: Restore ML model
+        uses: actions/cache/restore@v4
+        with:
+          path: backend/.mlcache
+          key: ml-none
+          restore-keys: ml-
       - name: Note start time
         run: echo "RUN_START=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/setup-python@v5
@@ -62,6 +70,13 @@ jobs:
           else
             python run.py $EXTRA_ARGS
           fi
+
+      - name: Save ML model
+        if: always() && hashFiles('backend/.mlcache/ml.pkl') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: backend/.mlcache
+          key: ml-${{ hashFiles('backend/.mlcache/ml.pkl') }}
 
       # GitHub's cron scheduler is unreliable for new repos. If it hasn't
       # fired in the last 90 minutes, start the next run ourselves so the

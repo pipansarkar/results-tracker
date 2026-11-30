@@ -303,6 +303,20 @@ def parse_xbrl(content: bytes) -> List[Quarter]:
     root = ET.fromstring(content)
     ctxs = _contexts(root)
     facts = _facts(root)
+    # Filings before ~2022 often leave out the main period contexts (OneD,
+    # FourD, ...) that their facts point to; rebuild them from the
+    # DateOfStart/EndOfReportingPeriod facts filed under those ids.
+    starts, ends = {}, {}
+    for el in root:
+        ref, name = el.get("contextRef"), _local(el.tag)
+        if ref and el.text and ref not in ctxs:
+            if name == "DateOfStartOfReportingPeriod":
+                starts[ref] = _parse_date(el.text)
+            elif name == "DateOfEndOfReportingPeriod":
+                ends[ref] = _parse_date(el.text)
+    for ref, end in ends.items():
+        if end and starts.get(ref):
+            ctxs[ref] = (starts[ref], end, False)
 
     nature = (_text_fact(root, ["NatureOfReportStandaloneConsolidated"]) or "").lower()
     consolidated = "consolidated" in nature and "standalone" not in nature
