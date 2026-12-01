@@ -26,6 +26,14 @@ _last_model: Optional[str] = None  # model that wrote the latest summary
 MAX_CHARS = int(os.environ.get("TRANSCRIPT_MAX_CHARS", "150000"))
 
 
+def make_client(api_key: str):
+    """Gemini client whose requests give up after 2 minutes (a hung request
+    once stalled a whole pipeline run until GitHub killed it)."""
+    from google import genai
+    from google.genai import types
+    return genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=120_000))
+
+
 class QuotaExceeded(Exception):
     """Stop summarising for this run; queued transcripts stay queued."""
 
@@ -407,7 +415,7 @@ def summarise(text: str, *, name: str, symbol: str, period: str,
     if previous:
         prev = f"PREVIOUS CALL ({previous.get('period')}):\n{_brief(previous)}\n"
 
-    client = genai.Client(api_key=key)
+    client = make_client(key)
     prompt = PROMPT.format(doc=DOC_NAMES.get(doc, DOC_NAMES["call"]), name=name, symbol=symbol, period=period,
                            previous=prev, transcript=text[:MAX_CHARS])
     out, model = generate_json(client, prompt, SCHEMA, lite=lite)
@@ -427,7 +435,7 @@ def compare(prev: Dict[str, Any], cur: Dict[str, Any], *, name: str, symbol: str
     key = api_key or os.environ.get("GEMINI_API_KEY")
     if not key:
         return None
-    client = genai.Client(api_key=key)
+    client = make_client(key)
     global _lite
     if _lite is None:
         try:
@@ -510,7 +518,7 @@ def full_qa(text: str, *, name: str, symbol: str, period: str,
     key = api_key or os.environ.get("GEMINI_API_KEY")
     if not key:
         raise QuotaExceeded("GEMINI_API_KEY is not set")
-    client = genai.Client(api_key=key)
+    client = make_client(key)
     chunks = qa_chunks(text[:MAX_CHARS * 2])
     out: List[Dict[str, Any]] = []
     for i, chunk in enumerate(chunks):

@@ -91,7 +91,7 @@ def _ai(prompt: str, schema: Dict) -> Optional[Dict]:
         from google import genai
         from google.genai import types
         import summarize
-        client = genai.Client(api_key=key)
+        client = __import__('summarize').make_client(key)
         if summarize._lite is None:
             try:
                 summarize._lite = summarize.pick_model(client, lite=True)

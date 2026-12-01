@@ -957,7 +957,7 @@ class Pipeline:
         try:
             from google import genai
             import summarize
-            client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
+            client = __import__("summarize").make_client(os.environ["GEMINI_API_KEY"])
             cfg = {"aiModel": summarize.pick_model(client), "updatedAt": now_ist().isoformat()}
             try:
                 cfg["aiModelLite"] = summarize.pick_model(client, lite=True)
@@ -2282,6 +2282,15 @@ def main() -> None:
     quota_hit = False
     import time as _t
     run_end = _t.time() + float(os.environ.get("RUN_MINUTES", "50")) * 60
+    # Safety net: if any step hangs, stop with an error well before GitHub's
+    # job limit so the finally-block below still saves the run's progress.
+    import signal
+
+    def _overtime(signum, frame):
+        raise TimeoutError("run exceeded its time budget (a step hung)")
+    if hasattr(signal, "SIGALRM"):
+        signal.signal(signal.SIGALRM, _overtime)
+        signal.alarm(int((float(os.environ.get("RUN_MINUTES", "50")) + 12) * 60))
 
     def left() -> float:
         """Minutes left in this run's time budget (GitHub kills the job later)."""

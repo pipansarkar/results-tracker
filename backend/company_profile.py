@@ -63,7 +63,7 @@ def describe(companies: List[Dict], sectors: List[str], api_key: str = None) -> 
     key = api_key or os.environ.get("GEMINI_API_KEY")
     if not key:
         raise QuotaExceeded("GEMINI_API_KEY is not set")
-    client = genai.Client(api_key=key)
+    client = __import__('summarize').make_client(key)
     blocks = []
     for c in companies:
         b = f"- {c['symbol']}: {c['name']}"

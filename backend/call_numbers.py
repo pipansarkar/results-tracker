@@ -70,7 +70,7 @@ def extract(companies: List[Dict], api_key: Optional[str] = None) -> Dict[str, D
     key = api_key or os.environ.get("GEMINI_API_KEY")
     if not key:
         raise QuotaExceeded("GEMINI_API_KEY is not set")
-    client = genai.Client(api_key=key)
+    client = __import__('summarize').make_client(key)
     blocks = [f"- {c['symbol']} ({c['name']}):\n{c['notes']}" for c in companies]
     rows, _ = generate_json(client, PROMPT.format(companies="\n\n".join(blocks)), SCHEMA, lite=True)
     wanted = {c["symbol"] for c in companies}
