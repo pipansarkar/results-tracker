@@ -159,7 +159,11 @@ class _TrackRecord extends StatelessWidget {
                       Padding(
                         padding: const EdgeInsets.symmetric(vertical: 6),
                         child: Text(
-                          '${m.month}${m.kind == 'ml' ? ' (ML)' : ''}',
+                          '${m.month}${switch (m.kind) {
+                            'ml' => ' (ML)',
+                            'blend' => ' (rules+ML)',
+                            _ => '',
+                          }}',
                         ),
                       ),
                       Text(_pct(m.avg), style: color(m.avg)),
