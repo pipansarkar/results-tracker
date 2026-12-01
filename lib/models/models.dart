@@ -874,6 +874,11 @@ class StockMetrics {
   /// kept out of Multibagger Picks.
   final bool cyclicalBusiness;
 
+  /// Results surprise: standardised unexpected earnings, quarters of profit
+  /// growth speeding up (0-2), price move on results day (%); order-book
+  /// growth since the previous call (%).
+  final double? sue, earningsAccel, resultsReaction, orderBookGrowth;
+
   /// Growth Score 0-100 and its six pillars (momentum, quality, outlook,
   /// track record, sector, ownership); a pillar is null without data.
   final double? growthScore;
@@ -1038,6 +1043,10 @@ class StockMetrics {
     this.lowBase = false,
     this.cyclePeak = false,
     this.cyclicalBusiness = false,
+    this.sue,
+    this.earningsAccel,
+    this.resultsReaction,
+    this.orderBookGrowth,
     this.growthScore,
     this.growthPillars = const [],
   });
@@ -1153,6 +1162,10 @@ class StockMetrics {
       lowBase: m['lb'] == 1,
       cyclePeak: m['cyc'] == 1,
       cyclicalBusiness: m['cyl'] == 1,
+      sue: _d(m['sue']),
+      earningsAccel: _d(m['eacc']),
+      resultsReaction: _d(m['rx']),
+      orderBookGrowth: _d(m['obg']),
       growthScore: _d(m['gs']),
       growthPillars: [
         for (final v in (m['gx'] as List? ?? const [])) (v as num?)?.round(),
@@ -1495,6 +1508,25 @@ final List<MetricDef> _growthDefs = [
     help:
         'Model estimate of the chance the stock doubles within 2 years. '
         'Shown only after this target passed its own out-of-sample test.',
+  ),
+  MetricDef(
+    'sue',
+    'Earnings surprise (SUE)',
+    'Surprise',
+    (m) => m.sue,
+    'x',
+    help:
+        'This quarter\'s EPS change vs a year ago, measured against how much '
+        'it usually varies. Above 2 is a big beat; studies find such stocks '
+        'often keep drifting up after results.',
+  ),
+  MetricDef(
+    'obg',
+    'Order book growth',
+    'Order book Δ',
+    (m) => m.orderBookGrowth,
+    '%',
+    help: 'Change in the order book since the previous concall.',
   ),
   MetricDef(
     'rf',

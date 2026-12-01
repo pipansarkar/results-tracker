@@ -172,6 +172,8 @@ const _pillars = [
 
 const _signalKeys = [
   'mb',
+  'sue',
+  'obg',
   'p2x',
   'ml',
   'rf',
@@ -633,6 +635,9 @@ const _mbParts = [
   'Under-discovered',
   'Price strength',
   'Management',
+  'Sector',
+  'Visibility',
+  'Results surprise',
 ];
 
 class _MbCard extends StatelessWidget {
@@ -737,6 +742,11 @@ class _ChecksCard extends StatelessWidget {
       if ((m.cashConversion ?? 0) >= 0.8)
         'Profits turn into cash (${m.cashConversion!.toStringAsFixed(1)}x)',
       if ((m.promoterBuying ?? 0) > 0) 'Promoters bought shares in the market',
+      if ((m.sue ?? 0) >= 2) 'Big earnings beat in the latest quarter',
+      if ((m.earningsAccel ?? 0) >= 2)
+        'Profit growth speeding up 2 quarters in a row',
+      if ((m.orderBookGrowth ?? 0) >= 15)
+        'Order book up ${m.orderBookGrowth!.toStringAsFixed(0)}% since the last call',
       if ((m.starBuyers ?? 0) > 0)
         'Well-known investor${m.starBuyers! > 1 ? 's' : ''} bought via bulk/block deals',
       if ((m.institutionBuying ?? 0) > 0) 'Funds bought via bulk/block deals',

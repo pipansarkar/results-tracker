@@ -299,6 +299,8 @@ const _partNames = {
   'price': 'Price strength',
   'mgmt': 'Management',
   'sector': 'Sector',
+  'visibility': 'Visibility',
+  'surprise': 'Results surprise',
 };
 
 /// The score's current weights, re-learned weekly from what predicted winners.

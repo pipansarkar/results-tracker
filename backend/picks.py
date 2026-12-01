@@ -23,16 +23,19 @@ from typing import Dict, List, Optional
 
 from growth import _avg, _band
 
-PARTS = ("growth", "compound", "smart", "undiscovered", "price", "mgmt", "sector")
-WEIGHTS = {"growth": 35, "compound": 20, "smart": 15, "undiscovered": 5, "price": 10, "mgmt": 5, "sector": 10}
+PARTS = ("growth", "compound", "smart", "undiscovered", "price", "mgmt", "sector", "visibility", "surprise")
+WEIGHTS = {"growth": 30, "compound": 15, "smart": 10, "undiscovered": 5, "price": 10, "mgmt": 5, "sector": 10,
+           "visibility": 8, "surprise": 7}
 MIN_W, MAX_W = 3, 45
 N_PICKS = 20
+ML_SHARE = 0.5  # once the ML model passes its test, half of the score
 # Bump when the picking rules change: the current month's list is then remade.
-RULES = "2026-12-01 no-cyclicals"
+RULES = "2026-12-01 v4 visibility+surprise"
 LESSON_DAYS = 180
 PART_LABELS = {"growth": "growth", "compound": "compounding", "smart": "smart-money buying",
                "undiscovered": "under-discovered", "price": "price strength", "mgmt": "management",
-               "sector": "sector potential"}
+               "sector": "sector potential", "visibility": "order book / expansion visibility",
+               "surprise": "results surprise"}
 
 
 def parts(r: Dict) -> Dict[str, Optional[int]]:
@@ -52,6 +55,11 @@ def parts(r: Dict) -> Dict[str, Optional[int]]:
         "price": gx[6] if len(gx) > 6 else None,
         "mgmt": _avg([_band(g("promise"), 30, 90), _band(g("toneTrend"), -1, 1)]),
         "sector": g("secs"),
+        # Forward visibility from the latest concall (order book, expansion, targets).
+        "visibility": _avg([_band(g("ob"), 0.5, 3), _band(g("obg"), 0, 30), _band(g("ce"), 0, 50),
+                            _band(g("tg"), 10, 30)]),
+        # Results surprise and earnings acceleration (post-results drift).
+        "surprise": _avg([_band(g("sue"), 0, 2), _band(g("eacc"), 0, 2), _band(g("rx"), -3, 8)]),
     }
 
 

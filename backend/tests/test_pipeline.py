@@ -999,3 +999,21 @@ def test_cyclical_businesses_are_not_picked():
     assert not pk.is_cyclical("Information Technology", "IT Services")
     assert pk.score({"s": "A", "gs": 80, "mc": 1000, "cyl": 1}) == {}
     assert pk.score({"s": "B", "gs": 80, "mc": 1000})["mb"] > 0
+
+
+def test_surprise_and_visibility_parts():
+    import growth
+    import picks as pk
+    qs = _qs(1000, 0.03, n=12)
+    for i, q in enumerate(qs):
+        q["eps"] = 10 + (12 - i) * 0.2  # steady EPS growth...
+    qs[0]["eps"] = 16.0                 # ...then a big beat this quarter
+    qs[0]["reaction"] = 6.5
+    s = growth.surprise(qs)
+    assert s["sue"] > 2 and s["rx"] == 6.5 and "eacc" in s
+    v = growth.visibility({"orderBookCr": 3000, "prevOrderBookCr": 2000, "capacityAddPct": 40},
+                          [{"endDate": "2026-09-30"}], {"rev": 1000})
+    assert v["ob"] == 3.0 and v["obg"] == 50.0 and v["ce"] == 40
+    p = pk.parts({"gs": 70, **s, **v})
+    assert p["surprise"] >= 70 and p["visibility"] >= 80
+    assert len(pk.score({"s": "A", "gs": 70, "mc": 1000, **s, **v})["mbx"]) == len(pk.PARTS)

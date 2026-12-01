@@ -1440,7 +1440,8 @@ class Pipeline:
         if self.state.get("picksMonth") != month or self.state.get("picksRules") != pk.RULES:
             items = pk.choose(rows, "mb")
             if items:
-                self.store.set(f"picks/{month}", {"date": self.today.isoformat(), "kind": "rules", "items": items})
+                kind = "blend" if any(r.get("mbr") is not None for r in rows) else "rules"
+                self.store.set(f"picks/{month}", {"date": self.today.isoformat(), "kind": kind, "items": items})
             ml_items = pk.choose(rows, "ml")
             if ml_items and (self.state.get("mlEval") or {}).get("enabled"):
                 self.store.set(f"picks/{month}-ml", {"date": self.today.isoformat(), "kind": "ml", "items": ml_items})
@@ -1573,6 +1574,10 @@ class Pipeline:
                 if pk.is_cyclical(sector_of.get(r["s"]) or "", industry):
                     r["cyl"] = 1  # cyclical business: kept out of picks
                 r.update(pk.score(r, weights))
+                if r.get("mb") is not None and r.get("ml") is not None:
+                    # The ML model passed its out-of-sample test: blend it in.
+                    r["mbr"] = r["mb"]
+                    r["mb"] = round(pk.ML_SHARE * r["ml"] + (1 - pk.ML_SHARE) * r["mb"])
                 r.update(pk.health(r))
             if hist is not None:
                 self.process_picks(rows, hist)
@@ -2135,6 +2140,9 @@ class Pipeline:
                 if wanted and wanted[0] is item:  # the newest call: its forward numbers
                     import call_numbers as cn
                     nums = cn.from_call(doc)
+                    prev = company.get("callNumbers") or {}
+                    if prev.get("orderBookCr") and prev.get("callId") != nums.get("callId"):
+                        nums["prevOrderBookCr"] = prev["orderBookCr"]
                     self.store.set(f"companies/{sym}", {"callNumbers": nums}, merge=True)
             for gid, gx in guidance_all:  # replace this call's guidance items
                 if (gx.get("callId") or gx.get("madeIn")) == cid and gx.get("status") != "superseded":

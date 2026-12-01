@@ -18,7 +18,7 @@ Row keys added to screener rows (all optional):
 from __future__ import annotations
 
 from datetime import date
-from statistics import median
+from statistics import median, pstdev
 from typing import Dict, List, Optional
 
 from metrics import _pct, _r, _ttm
@@ -58,6 +58,10 @@ def visibility(numbers: Optional[Dict], quarters: List[Dict], row: Dict) -> Dict
     rev = row.get("rev")
     if numbers.get("orderBookCr") and rev and rev > 0:
         out["ob"] = _r(numbers["orderBookCr"] / rev, 2)
+    if numbers.get("orderBookCr") and numbers.get("prevOrderBookCr"):
+        # Growth in the order book since the previous call: research finds
+        # investors under-react to backlog changes.
+        out["obg"] = _r((numbers["orderBookCr"] / numbers["prevOrderBookCr"] - 1) * 100, 1)
     fixed = next(((q.get("bs") or {}).get("fixedAssets") for q in quarters
                   if (q.get("bs") or {}).get("fixedAssets")), None)
     if numbers.get("capexCr") and fixed and fixed > 0:
@@ -77,11 +81,50 @@ def visibility(numbers: Optional[Dict], quarters: List[Dict], row: Dict) -> Dict
     return {k: v for k, v in out.items() if v is not None}
 
 
+def _same_q_last_year(quarters: List[Dict], i: int) -> Optional[Dict]:
+    q = quarters[i]
+    return next((x for x in quarters[i + 1:i + 6] if x.get("period", "")[:2] == q.get("period", "")[:2]
+                 and x.get("period") != q.get("period")), None)
+
+
+def surprise(quarters: List[Dict], today: Optional[date] = None) -> Dict:
+    """Earnings surprise signals (post-results drift / earnings acceleration):
+    sue  latest EPS change vs a year ago, in units of how much that change
+         usually varies (standardised unexpected earnings, last ~8 quarters)
+    eacc quarters (of the last 2) in which YoY profit growth sped up (0-2)
+    rx   share price move on the latest results day (%), if recent."""
+    out: Dict = {}
+    diffs = []
+    for i in range(min(8, len(quarters))):
+        ago = _same_q_last_year(quarters, i)
+        if ago and quarters[i].get("eps") is not None and ago.get("eps") is not None:
+            diffs.append(quarters[i]["eps"] - ago["eps"])
+        elif i == 0:
+            break
+    if len(diffs) >= 5:
+        sd = pstdev(diffs[1:])
+        if sd > 0:
+            out["sue"] = _r(max(-5.0, min(5.0, diffs[0] / sd)), 2)
+    gr = []
+    for i in range(3):
+        if i >= len(quarters):
+            break
+        ago = _same_q_last_year(quarters, i)
+        p, p0 = quarters[i].get("pat"), (ago or {}).get("pat")
+        gr.append((p - p0) / p0 * 100 if p is not None and p0 and p0 > 0 else None)
+    if len(gr) == 3 and None not in gr:
+        out["eacc"] = int(gr[0] > gr[1]) + int(gr[1] > gr[2])
+    if quarters and quarters[0].get("reaction") is not None:
+        out["rx"] = quarters[0]["reaction"]
+    return out
+
+
 def company_metrics(quarters: List[Dict], holding: Optional[List[Dict]], row: Dict,
                     numbers: Optional[Dict] = None) -> Dict:
     """New per-company metrics from stored quarters (newest first), holding
     history and the latest concall's numbers."""
     out: Dict = visibility(numbers, quarters, row)
+    out.update(surprise(quarters))
     if quarters:
         for years in (3, 2):
             rev0, rev1 = _ttm(quarters, "revenue", 0), _ttm(quarters, "revenue", 4 * years)

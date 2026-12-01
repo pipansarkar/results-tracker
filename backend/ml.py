@@ -55,6 +55,7 @@ FEATURES: List[Tuple[str, int]] = [
     # red flags / compounding / smart money (quality.py, flows.py)
     ("cc", 1), ("rdd", 0), ("idd", 0), ("dil3", -1), ("iroce", 1), ("gyrs", 1), ("inst", 0), ("pld", -1),
     ("pb12", 0), ("ib12", 0), ("inst6", 0), ("star12", 0),
+    ("sue", 1), ("eacc", 0),
 ]
 DOUBLE_WEEKS = 104
 GATE_2X = {"folds": 6, "lift": 1.5, "beats_base": 0.8}
@@ -150,7 +151,7 @@ def features_asof(quarters: List[Dict], holding: List[Dict], series, t: str,
         return None
     g = growth.company_metrics(qs, None, m)
     f: Dict = {k: m.get(k) for k in ("rgt", "pgt", "rg", "pg", "ebm", "npm")}
-    f.update({k: g.get(k) for k in ("ac", "mt", "ol", "ag")})
+    f.update({k: g.get(k) for k in ("ac", "mt", "ol", "ag", "sue", "eacc")})
     f["r3c"], f["p3c"] = g.get("r3"), g.get("p3")
     f["cons"] = g["cs"] / g["cn"] * 100 if g.get("cn") else None
     f["pac"] = m["pg"] - m["pgt"] if m.get("pg") is not None and m.get("pgt") is not None else None
@@ -506,7 +507,8 @@ def part_ics(snaps, labels, sector_of: Dict[str, str]) -> Dict[str, float]:
         for s, f in snaps[t].items():
             r = {"s": s, "gs": growth_score(f), "mc": f.get("mc"), "rgt": f.get("rgt"), "pgt": f.get("pgt"),
                  "m6": f.get("m6"), "m12": f.get("m12"), "hi52": f.get("hi52"), "mt": f.get("mt")}
-            r.update({k: f.get(k) for k in ("iroce", "gyrs", "cc", "pb12", "inst6", "star12", "ib12", "inst")})
+            r.update({k: f.get(k) for k in ("iroce", "gyrs", "cc", "pb12", "inst6", "star12", "ib12", "inst",
+                                             "sue", "eacc")})
             rs6 = f["m6"] - med6 if med6 is not None and f.get("m6") is not None else None
             r["gx"] = growth.pillars({"hi52": f.get("hi52"), "rs6": rs6})
             rows.append(r)
