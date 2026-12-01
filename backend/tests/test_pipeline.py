@@ -1017,3 +1017,15 @@ def test_surprise_and_visibility_parts():
     p = pk.parts({"gs": 70, **s, **v})
     assert p["surprise"] >= 70 and p["visibility"] >= 80
     assert len(pk.score({"s": "A", "gs": 70, "mc": 1000, **s, **v})["mbx"]) == len(pk.PARTS)
+
+
+def test_picks_are_diversified_across_sectors_and_industries():
+    import picks as pk
+    rows = [{"s": f"AUTO{i}", "mb": 90 - i, "sec": "Auto", "ind": "Auto Components"} for i in range(10)]
+    rows += [{"s": f"CHEM{i}", "mb": 80 - i, "sec": "Chemicals", "ind": f"Chem {i % 2}"} for i in range(10)]
+    rows += [{"s": f"IT{i}", "mb": 60 - i, "sec": "IT", "ind": f"Software {i}"} for i in range(10)]
+    out = pk.choose(rows, n=8)
+    secs = [r["sec"] for r in out]
+    assert secs.count("Auto") == 2  # industry cap (2) bites first
+    assert secs.count("Chemicals") == 3 and secs.count("IT") == 3
+    assert out[0]["s"] == "AUTO0"  # still best-first

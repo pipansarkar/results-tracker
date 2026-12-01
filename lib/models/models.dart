@@ -2258,12 +2258,14 @@ List<String> quarterStory(List<QuarterResult> qs, [int i = 0]) {
 class Pick {
   final String symbol;
   final double? price, score, growthScore, marketCap;
+  final String? sector;
   const Pick(
     this.symbol, {
     this.price,
     this.score,
     this.growthScore,
     this.marketCap,
+    this.sector,
   });
 
   factory Pick.fromMap(Map<String, dynamic> m) => Pick(
@@ -2272,6 +2274,7 @@ class Pick {
     score: _d(m['mb'] ?? m['ml']),
     growthScore: _d(m['gs']),
     marketCap: _d(m['mc']),
+    sector: m['sec'] as String?,
   );
 }
 

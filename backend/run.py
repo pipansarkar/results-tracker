@@ -1571,6 +1571,7 @@ class Pipeline:
                 if sec:
                     r["secs"], r["secl"] = sec["score"], sec["label"]
                 industry = ((companies.get(r["s"]) or {}).get("profile") or {}).get("industry") or ""
+                r["sec"], r["ind"] = sector_of.get(r["s"]) or "", industry
                 if pk.is_cyclical(sector_of.get(r["s"]) or "", industry):
                     r["cyl"] = 1  # cyclical business: kept out of picks
                 r.update(pk.score(r, weights))

@@ -81,7 +81,8 @@ class _Intro extends StatelessWidget {
         padding: EdgeInsets.all(16),
         child: Text(
           'The 20 stocks with the highest Multibagger Potential, chosen '
-          'automatically each month: strong steady growth, a compounding '
+          'automatically each month and spread across sectors (at most 3 per '
+          'sector, 2 per industry): strong steady growth, a compounding '
           'engine, smart-money buying, still under-discovered, and no '
           'serious red flags. Every list is kept and tracked below, so you '
           'can see how the picker really does. Most picks will not become '
@@ -203,6 +204,7 @@ class _PickTile extends ConsumerWidget {
         ? (now / pick.price! - 1) * 100
         : null;
     final bits = [
+      if (pick.sector != null && pick.sector!.isNotEmpty) pick.sector!,
       if (pick.marketCap != null) crore(pick.marketCap!),
       if (m?.revCagr != null) 'Sales ${_pct(m!.revCagr)}/yr',
       if (m?.incrementalRoce != null)

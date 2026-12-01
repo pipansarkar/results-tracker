@@ -30,7 +30,7 @@ MIN_W, MAX_W = 3, 45
 N_PICKS = 20
 ML_SHARE = 0.5  # once the ML model passes its test, half of the score
 # Bump when the picking rules change: the current month's list is then remade.
-RULES = "2026-12-01 v4 visibility+surprise"
+RULES = "2026-12-01 v5 diversified"
 LESSON_DAYS = 180
 PART_LABELS = {"growth": "growth", "compound": "compounding", "smart": "smart-money buying",
                "undiscovered": "under-discovered", "price": "price strength", "mgmt": "management",
@@ -130,10 +130,33 @@ def health(r: Dict) -> Dict:
     return {"hs": status, "hsw": why[:3]}
 
 
-def choose(rows: List[Dict], key: str = "mb", n: int = N_PICKS) -> List[Dict]:
+MAX_PER_SECTOR = 3
+MAX_PER_INDUSTRY = 2
+
+
+def choose(rows: List[Dict], key: str = "mb", n: int = N_PICKS,
+           max_sector: int = MAX_PER_SECTOR, max_industry: int = MAX_PER_INDUSTRY) -> List[Dict]:
+    """Best first, but diversified: at most `max_sector` per sector and
+    `max_industry` per industry, so one theme can't dominate the list."""
     ranked = sorted((r for r in rows if r.get(key) is not None), key=lambda r: -r[key])
-    keep = ("p", "gs", "mc", "pe", "mbx", "secl", "rfl", "pgt", "rgt")
-    return [{"s": r["s"], key: r[key], **{k: r[k] for k in keep if r.get(k) is not None}} for r in ranked[:n]]
+    keep = ("p", "gs", "mc", "pe", "mbx", "secl", "rfl", "pgt", "rgt", "sec", "ind")
+    per_sec: Dict[str, int] = {}
+    per_ind: Dict[str, int] = {}
+    out = []
+    for r in ranked:
+        sec, ind = (r.get("sec") or "").strip(), (r.get("ind") or "").strip().lower()
+        if sec and per_sec.get(sec, 0) >= max_sector:
+            continue
+        if ind and per_ind.get(ind, 0) >= max_industry:
+            continue
+        if sec:
+            per_sec[sec] = per_sec.get(sec, 0) + 1
+        if ind:
+            per_ind[ind] = per_ind.get(ind, 0) + 1
+        out.append({"s": r["s"], key: r[key], **{k: r[k] for k in keep if r.get(k) is not None}})
+        if len(out) == n:
+            break
+    return out
 
 
 def lessons(items: List[Dict], rets: Dict[str, float], now: Dict[str, Dict]) -> Dict:
