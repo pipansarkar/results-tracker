@@ -46,6 +46,17 @@ class PicksScreen extends ConsumerWidget {
               ),
             for (final (i, p) in b.current.indexed)
               _PickTile(rank: i + 1, pick: p, name: names[p.symbol]),
+            for (final m in b.history.where(
+              (m) => m.winners.isNotEmpty || m.losers.isNotEmpty,
+            ))
+              _Lessons(m),
+            if (b.weights.isNotEmpty) _Weights(b.weights),
+            ListTile(
+              leading: const Icon(Icons.pie_chart_outline),
+              title: const Text('Sector tailwinds & headwinds'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => context.push('/sectors'),
+            ),
             const Padding(
               padding: EdgeInsets.fromLTRB(20, 16, 20, 8),
               child: Text(disclaimerText, style: TextStyle(fontSize: 11)),
@@ -129,7 +140,13 @@ class _TrackRecord extends StatelessWidget {
               children: [
                 TableRow(
                   children: [
-                    for (final h in ['List', 'Picks', 'Median stock', '2x'])
+                    for (final h in [
+                      'List',
+                      'Picks',
+                      'Median stock',
+                      'Beat',
+                      '2x',
+                    ])
                       Padding(
                         padding: const EdgeInsets.symmetric(vertical: 4),
                         child: Text(h, style: text.labelMedium),
@@ -147,6 +164,7 @@ class _TrackRecord extends StatelessWidget {
                       ),
                       Text(_pct(m.avg), style: color(m.avg)),
                       Text(_pct(m.bench), style: color(m.bench)),
+                      Text('${m.beat}/${m.count}'),
                       Text('${m.doubled}/${m.count}'),
                     ],
                   ),
@@ -217,6 +235,122 @@ class _PickTile extends ConsumerWidget {
               ),
             ),
         ],
+      ),
+    );
+  }
+}
+
+/// What the winners and losers of a matured list had in common.
+class _Lessons extends StatelessWidget {
+  const _Lessons(this.m);
+  final PickMonth m;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    Widget row(PickLesson l) => Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Text.rich(
+        TextSpan(
+          children: [
+            TextSpan(
+              text: '${l.symbol} ${_pct(l.ret)}',
+              style: TextStyle(
+                fontWeight: FontWeight.w600,
+                color: (l.ret ?? 0) >= 0 ? gainColor : lossColor,
+              ),
+            ),
+            if (l.why.isNotEmpty) TextSpan(text: ' — ${l.why.join('; ')}'),
+          ],
+        ),
+        style: text.bodySmall,
+      ),
+    );
+    return Card(
+      margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Lessons from ${m.month}', style: text.titleMedium),
+            if (m.winners.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text('What worked', style: text.labelLarge),
+              for (final l in m.winners) row(l),
+            ],
+            if (m.losers.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Text('What went wrong', style: text.labelLarge),
+              for (final l in m.losers) row(l),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+const _partNames = {
+  'growth': 'Growth',
+  'compound': 'Compounding',
+  'smart': 'Smart money',
+  'undiscovered': 'Under-discovered',
+  'price': 'Price strength',
+  'mgmt': 'Management',
+  'sector': 'Sector',
+};
+
+/// The score's current weights, re-learned weekly from what predicted winners.
+class _Weights extends StatelessWidget {
+  const _Weights(this.weights);
+  final Map<String, double> weights;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final items = weights.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    return Card(
+      margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('How picks are scored now', style: text.titleMedium),
+            const SizedBox(height: 4),
+            Text(
+              'Weights are re-learned every week from 8 years of history: parts '
+              'that predicted winners gain weight, the rest lose it, in small steps.',
+              style: text.bodySmall,
+            ),
+            const SizedBox(height: 6),
+            for (final e in items)
+              Padding(
+                padding: const EdgeInsets.only(top: 3),
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: 130,
+                      child: Text(
+                        _partNames[e.key] ?? e.key,
+                        style: text.bodySmall,
+                      ),
+                    ),
+                    Expanded(
+                      child: LinearProgressIndicator(
+                        value: e.value / 50,
+                        minHeight: 6,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text('${e.value.round()}%', style: text.bodySmall),
+                  ],
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }

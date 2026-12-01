@@ -100,6 +100,20 @@ def company_metrics(quarters: List[Dict], holding: Optional[List[Dict]], row: Di
             out.update(cs=grew, cn=checked)
         e0, s0 = _ttm(quarters, "ebitda", 0), _ttm(quarters, "revenue", 0)
         e1, s1 = _ttm(quarters, "ebitda", 4), _ttm(quarters, "revenue", 4)
+        p1 = _ttm(quarters, "pat", 4)
+        # Profit growth from a tiny base (turnarounds) is not lasting growth.
+        if p1 is not None and s1 and s1 > 0 and p1 / s1 < 0.03:
+            out["lb"] = 1
+        # Margin far above the company's own recent normal: possible peak of
+        # a cycle (commodities etc.), when P/E looks cheapest.
+        if e0 is not None and s0 and s0 > 0 and not row.get("bank"):
+            older = [q["ebitda"] / q["revenue"] * 100 for q in quarters[4:12]
+                     if q.get("ebitda") is not None and q.get("revenue")]
+            if len(older) >= 6:
+                base = median(older)
+                now = e0 / s0 * 100
+                if now >= base + 5 and base > 0 and now >= base * 1.5:
+                    out["cyc"] = 1
         if not row.get("bank") and None not in (e0, s0, e1, s1) and s0 > 0 and s1 > 0:
             out["mt"] = _r((e0 / s0 - e1 / s1) * 100, 1)
         # Total assets growing faster than EBITDA: spending that isn't
@@ -183,8 +197,16 @@ def pillars(row: Dict) -> List[Optional[int]]:
     return ratios and valuation alone barely did over 1-2 years."""
     g = row.get
     cons = g("cs") / g("cn") * 100 if g("cn") else None
-    momentum = _wavg([(_band(cons, 25, 100), 3), (_band(g("rgt"), 0, 25), 1), (_band(g("pgt"), 0, 30), 1),
-                      (_band(g("r3"), 0, 25), 1), (_band(g("p3"), 0, 30), 1), (_band(g("mt"), -3, 3), 1),
+    # A profit jump from a tiny base counts at most as average growth.
+    pgt = g("pgt")
+    pgt_b = _band(pgt, 0, 30)
+    if g("lb") and pgt_b is not None:
+        pgt_b = min(pgt_b, 50)
+    mt_b = _band(g("mt"), -3, 3)
+    if g("cyc") and mt_b is not None:
+        mt_b = min(mt_b, 50)  # a margin spike at a cycle peak is not an improvement
+    momentum = _wavg([(_band(cons, 25, 100), 3), (_band(g("rgt"), 0, 25), 1), (pgt_b, 1),
+                      (_band(g("r3"), 0, 25), 1), (_band(g("p3"), 0, 30), 1), (mt_b, 1),
                       (_band(g("ac"), -10, 10), 0.5)])
     lender = g("bank") or g("fin")  # borrowing is the business for banks/NBFCs
     ret = g("roe") if lender else (g("roce") if g("roce") is not None else g("roe"))

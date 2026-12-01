@@ -890,9 +890,11 @@ def test_quality_red_flags_and_compounding():
     hold = [{"date": "2026-09-30", "fii": 3, "dii": 2, "pledge": 12},
             {"date": "2025-09-30", "fii": 3, "dii": 2, "pledge": 2}]
     flags = [["2026-03-01", "auditor_exit", "high"], ["2021-01-01", "default", "high"]]
-    q = quality.checks(qs, hold, flags, {"calls12": 1}, date(2026, 11, 30))
+    older = [{"fy": f"FY{y}", "r": 1500 + (y - 18) * 100, "p": 100, "e": 150 + (y - 18) * 10, "c": 1000 + (y - 18) * 50}
+             for y in range(18, 24)]
+    q = quality.checks(qs, hold, flags, {"calls12": 1}, date(2026, 11, 30), long_run=older)
     assert q["cc"] < 0.5 and q["rdd"] > 30 and q["dil3"] > 25 and q["pld"] == 10
-    assert q["evf"] == 1 and q["inst"] == 5 and q["calls12"] == 1 and q["gyrs"] == 2
+    assert q["evf"] == 1 and q["inst"] == 5 and q["calls12"] == 1 and q["gyrs"] >= 2 and "r5" in q
     assert set(q["rfl"].split(",")) == {"cash", "receivables", "dilution", "pledge", "auditor_exit"}
     assert q["iroce"] > 0
 
@@ -947,3 +949,42 @@ def test_ml_doubling_target_is_tested_out_of_sample():
     assert wf2 and all(r["t"] >= "2021-02" for r in wf2)  # 2 years + embargo before the first test
     g = ml.gate_2x(wf2)
     assert g["lift"] > 2 and g["enabled"]
+
+
+def test_sector_potential_tailwind_vs_headwind():
+    import sectors as sx
+    rows, sector_of = [], {}
+    for i in range(8):
+        rows.append({"s": f"UP{i}", "rgt": 25, "pgt": 30, "gs": 75, "m6": 30, "m12": 60, "hi52": -3, "tn": 1,
+                     "gd": 1, "mt": 2, "inst6": 0.5})
+        rows.append({"s": f"DN{i}", "rgt": -5, "pgt": -20, "gs": 35, "m6": -25, "m12": -30, "hi52": -40, "tn": -1,
+                     "gd": -1, "mt": -2})
+        sector_of[f"UP{i}"], sector_of[f"DN{i}"] = "Defence", "Textiles"
+    out = {x["name"]: x for x in sx.compute(rows, sector_of)}
+    assert out["Defence"]["label"] == "Tailwind" and out["Textiles"]["label"] == "Headwind"
+    assert any("beat the market" in r for r in out["Defence"]["reasons"])
+
+
+def test_spike_guard_health_lessons_and_weight_learning():
+    import growth
+    import picks as pk
+    # Profit jump from a tiny base + margins far above normal -> flagged.
+    qs = _qs(1000, 0.0, n=12, margin=0.10, pm=0.005)
+    for q in qs[:4]:
+        q["ebitda"], q["pat"] = q["revenue"] * 0.30, q["revenue"] * 0.15
+    m = growth.company_metrics(qs, None, {"pgt": 2900.0, "rgt": 0.0})
+    assert m.get("lb") == 1 and m.get("cyc") == 1
+    row = {"s": "X", "gs": 80, "mc": 1000, "cyc": 1}
+    assert pk.score(row) == {}  # cycle peak: not a pick
+    assert pk.score({"s": "Y", "gs": 80, "mc": 1000, "secl": "Headwind"}) == {}
+    assert pk.health({"gs": 30, "gsd": -20})["hs"] == "weakening"
+    assert pk.health({"gs": 80, "gsd": 1})["hs"] == "strong"
+    assert pk.health({"gs": 80, "evf": 1})["hs"] == "redflag"
+    items = [{"s": f"S{i}", "gs": 70, "mbx": [80, 30, 50, 50, 50, 50, 50], "secl": "Neutral"} for i in range(8)]
+    les = pk.lessons(items, {f"S{i}": i / 10 - 0.3 for i in range(8)}, {"S0": {"secl": "Headwind", "gs": 40}})
+    assert les["losers"][0]["s"] == "S0" and "sector turned to headwind" in les["losers"][0]["why"]
+    w = pk.tune(pk.WEIGHTS, {"growth": 0.08, "compound": 0.0, "smart": 0.04, "undiscovered": -0.05,
+                             "price": 0.06, "sector": 0.05})
+    assert abs(sum(w.values()) - 100) < 0.5
+    assert w["growth"] >= pk.WEIGHTS["growth"] - 1 and w["undiscovered"] <= pk.WEIGHTS["undiscovered"]
+    assert all(pk.MIN_W - 0.5 <= v <= pk.MAX_W + 0.5 for v in w.values())

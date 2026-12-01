@@ -44,10 +44,18 @@ def _days(bs_q: Dict, field: str, revenue: Optional[float]) -> Optional[float]:
     return v / revenue * 365 if v is not None and revenue and revenue > 0 else None
 
 
+def _years(quarters: List[Dict], long_run: Optional[List[Dict]]) -> List[Dict]:
+    """Yearly rows (fy, r, p, e, c), newest first: recent from quarters, older from long_run."""
+    by = {y["fy"]: y for y in (long_run or [])}
+    by.update({y["fy"]: y for y in metrics.long_run(quarters)})
+    return sorted(by.values(), key=lambda y: int(y["fy"][2:]) if y["fy"][2:].isdigit() else 0, reverse=True)
+
+
 def checks(quarters: List[Dict], holding: Optional[List[Dict]] = None,
            flags: Optional[List] = None, call_info: Optional[Dict] = None,
-           today: Optional[date] = None) -> Dict:
-    """quarters newest first (current + history). flags: [[date, type, severity], ...]."""
+           today: Optional[date] = None, long_run: Optional[List[Dict]] = None) -> Dict:
+    """quarters newest first (current + history). flags: [[date, type, severity], ...].
+    long_run: yearly summary (metrics.long_run) covering older years."""
     out: Dict = {}
     qs = quarters or []
     today = today or date.today()
@@ -93,28 +101,26 @@ def checks(quarters: List[Dict], holding: Optional[List[Dict]] = None,
     if sh0 and sh1:
         out["dil3"] = round((sh0 / sh1 - 1) * 100, 1)
 
-    # Incremental ROCE over ~3 years (EBIT = PBT + finance cost; capital = equity + debt).
-    if not bank:
-        j = next((k for k, q in enumerate(qs) if (date.fromisoformat(qs[0]["endDate"])
-                                                  - date.fromisoformat(q["endDate"])).days >= 1000), None)
-        if j is not None:
-            e0 = _ttm(qs, "pbt", 0), _ttm(qs, "financeCost", 0)
-            e1 = _ttm(qs, "pbt", j), _ttm(qs, "financeCost", j)
-            c0 = next(((q.get("equity") or 0) + (q.get("debt") or 0) for q in qs[:3] if q.get("equity")), None)
-            c1 = next(((q.get("equity") or 0) + (q.get("debt") or 0) for q in qs[j:j + 3] if q.get("equity")), None)
-            if None not in e0 and None not in e1 and c0 and c1 and c0 - c1 > 0:
-                out["iroce"] = round(((e0[0] + e0[1]) - (e1[0] + e1[1])) / (c0 - c1) * 100, 1)
-
-    # Consecutive years of sales growth (full fiscal years).
-    years = metrics.year_stats(qs, n=8)
-    run_ = 0
-    for y in years:
-        if y.get("rg") is not None and y["rg"] > 0:
-            run_ += 1
+    # Yearly view (up to ~8 years): growth streak, 3-year incremental ROCE,
+    # 5-year sales / profit CAGR.
+    years = _years(qs, long_run)
+    streak = 0
+    for a, b in zip(years, years[1:]):
+        if a.get("r") and b.get("r") and int(a["fy"][2:]) == int(b["fy"][2:]) + 1 and a["r"] > b["r"]:
+            streak += 1
         else:
             break
-    if years:
-        out["gyrs"] = run_
+    if len(years) >= 2:
+        out["gyrs"] = streak
+    if not bank and len(years) >= 4:
+        y0, y3 = years[0], years[3]
+        if all(k in y for y in (y0, y3) for k in ("e", "c")) and y0["c"] - y3["c"] > 0:
+            out["iroce"] = round((y0["e"] - y3["e"]) / (y0["c"] - y3["c"]) * 100, 1)
+    if len(years) >= 6:
+        y0, y5 = years[0], years[5]
+        for k, key in (("r", "r5"), ("p", "p5")):
+            if (y0.get(k) or 0) > 0 and (y5.get(k) or 0) > 0:
+                out[key] = round(((y0[k] / y5[k]) ** (1 / 5) - 1) * 100, 1)
 
     # Shareholding: institutions and pledge change.
     pts = sorted((h for h in holding or [] if h.get("date")), key=lambda h: h["date"], reverse=True)
@@ -136,6 +142,8 @@ def checks(quarters: List[Dict], holding: Optional[List[Dict]] = None,
         out["calls12"] = call_info["calls12"]
 
     rfl = []
+    if out.get("cc") is not None:
+        out["cc"] = min(out["cc"], 3.0)  # tiny profits make the ratio meaningless
     if out.get("cc") is not None and out["cc"] < 0.5:
         rfl.append("cash")
     if out.get("rdd") is not None and out["rdd"] > 30:

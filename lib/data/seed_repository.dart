@@ -784,6 +784,14 @@ class SeedRepository implements Repository {
           mlTop10Chance: 18,
           mlWhy: 'rgt+,hi52+,ag-',
           multibagger: bank ? null : 68,
+          sectorScore: 68,
+          sectorLabel: 'Tailwind',
+          health: bank ? 'steady' : 'strong',
+          healthWhy: const [
+            'Growth Score up 6 in a month (now 78)',
+            'Sector in a tailwind',
+          ],
+          growthScoreChange: 6,
           multibaggerParts: bank ? const [] : const [75, 70, 60, 55, 60, 70],
           redFlagCount: bank ? 0 : 1,
           redFlagCodes: bank ? null : 'receivables',
@@ -940,6 +948,15 @@ class SeedRepository implements Repository {
     final top = [...m]
       ..sort((a, b) => (b.growthScore ?? 0).compareTo(a.growthScore ?? 0));
     return PicksBoard(
+      weights: const {
+        'growth': 35,
+        'compound': 20,
+        'smart': 15,
+        'price': 10,
+        'sector': 10,
+        'undiscovered': 5,
+        'mgmt': 5,
+      },
       date: '2026-11-02',
       current: [
         for (final s in top.take(8))
@@ -962,6 +979,13 @@ class SeedRepository implements Repository {
           bench: 3.1,
           bestReturn: 108.0,
           bestSymbol: 'KPITTECH',
+          beat: 13,
+          winners: [
+            PickLesson('KPITTECH', ret: 108, why: ['strong growth at pick']),
+          ],
+          losers: [
+            PickLesson('WIPRO', ret: -22, why: ['sector turned to headwind']),
+          ],
         ),
         PickMonth(
           month: '2026-10',
@@ -976,6 +1000,37 @@ class SeedRepository implements Repository {
       ],
     );
   }
+
+  @override
+  Future<List<SectorInfo>> sectors() async => const [
+    SectorInfo(
+      name: 'Information Technology',
+      label: 'Tailwind',
+      score: 68,
+      companies: 40,
+      reasons: [
+        'Median sales growth +12%, profit +15%',
+        'Stocks beat the market by 9 pts over 6 months',
+      ],
+    ),
+    SectorInfo(
+      name: 'Financial Services',
+      label: 'Neutral',
+      score: 52,
+      companies: 60,
+      reasons: ['Median sales growth +16%, profit +11%'],
+    ),
+    SectorInfo(
+      name: 'Construction',
+      label: 'Headwind',
+      score: 34,
+      companies: 30,
+      reasons: [
+        'Stocks lagged the market by 14 pts over 6 months',
+        'Guidance raised by 2, cut by 7 companies',
+      ],
+    ),
+  ];
 
   @override
   Future<List<OrderWin>> orders() async => [

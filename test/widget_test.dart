@@ -136,12 +136,22 @@ void main() {
     // Growth tab: score, its parts and the signals behind it.
     await tapTab('Growth');
     expect(find.text('Growth Score'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('What drives the score'),
+      300,
+      scrollable: find
+          .byWidgetPredicate(
+            (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+          )
+          .last,
+    );
     expect(find.text('What drives the score'), findsOneWidget);
     expect(find.textContaining('Business momentum'), findsOneWidget);
     expect(find.textContaining('Price strength · info only'), findsOneWidget);
     expect(find.text('ML outlook (12 months)'), findsOneWidget);
     expect(find.text('sales growth'), findsOneWidget);
     expect(find.text('Safety, compounding & smart money'), findsOneWidget);
+    expect(find.text('Status'), findsOneWidget);
 
     // Financials tab: balance sheet + cash flow.
     await tapTab('Financials');
@@ -267,6 +277,22 @@ void main() {
     expect(find.text('Track record (live)'), findsOneWidget);
     expect(find.text('+14.2%'), findsOneWidget);
     expect(find.byType(ListTile), findsWidgets);
+    await tester.scrollUntilVisible(
+      find.text('Lessons from 2026-09'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('What went wrong'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Sector tailwinds & headwinds'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('Sector tailwinds & headwinds'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sectors'), findsOneWidget);
+    expect(find.text('Headwind'), findsOneWidget);
+    expect(find.text('Tailwind'), findsOneWidget);
   });
 
   testWidgets('Search bar finds a stock by name', (tester) async {

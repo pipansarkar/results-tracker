@@ -51,6 +51,9 @@ abstract class Repository {
   /// Multibagger Potential picks: this month's list + track record (2 docs).
   Future<PicksBoard> picks();
 
+  /// Sector Potential for every sector (one doc).
+  Future<List<SectorInfo>> sectors();
+
   /// Saves a screen so the pipeline can alert on new qualifiers. Returns its id.
   Future<String?> saveScreen(
     String name,

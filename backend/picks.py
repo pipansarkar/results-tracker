@@ -1,16 +1,19 @@
-"""Multibagger Potential score and a live, public track record of picks.
+"""Multibagger Potential score, health status, and a live, self-correcting
+track record of picks.
 
-mb (0-100) blends, for stocks that pass the safety gates:
-  Growth Score 40 · compounding engine 15 · smart money 15 ·
-  under-discovered 10 · price strength 10 · management (promises, tone) 10
-Gates: no high-severity event flags, at most one red flag, Growth Score
->= 55, market cap <= ₹20,000 Cr (room to multiply), traded value >= ₹0.3
-Cr a day. It is a rules-based shortlist, not advice; once the ML model
-passes its out-of-sample test its picks are tracked alongside.
+mb (0-100) blends seven parts for stocks that pass the safety gates:
+  growth · compounding engine · smart money · under-discovered · price
+  strength · management · sector potential
+Starting weights are below; every week tune() re-weights them toward the
+parts that actually predicted winners (8-year backtest), in small, bounded
+steps, so the picker learns from its mistakes without lurching.
+Gates: no serious event flags, at most one red flag, no cyclical-peak flag,
+not in a Headwind sector, Growth Score >= 55, market cap <= ₹20,000 Cr,
+traded value >= ₹0.3 Cr a day. A rules-based shortlist, not advice.
 
-Each month the top 20 are saved to picks/{YYYY-MM} with the date and
-price; picks/summary tracks how every month's list has done since,
-against the median stock over the same days.
+Each month's top 20 is saved with prices and each pick's score breakdown;
+picks/summary tracks every list against the median stock and, once a list
+is 6 months old, records lessons: what the winners and losers looked like.
 """
 from __future__ import annotations
 
@@ -20,8 +23,14 @@ from typing import Dict, List, Optional
 
 from growth import _avg, _band
 
-WEIGHTS = {"growth": 40, "compound": 15, "smart": 15, "undiscovered": 10, "price": 10, "mgmt": 10}
+PARTS = ("growth", "compound", "smart", "undiscovered", "price", "mgmt", "sector")
+WEIGHTS = {"growth": 35, "compound": 20, "smart": 15, "undiscovered": 5, "price": 10, "mgmt": 5, "sector": 10}
+MIN_W, MAX_W = 3, 45
 N_PICKS = 20
+LESSON_DAYS = 180
+PART_LABELS = {"growth": "growth", "compound": "compounding", "smart": "smart-money buying",
+               "undiscovered": "under-discovered", "price": "price strength", "mgmt": "management",
+               "sector": "sector potential"}
 
 
 def parts(r: Dict) -> Dict[str, Optional[int]]:
@@ -34,58 +43,148 @@ def parts(r: Dict) -> Dict[str, Optional[int]]:
         smart_bits.append(_band(g("ib12"), -2, 3))
     return {
         "growth": g("gs"),
-        "compound": _avg([_band(g("iroce"), 10, 35), _band(g("gyrs"), 1, 6), _band(g("cc"), 0.5, 1.0)]),
+        "compound": _avg([_band(g("iroce"), 10, 35), _band(g("gyrs"), 1, 6), _band(g("cc"), 0.5, 1.0),
+                          _band(g("r5"), 5, 25)]),
         "smart": _avg(smart_bits),
         "undiscovered": _avg([_band(g("inst"), 30, 3), _band(g("calls12"), 6, 0), _band(g("mc"), 20000, 500)]),
         "price": gx[6] if len(gx) > 6 else None,
         "mgmt": _avg([_band(g("promise"), 30, 90), _band(g("toneTrend"), -1, 1)]),
+        "sector": g("secs"),
     }
 
 
 def eligible(r: Dict) -> bool:
     g = r.get
     return (g("gs") is not None and g("gs") >= 55 and (g("evf") or 0) == 0 and (g("rf") or 0) <= 1
+            and not g("cyc") and g("secl") != "Headwind"
             and g("mc") is not None and g("mc") <= 20000 and (g("liq") is None or g("liq") >= 0.3))
 
 
-def score(r: Dict) -> Dict:
-    """{'mb': 0-100, 'mbx': [parts]} for eligible stocks, else {}."""
+def score(r: Dict, weights: Optional[Dict[str, float]] = None) -> Dict:
+    """{'mb': 0-100, 'mbx': [parts in PARTS order]} for eligible stocks, else {}."""
     if not eligible(r):
         return {}
+    w = weights or WEIGHTS
     p = parts(r)
-    have = [(v, WEIGHTS[k]) for k, v in p.items() if v is not None]
+    have = [(v, w.get(k, 0)) for k, v in p.items() if v is not None and w.get(k, 0) > 0]
     if not have:
         return {}
-    return {"mb": round(sum(v * w for v, w in have) / sum(w for _, w in have)),
-            "mbx": [p[k] for k in WEIGHTS]}
+    return {"mb": round(sum(v * x for v, x in have) / sum(x for _, x in have)), "mbx": [p[k] for k in PARTS]}
+
+
+def health(r: Dict) -> Dict:
+    """Status of a stock you follow: strong / improving / steady / weakening /
+    redflag / broken, with short reasons. Information, not a sell signal."""
+    g = r.get
+    why: List[str] = []
+    gs, d = g("gs"), g("gsd")
+    if (g("evf") or 0) > 0:
+        status = "redflag"
+        why.append("Serious event in 2 years (e.g. auditor exit, default)")
+    elif (g("pgt") is not None and g("pgt") < -25 and (g("rgt") or 0) < 0) and ((g("rf") or 0) >= 1 or (gs or 100) < 40):
+        status = "broken"
+        why.append("Sales and profit falling, with warning signs")
+    elif (g("rf") or 0) >= 2:
+        status = "redflag"
+    elif d is not None and d <= -10 or (gs is not None and gs < 40):
+        status = "weakening"
+    elif d is not None and d >= 8:
+        status = "improving"
+    elif gs is not None and gs >= 70:
+        status = "strong"
+    else:
+        status = "steady"
+    if d is not None and abs(d) >= 5:
+        why.append(f"Growth Score {'up' if d > 0 else 'down'} {abs(d):.0f} in a month (now {gs:.0f})")
+    if g("rfl"):
+        why.append("Red flags: " + g("rfl").replace(",", ", ").replace("_", " "))
+    if g("cyc"):
+        why.append("Margins far above normal: possible cycle peak")
+    if g("secl") == "Headwind":
+        why.append("Sector in a headwind")
+    elif g("secl") == "Tailwind":
+        why.append("Sector in a tailwind")
+    return {"hs": status, "hsw": why[:3]}
 
 
 def choose(rows: List[Dict], key: str = "mb", n: int = N_PICKS) -> List[Dict]:
     ranked = sorted((r for r in rows if r.get(key) is not None), key=lambda r: -r[key])
-    return [{"s": r["s"], "p": r.get("p"), key: r[key], "gs": r.get("gs"), "mc": r.get("mc")} for r in ranked[:n]]
+    keep = ("p", "gs", "mc", "pe", "mbx", "secl", "rfl", "pgt", "rgt")
+    return [{"s": r["s"], key: r[key], **{k: r[k] for k in keep if r.get(k) is not None}} for r in ranked[:n]]
 
 
-def track(picks_docs: Dict[str, Dict], price_on, bench_since, today: date) -> Dict:
+def lessons(items: List[Dict], rets: Dict[str, float], now: Dict[str, Dict]) -> Dict:
+    """What the best and worst picks of a matured list had in common."""
+    done = sorted((it for it in items if it["s"] in rets), key=lambda it: rets[it["s"]])
+    if len(done) < 6:
+        return {}
+
+    def why(it: Dict, good: bool) -> List[str]:
+        out = []
+        px = it.get("mbx") or []
+        for name, v in zip(PARTS, px):
+            if v is not None and ((good and v >= 75) or (not good and v < 40)):
+                out.append(f"{'strong' if good else 'weak'} {PART_LABELS[name]} at pick")
+        cur = now.get(it["s"], {})
+        if not good:
+            if cur.get("secl") == "Headwind" and it.get("secl") != "Headwind":
+                out.append("sector turned to headwind")
+            if cur.get("rfl") and cur.get("rfl") != it.get("rfl"):
+                out.append("new red flag: " + cur["rfl"].replace(",", ", "))
+            if cur.get("gs") is not None and it.get("gs") is not None and cur["gs"] <= it["gs"] - 15:
+                out.append(f"growth faded (score {it['gs']:.0f} → {cur['gs']:.0f})")
+            if it.get("pe") and it["pe"] < 10:
+                out.append("looked cheap (P/E under 10)")
+        return out[:3]
+
+    return {"winners": [{"s": it["s"], "ret": round(rets[it["s"]] * 100, 1), "why": why(it, True)} for it in done[-3:][::-1]],
+            "losers": [{"s": it["s"], "ret": round(rets[it["s"]] * 100, 1), "why": why(it, False)} for it in done[:3]]}
+
+
+def track(picks_docs: Dict[str, Dict], price_on, bench_since, today: date,
+          now: Optional[Dict[str, Dict]] = None) -> Dict:
     """Performance of every saved month. price_on(sym, iso_date) -> adjusted
     close on/before that date (one split-adjusted basis); bench_since(iso_date)
-    -> median return of all tracked stocks since that date."""
+    -> median return of all tracked stocks since that date. now: today's rows."""
     months = []
     for m, doc in sorted(picks_docs.items()):
         if not doc.get("items") or not doc.get("date"):
             continue
-        rets = []
+        rets = {}
         for it in doc["items"]:
             p0, p1 = price_on(it["s"], doc["date"]), price_on(it["s"], today.isoformat())
             if p0 and p1:
-                rets.append((it["s"], p1 / p0 - 1))
+                rets[it["s"]] = p1 / p0 - 1
         if not rets:
             continue
         bench = bench_since(doc["date"])
-        vals = [x for _, x in rets]
-        best = max(rets, key=lambda x: x[1])
-        months.append({"m": m, "date": doc["date"], "n": len(rets),
-                       "avg": round(sum(vals) / len(vals) * 100, 1), "median": round(median(vals) * 100, 1),
-                       "bench": None if bench is None else round(bench * 100, 1),
-                       "doubled": sum(1 for x in vals if x >= 1), "best": {"s": best[0], "ret": round(best[1] * 100, 1)},
-                       "kind": doc.get("kind", "rules")})
+        vals = list(rets.values())
+        best = max(rets.items(), key=lambda x: x[1])
+        row = {"m": m, "date": doc["date"], "n": len(rets),
+               "avg": round(sum(vals) / len(vals) * 100, 1), "median": round(median(vals) * 100, 1),
+               "bench": None if bench is None else round(bench * 100, 1),
+               "beat": sum(1 for x in vals if bench is not None and x > bench),
+               "doubled": sum(1 for x in vals if x >= 1), "best": {"s": best[0], "ret": round(best[1] * 100, 1)},
+               "kind": doc.get("kind", "rules")}
+        if (today - date.fromisoformat(doc["date"])).days >= LESSON_DAYS:
+            les = lessons(doc["items"], rets, now or {})
+            if les:
+                row["lessons"] = les
+        months.append(row)
     return {"updated": today.isoformat(), "months": months}
+
+
+def tune(prior: Dict[str, float], ics: Dict[str, float], step: float = 0.3) -> Dict[str, float]:
+    """Move weights a step toward evidence: parts whose scores predicted
+    12-month winners (mean rank correlation) gain weight; useless or harmful
+    ones shrink. Bounded per part, renormalised to 100."""
+    target = {k: max(ics.get(k, 0.0), 0.0) for k in PARTS}
+    tot = sum(target.values())
+    if tot <= 0:
+        return dict(prior)
+    out = {}
+    for k in PARTS:
+        want = target[k] / tot * 100 if k in ics else prior.get(k, 0)
+        out[k] = min(MAX_W, max(MIN_W, (1 - step) * prior.get(k, 0) + step * want))
+    s = sum(out.values())
+    return {k: round(v / s * 100, 1) for k, v in out.items()}

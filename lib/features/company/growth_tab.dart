@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../core/format.dart';
 import '../../core/theme.dart';
@@ -102,6 +103,7 @@ class GrowthTab extends ConsumerWidget {
                   ],
                 ),
         ),
+        _StatusCard(m, sector),
         if (m.multibagger != null) _MbCard(m),
         _ChecksCard(m),
         if (m.mlOutlook != null) _MlCard(m),
@@ -767,6 +769,97 @@ class _ChecksCard extends StatelessWidget {
           for (final f in flags)
             line(f, Icons.warning_amber_rounded, lossColor),
           for (final g in good) line(g, Icons.check_circle_outline, gainColor),
+        ],
+      ),
+    );
+  }
+}
+
+/// Health status of this stock and its sector's tailwind/headwind.
+class _StatusCard extends ConsumerWidget {
+  const _StatusCard(this.m, this.sector);
+  final StockMetrics m;
+  final String sector;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final text = Theme.of(context).textTheme;
+    final sec = (ref.watch(sectorsProvider).value ?? const <SectorInfo>[])
+        .where((s) => s.name == sector)
+        .firstOrNull;
+    if (m.health == null && sec == null) return const SizedBox.shrink();
+    return _Card(
+      title: 'Status',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (m.health != null) ...[
+            Row(
+              children: [
+                HealthChip(m.health!),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'How the signals look now (not a buy/sell call)',
+                    style: text.bodySmall,
+                  ),
+                ),
+              ],
+            ),
+            for (final w in m.healthWhy)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text('• $w', style: text.bodySmall),
+              ),
+          ],
+          if (sec != null) ...[
+            const SizedBox(height: 10),
+            InkWell(
+              onTap: () => context.push('/sectors'),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Sector: ${sec.name}',
+                      style: text.bodyMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  Text(
+                    '${sec.label} · ${sec.score.round()}',
+                    style: TextStyle(
+                      color: sectorColor(sec.label),
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const Icon(Icons.chevron_right, size: 18),
+                ],
+              ),
+            ),
+            for (final r in sec.reasons.take(3))
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text('• $r', style: text.bodySmall),
+              ),
+          ],
+          if (m.cyclePeak)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                '⚠ Margins far above this company\'s normal: earnings may be at a '
+                'cycle peak, so a low P/E can mislead.',
+                style: text.bodySmall,
+              ),
+            ),
+          if (m.lowBase)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                'Profit growth is from a very small base, so it counts less.',
+                style: text.bodySmall,
+              ),
+            ),
         ],
       ),
     );

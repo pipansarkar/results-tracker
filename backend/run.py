@@ -43,6 +43,7 @@ from notify import Notifier  # noqa: E402
 from nse import NseClient, parse_nse_datetime  # noqa: E402
 from store import FirestoreStore, LocalStore, Store  # noqa: E402
 from xbrl import merge_quarters, parse_xbrl, pct_change, quarter_label  # noqa: E402
+from metrics import long_run as metrics_long_run  # noqa: E402
 
 log = logging.getLogger("pipeline")
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -418,6 +419,16 @@ class Pipeline:
 
         done = set(self.state.get("deepDone") or [])
         extra = [s for s in self.state.get("mlExtra", []) if s not in self.universe]
+        # Companies loaded before the yearly summary existed: add it (2 reads each).
+        lr_done = set(self.state.get("longRunDone") or [])
+        import ml as _ml
+        for sym in [s for s in done if s in self.universe and s not in lr_done][:60]:
+            comp, h = self.store.get(f"companies/{sym}") or {}, self.store.get(f"history/{sym}") or {}
+            lr = metrics_long_run(_ml.all_quarters(comp, h))
+            if lr:
+                self.store.set(f"companies/{sym}", {"longRun": lr}, merge=True)
+            lr_done.add(sym)
+        self.state["longRunDone"] = sorted(lr_done)
         todo = sorted((s for s in self.universe if s not in done),
                       key=lambda s: -float(self.universe[s].get("mcap") or 0))
         todo += [s for s in extra if s not in done]
@@ -465,9 +476,18 @@ class Pipeline:
             except Exception as e:
                 log.debug("deep shareholding %s failed: %s", sym, e)
             self.store.set(f"history/{sym}", {k: v for k, v in h.items() if k in ("quarters", "holding")}, merge=True)
+            # Small yearly summary in the company doc, so daily checks see ~8
+            # years (compounding, growth streaks) without reading history.
+            if in_app:
+                comp = self.store.get(f"companies/{sym}") or {}
+                lr = metrics_long_run(_ml.all_quarters(comp, h))
+                if lr:
+                    self.store.set(f"companies/{sym}", {"longRun": lr}, merge=True)
+                lr_done.add(sym)
             done.add(sym)
             n += 1
         self.state["deepDone"] = sorted(done)
+        self.state["longRunDone"] = sorted(lr_done)
         log.info("deep history: %d companies done (%d quarters added), %d/%d finished",
                  n, quarters_added, len(done), len(self.universe) + len(extra))
 
@@ -1316,6 +1336,13 @@ class Pipeline:
         wf = ml.walk_forward(snaps, labels)
         ev = ml.gate(wf)
         ev["x2"] = ml.gate_2x(ml.walk_forward_2x(snaps, labels))
+        try:  # learn the Multibagger Potential weights from what predicted winners
+            import picks as pk
+            ics = ml.part_ics(snaps, labels, sector_of)
+            self.state["mbWeights"] = pk.tune(self.state.get("mbWeights") or pk.WEIGHTS, ics)
+            ev["partIc"], ev["mbWeights"] = ics, self.state["mbWeights"]
+        except Exception as e:
+            log.warning("weight tuning failed: %s", e)
         ev.update(date=self.today.isoformat(), months=len(snaps), labelled=len(labels),
                   rows=sum(len(v) for v in snaps.values()), weeks=len(w.weeks))
         ens = ml.final_model(snaps, labels, doubles=ev["x2"]["enabled"]) if ev["enabled"] else None
@@ -1385,6 +1412,23 @@ class Pipeline:
         ml.add_cross_section(rows, sector_of)
         return ml.predict(cache["model"], rows)
 
+    def _growth_score_change(self, rows: List[Dict]) -> None:
+        """gsd = Growth Score now minus about a month ago (weekly snapshots kept ~100 days)."""
+        snaps = self.state.setdefault("gsHist", {})
+        t = self.today.isoformat()
+        if not snaps or max(snaps) <= (self.today - timedelta(days=7)).isoformat():
+            snaps[t] = {r["s"]: r["gs"] for r in rows if r.get("gs") is not None}
+        cutoff = (self.today - timedelta(days=100)).isoformat()
+        for d in [d for d in snaps if d < cutoff]:
+            del snaps[d]
+        old = [d for d in snaps if d <= (self.today - timedelta(days=21)).isoformat()]
+        if not old:
+            return
+        ref = snaps[max(old)]
+        for r in rows:
+            if r.get("gs") is not None and r["s"] in ref:
+                r["gsd"] = r["gs"] - ref[r["s"]]
+
     def process_picks(self, rows: List[Dict], hist) -> None:
         """Monthly top-20 Multibagger Potential list (and ML list once it is
         switched on), saved with entry prices; a live track record since."""
@@ -1427,7 +1471,8 @@ class Pipeline:
                     rets.append(p1 / p0 - 1)
             return _median(rets) if len(rets) > 100 else None
 
-        summary = pk.track(docs, price_on, bench_since, self.today)
+        summary = pk.track(docs, price_on, bench_since, self.today, now={r["s"]: r for r in rows})
+        summary["weights"] = self.state.get("mbWeights") or pk.WEIGHTS
         self.store.set("picks/summary", summary)
         log.info("picks: %d months tracked", len(summary["months"]))
 
@@ -1507,13 +1552,24 @@ class Pipeline:
             import quality
             flows_ = fl.Flows.load(self.store)
             t = self.today.isoformat()
+            import sectors as sx
             flags = self.state.get("flags", {})
             for r in rows:
                 doc = companies.get(r["s"]) or {}
                 r.update(quality.checks(doc.get("quarters", []), doc.get("holding"), flags.get(r["s"], []),
-                                        doc.get("callInfo"), self.today))
+                                        doc.get("callInfo"), self.today, long_run=doc.get("longRun")))
                 r.update(flows_.signals(r["s"], t, r.get("mc")))
-                r.update(pk.score(r))
+            self._growth_score_change(rows)
+            secs = sx.compute(rows, sector_of)
+            self.store.set("meta/sectors", {"date": t, "items": secs})
+            by_sec = {x["name"]: x for x in secs}
+            weights = self.state.get("mbWeights") or pk.WEIGHTS
+            for r in rows:
+                sec = by_sec.get(sector_of.get(r["s"]) or "")
+                if sec:
+                    r["secs"], r["secl"] = sec["score"], sec["label"]
+                r.update(pk.score(r, weights))
+                r.update(pk.health(r))
             if hist is not None:
                 self.process_picks(rows, hist)
         except Exception as e:

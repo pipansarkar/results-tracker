@@ -321,3 +321,60 @@ class StoryBadge extends StatelessWidget {
     );
   }
 }
+
+/// Health status of a followed stock (backend picks.health): label + colour.
+(String, Color, IconData) healthStyle(String status) => switch (status) {
+  'strong' => ('Strong', const Color(0xFF16A34A), Icons.trending_up),
+  'improving' => ('Improving', const Color(0xFF0EA5E9), Icons.north_east),
+  'weakening' => ('Weakening', const Color(0xFFF59E0B), Icons.south_east),
+  'redflag' => (
+    'Red flag',
+    const Color(0xFFDC2626),
+    Icons.warning_amber_rounded,
+  ),
+  'broken' => (
+    'Thesis broken',
+    const Color(0xFF991B1B),
+    Icons.do_not_disturb_on_outlined,
+  ),
+  _ => ('Steady', const Color(0xFF64748B), Icons.horizontal_rule),
+};
+
+class HealthChip extends StatelessWidget {
+  const HealthChip(this.status, {super.key});
+  final String status;
+
+  @override
+  Widget build(BuildContext context) {
+    final (label, color, icon) = healthStyle(status);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 13, color: color),
+          const SizedBox(width: 4),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 12,
+              color: color,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Sector Potential label colour.
+Color sectorColor(String label) => switch (label) {
+  'Tailwind' => const Color(0xFF16A34A),
+  'Headwind' => const Color(0xFFDC2626),
+  _ => const Color(0xFF64748B),
+};

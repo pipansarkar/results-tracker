@@ -164,6 +164,10 @@ class FirestoreRepository implements Repository {
       if (doc != null) break;
     }
     return PicksBoard(
+      weights: {
+        for (final e in ((summary?['weights'] as Map?) ?? const {}).entries)
+          e.key.toString(): (e.value as num).toDouble(),
+      },
       date: doc?['date'] as String?,
       current: [
         for (final e in (doc?['items'] as List? ?? []))
@@ -171,6 +175,15 @@ class FirestoreRepository implements Repository {
       ],
       history: history,
     );
+  }
+
+  @override
+  Future<List<SectorInfo>> sectors() async {
+    final doc = await _db.collection('meta').doc('sectors').get();
+    return [
+      for (final e in (doc.data()?['items'] as List? ?? []))
+        SectorInfo.fromMap(Map<String, dynamic>.from(e as Map)),
+    ];
   }
 
   @override

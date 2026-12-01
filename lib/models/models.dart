@@ -857,6 +857,19 @@ class StockMetrics {
       starBuying,
       starBuyers;
 
+  /// Sector Potential of this stock's sector (0-100) and its label
+  /// (Tailwind / Neutral / Headwind).
+  final double? sectorScore;
+  final String? sectorLabel;
+
+  /// Health status for stocks you follow: strong / improving / steady /
+  /// weakening / redflag / broken, with short reasons; Growth Score change
+  /// over about a month; profit jump from a tiny base; possible cycle peak.
+  final String? health;
+  final List<String> healthWhy;
+  final double? growthScoreChange;
+  final bool lowBase, cyclePeak;
+
   /// Growth Score 0-100 and its six pillars (momentum, quality, outlook,
   /// track record, sector, ownership); a pillar is null without data.
   final double? growthScore;
@@ -1013,6 +1026,13 @@ class StockMetrics {
     this.institutionBuying,
     this.starBuying,
     this.starBuyers,
+    this.sectorScore,
+    this.sectorLabel,
+    this.health,
+    this.healthWhy = const [],
+    this.growthScoreChange,
+    this.lowBase = false,
+    this.cyclePeak = false,
     this.growthScore,
     this.growthPillars = const [],
   });
@@ -1118,6 +1138,15 @@ class StockMetrics {
       institutionBuying: _d(m['inst6']),
       starBuying: _d(m['star12']),
       starBuyers: _d(m['nstar']),
+      sectorScore: _d(m['secs']),
+      sectorLabel: m['secl'] as String?,
+      health: m['hs'] as String?,
+      healthWhy: [
+        for (final w in (m['hsw'] as List? ?? const [])) w.toString(),
+      ],
+      growthScoreChange: _d(m['gsd']),
+      lowBase: m['lb'] == 1,
+      cyclePeak: m['cyc'] == 1,
       growthScore: _d(m['gs']),
       growthPillars: [
         for (final v in (m['gx'] as List? ?? const [])) (v as num?)?.round(),
@@ -2208,10 +2237,25 @@ class Pick {
   );
 }
 
+/// One past pick in a lesson: its return and why it went right/wrong.
+class PickLesson {
+  final String symbol;
+  final double? ret;
+  final List<String> why;
+  const PickLesson(this.symbol, {this.ret, this.why = const []});
+
+  factory PickLesson.fromMap(Map<String, dynamic> m) => PickLesson(
+    m['s'] as String,
+    ret: _d(m['ret']),
+    why: [for (final w in (m['why'] as List? ?? const [])) w.toString()],
+  );
+}
+
 /// How one month's list has done since it was published.
 class PickMonth {
   final String month, date, kind;
-  final int count, doubled;
+  final int count, doubled, beat;
+  final List<PickLesson> winners, losers;
   final double? avg, median, bench, bestReturn;
   final String? bestSymbol;
   const PickMonth({
@@ -2220,6 +2264,9 @@ class PickMonth {
     this.kind = 'rules',
     this.count = 0,
     this.doubled = 0,
+    this.beat = 0,
+    this.winners = const [],
+    this.losers = const [],
     this.avg,
     this.median,
     this.bench,
@@ -2233,6 +2280,15 @@ class PickMonth {
     kind: m['kind'] as String? ?? 'rules',
     count: (m['n'] as num?)?.toInt() ?? 0,
     doubled: (m['doubled'] as num?)?.toInt() ?? 0,
+    beat: (m['beat'] as num?)?.toInt() ?? 0,
+    winners: [
+      for (final e in ((m['lessons'] as Map?)?['winners'] as List? ?? const []))
+        PickLesson.fromMap(Map<String, dynamic>.from(e as Map)),
+    ],
+    losers: [
+      for (final e in ((m['lessons'] as Map?)?['losers'] as List? ?? const []))
+        PickLesson.fromMap(Map<String, dynamic>.from(e as Map)),
+    ],
     avg: _d(m['avg']),
     median: _d(m['median']),
     bench: _d(m['bench']),
@@ -2246,9 +2302,38 @@ class PicksBoard {
   final String? date;
   final List<Pick> current;
   final List<PickMonth> history;
+
+  /// Current weights of the score's parts (learned weekly from what worked).
+  final Map<String, double> weights;
   const PicksBoard({
     this.date,
     this.current = const [],
     this.history = const [],
+    this.weights = const {},
   });
+}
+
+/// Sector Potential: tailwind or headwind, with reasons.
+class SectorInfo {
+  final String name, label;
+  final double score;
+  final int companies;
+  final List<String> reasons;
+  const SectorInfo({
+    required this.name,
+    required this.label,
+    required this.score,
+    this.companies = 0,
+    this.reasons = const [],
+  });
+
+  factory SectorInfo.fromMap(Map<String, dynamic> m) => SectorInfo(
+    name: m['name'] as String,
+    label: m['label'] as String? ?? 'Neutral',
+    score: _d(m['score']) ?? 50,
+    companies: ((m['stats'] as Map?)?['n'] as num?)?.toInt() ?? 0,
+    reasons: [
+      for (final r in (m['reasons'] as List? ?? const [])) r.toString(),
+    ],
+  );
 }

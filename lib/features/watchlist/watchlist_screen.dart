@@ -185,7 +185,10 @@ class _WatchlistScreenState extends ConsumerState<WatchlistScreen> {
                     ),
                   )
                 : ListView(
-                    children: [for (final s in symbols) _WatchTile(s, name)],
+                    children: [
+                      for (final s in symbols) _WatchTile(s, name),
+                      _WorthALook(symbols.toSet(), name),
+                    ],
                   ),
           ),
         ],
@@ -224,6 +227,12 @@ class _WatchTile extends ConsumerWidget {
                   label: 'PAT',
                 ),
                 if (m?.pe != null) Text('P/E ${m!.pe!.toStringAsFixed(1)}'),
+                if (m?.health != null) HealthChip(m!.health!),
+                if (m?.healthWhy.isNotEmpty ?? false)
+                  Text(
+                    m!.healthWhy.first,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
               ],
             ),
           ),
@@ -237,6 +246,70 @@ class _WatchTile extends ConsumerWidget {
               ref.read(watchlistsProvider.notifier).toggle(symbol, list: list),
         ),
       ),
+    );
+  }
+}
+
+/// Strong-signal stocks from this month's Multibagger Picks that you don't
+/// follow yet. Suggestions to research, not recommendations.
+class _WorthALook extends ConsumerWidget {
+  const _WorthALook(this.following, this.list);
+  final Set<String> following;
+  final String list;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final picks = ref.watch(picksProvider).value?.current ?? const <Pick>[];
+    final names = {
+      for (final c
+          in ref.watch(companiesProvider).value ?? const <CompanyLite>[])
+        c.symbol: c.name,
+    };
+    final ideas = picks
+        .where((p) => !following.contains(p.symbol))
+        .take(5)
+        .toList();
+    if (ideas.isEmpty) return const SizedBox.shrink();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+          child: Text(
+            'Worth a look',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 2, 16, 4),
+          child: Text(
+            'Top Multibagger Potential stocks you don\'t follow yet. Research '
+            'before acting; not a recommendation.',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ),
+        for (final p in ideas)
+          ListTile(
+            dense: true,
+            onTap: () =>
+                context.push('/company/${Uri.encodeComponent(p.symbol)}'),
+            title: Text(names[p.symbol] ?? p.symbol),
+            subtitle: Text(
+              '${p.symbol}${p.score != null ? ' · Multibagger Potential ${p.score!.round()}' : ''}',
+            ),
+            trailing: IconButton(
+              tooltip: 'Add to $list',
+              icon: const Icon(Icons.add_circle_outline),
+              onPressed: () => ref
+                  .read(watchlistsProvider.notifier)
+                  .toggle(p.symbol, list: list),
+            ),
+          ),
+        TextButton(
+          onPressed: () => context.push('/picks'),
+          child: const Text('See all picks and their track record'),
+        ),
+      ],
     );
   }
 }

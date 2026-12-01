@@ -148,6 +148,35 @@ def quarter_stats(quarters: List[Dict], n: int = 4) -> List[Dict]:
     return out
 
 
+def long_run(quarters: List[Dict]) -> List[Dict]:
+    """Compact yearly summary for up to ~8 fiscal years (newest first):
+    fy, r revenue, p profit, e EBIT (PBT + finance cost), c capital employed
+    (equity + debt at the latest quarter of that year that has them)."""
+    years: Dict[str, Dict[str, Dict]] = {}
+    for q in quarters:
+        per = q.get("period") or ""
+        if len(per) >= 6 and per[0] == "Q" and per[2:4] == "FY":
+            years.setdefault(per[2:], {}).setdefault(per[:2], q)
+    out = []
+    for y, qs in years.items():
+        if len(qs) != 4:
+            continue
+        def tot(k):
+            v = [x.get(k) for x in qs.values()]
+            return sum(v) if all(a is not None for a in v) else None
+        row = {"fy": y, "r": _r(tot("revenue"), 0), "p": _r(tot("pat"), 0)}
+        pbt, fin = tot("pbt"), tot("financeCost")
+        if pbt is not None and fin is not None:
+            row["e"] = _r(pbt + fin, 0)
+        for key in ("Q4", "Q3", "Q2", "Q1"):
+            q = qs.get(key) or {}
+            if q.get("equity"):
+                row["c"] = _r((q.get("equity") or 0) + (q.get("debt") or 0), 0)
+                break
+        out.append({k: v for k, v in row.items() if v is not None})
+    return sorted(out, key=lambda r: int(r["fy"][2:]) if r["fy"][2:].isdigit() else 0, reverse=True)
+
+
 def year_stats(quarters: List[Dict], n: int = 3) -> List[Dict]:
     """Full financial years (all four quarters reported), newest first:
     q 'FY26', r revenue, p profit, rg/pg YoY % vs the previous full year,

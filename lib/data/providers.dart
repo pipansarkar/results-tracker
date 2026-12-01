@@ -78,6 +78,10 @@ final seasonProvider = FutureProvider<Season?>(
   (ref) => ref.watch(repositoryProvider).season(),
 );
 
+final sectorsProvider = FutureProvider<List<SectorInfo>>(
+  (ref) => ref.watch(repositoryProvider).sectors(),
+);
+
 final picksProvider = FutureProvider<PicksBoard>(
   (ref) => ref.watch(repositoryProvider).picks(),
 );

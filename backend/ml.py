@@ -491,3 +491,31 @@ def predict(ens: Ensemble, rows: Dict[str, Dict], n_reasons: int = 3) -> Dict[st
             r["why"] = ",".join(why)
         out[s] = r
     return out
+
+
+def part_ics(snaps, labels, sector_of: Dict[str, str]) -> Dict[str, float]:
+    """Mean rank correlation of each Multibagger Potential part (picks.py)
+    with the next-12-month return rank, over all labelled months."""
+    import picks as pk
+    import sectors as sx
+    acc: Dict[str, List[float]] = {}
+    for t, lab in labels.items():
+        rows = []
+        m6s = [f["m6"] for f in snaps[t].values() if f.get("m6") is not None]
+        med6 = median(m6s) if len(m6s) > 50 else None
+        for s, f in snaps[t].items():
+            r = {"s": s, "gs": growth_score(f), "mc": f.get("mc"), "rgt": f.get("rgt"), "pgt": f.get("pgt"),
+                 "m6": f.get("m6"), "m12": f.get("m12"), "hi52": f.get("hi52"), "mt": f.get("mt")}
+            r.update({k: f.get(k) for k in ("iroce", "gyrs", "cc", "pb12", "inst6", "star12", "ib12", "inst")})
+            rs6 = f["m6"] - med6 if med6 is not None and f.get("m6") is not None else None
+            r["gx"] = growth.pillars({"hi52": f.get("hi52"), "rs6": rs6})
+            rows.append(r)
+        by_sec = {x["name"]: x["score"] for x in sx.compute(rows, sector_of)}
+        for r in rows:
+            r["secs"] = by_sec.get(sector_of.get(r["s"]) or "")
+        for name in pk.PARTS:
+            pairs = [(pk.parts(r)[name], lab[r["s"]][0]) for r in rows if r["s"] in lab]
+            pairs = [p for p in pairs if p[0] is not None]
+            if len(pairs) >= 100:
+                acc.setdefault(name, []).append(spearman([a for a, _ in pairs], [b for _, b in pairs]))
+    return {k: round(sum(v) / len(v), 4) for k, v in acc.items() if len(v) >= 6}
