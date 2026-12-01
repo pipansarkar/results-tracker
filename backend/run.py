@@ -144,6 +144,8 @@ class Pipeline:
     def __init__(self, store: Store, nse: NseClient, notifier: Notifier,
                  universe: Dict[str, Dict[str, str]], max_summaries: int):
         self.store = store
+        self.read_by_step: Dict[str, int] = {}
+        _profile_reads(store, self.read_by_step)
         self.nse = nse
         self.notify = notifier
         self.universe = universe
@@ -1324,6 +1326,28 @@ class Pipeline:
         self.store.set("meta/ml", ev)  # transparency: how the model tested
         return {"eval": ev, "model": ens}
 
+    def process_ml_training(self) -> None:
+        """Weekly ML retrain + out-of-sample check, as its own step so it gets
+        time and quota (not squeezed in at the end of a run)."""
+        import pickle
+        try:
+            with open(self.ML_CACHE, "rb") as fh:
+                if pickle.load(fh)["date"] > (self.today - timedelta(days=7)).isoformat():
+                    return  # trained this week
+        except Exception:
+            pass
+        want = set(self.universe) | set(self.state.get("mlExtra", []))
+        deep = len(set(self.state.get("deepDone") or []) & want)
+        if deep < 0.9 * len(want):
+            log.info("ML: deep history %d/%d companies, waiting before training", deep, len(want))
+            return
+        companies = dict(self.store.list("companies"))
+        sector_of = {s: (u.get("sector") or (companies.get(s) or {}).get("sector") or "")
+                     for s, u in self.universe.items()}
+        res = self._ml_train(companies, sector_of)
+        if res:
+            self.state["mlEval"] = res["eval"]
+
     def ml_outlook(self, companies: Dict[str, Dict], sector_of: Dict[str, str]) -> Dict[str, Dict]:
         """{sym: {"ml", "p10", "why"}} once the model has proven itself out of
         sample (ml.GATE); empty until then."""
@@ -1419,6 +1443,7 @@ class Pipeline:
         companies = dict(self.store.list("companies"))
         rows = []
         numbers_queue: List[str] = []
+        numbers_call: Dict[str, str] = {}
         backfill_ci = 0
         for sym, info in sorted(self.universe.items()):
             doc = companies.get(sym) or {}
@@ -1428,8 +1453,9 @@ class Pipeline:
             if sym in prices and "p" not in m:
                 m["p"] = round(prices[sym], 2)
             ci = doc.get("callInfo")
-            stale_ci = ci is not None and ci.get("date") and "calls12" not in ci
-            if (ci is None and "credibility" in doc or stale_ci) and backfill_ci < 300:
+            stale_ci = ci is not None and ci.get("date") and ("calls12" not in ci or "id" not in ci)
+            # ~15 reads each, so at most 150 refreshes a day (free read quota).
+            if (ci is None and "credibility" in doc or stale_ci) and backfill_ci < 150:
                 backfill_ci += 1  # summarised before callInfo (or its newer fields) existed
                 try:
                     ci = self._update_call_info(sym)
@@ -1450,7 +1476,10 @@ class Pipeline:
             if (ci or {}).get("date") and (not nums or nums.get("needsAi")
                                            or (nums.get("date") or "") < ci["date"][:10]):
                 numbers_queue.append(sym)
+                if ci.get("id"):
+                    numbers_call[sym] = ci["id"]
         self.state["numbersQueue"] = numbers_queue
+        self.state["numbersCall"] = numbers_call
         sector_of = {s: (u.get("sector") or (companies.get(s) or {}).get("sector") or "")
                      for s, u in self.universe.items()}
         hist = None
@@ -1536,12 +1565,15 @@ class Pipeline:
         while queue and _t.time() < deadline:
             batch, queue = queue[:cn.BATCH], queue[cn.BATCH:]
             found, ask = {}, []
+            known = self.state.get("numbersCall", {})
             for sym in batch:
-                calls = [c for _, c in self.store.list(f"companies/{sym}/concalls")
-                         if c.get("v", 1) >= 2 and c.get("kind", "earnings") in ("earnings", "analyst")]
-                if not calls:
-                    continue
-                last = max(calls, key=lambda c: c.get("date") or "")
+                last = self.store.get(f"companies/{sym}/concalls/{known[sym]}") if known.get(sym) else None
+                if last is None:  # older callInfo without the call id: list them (more reads)
+                    calls = [c for _, c in self.store.list(f"companies/{sym}/concalls")
+                             if c.get("v", 1) >= 2 and c.get("kind", "earnings") in ("earnings", "analyst")]
+                    if not calls:
+                        continue
+                    last = max(calls, key=lambda c: c.get("date") or "")
                 found[sym] = cn.from_call(last)
                 if found[sym].get("needsAi"):
                     ask.append({"symbol": sym, "name": self.universe[sym]["name"], "notes": cn.notes(last)})
@@ -2238,24 +2270,31 @@ def main() -> None:
             except Exception as e:
                 log.warning("profiles failed: %s", e)
             pipe.save_state()
+        if not symbols and left() > 30 and pipe.budget_ok("ML training", read_limit=READ_SOFT - 6000):
+            try:  # weekly: retrain and re-test the ML model (it publishes only if it passes)
+                pipe.process_ml_training()
+            except Exception as e:
+                log.warning("ML training failed: %s", e)
+            pipe.save_state()
         if not symbols and left() > 12:
             try:  # daily closes, two years back (a few runs to fill)
                 pipe.process_prices(minutes=min(float(os.environ.get("PRICE_MINUTES", "6")), left() - 10))
             except Exception as e:
                 log.warning("prices failed: %s", e)
             pipe.save_state()
-        if not symbols and left() > 14:
-            try:  # insider trades + bulk/block deals since 2018 (fills over a few days)
-                pipe.process_flows(minutes=min(float(os.environ.get("FLOWS_MINUTES", "5")), left() - 12))
-            except Exception as e:
-                log.warning("flows failed: %s", e)
-            pipe.save_state()
-        if not symbols and left() > 15:
+        if not symbols and left() > 10:
             try:  # 10 years of weekly prices for the ML model (fills over a few days)
-                pipe.process_weekly_prices(minutes=min(float(os.environ.get("WEEKLY_MINUTES", "8")), left() - 12))
+                pipe.process_weekly_prices(minutes=min(float(os.environ.get("WEEKLY_MINUTES", "6")), left() - 8))
             except Exception as e:
                 log.warning("weekly prices failed: %s", e)
             pipe.save_state()
+        if not symbols and left() > 10:
+            try:  # insider trades + bulk/block deals since 2018 (fills over a few days)
+                pipe.process_flows(minutes=min(float(os.environ.get("FLOWS_MINUTES", "4")), left() - 8))
+            except Exception as e:
+                log.warning("flows failed: %s", e)
+            pipe.save_state()
+
         # Catch-up history last, with whatever time is left in this run.
         if not args.backfill_all and not args.backfill and not args.no_history and not symbols \
                 and left() > 8 and pipe.budget_ok("history backfill"):
@@ -2275,8 +2314,6 @@ def main() -> None:
         if not symbols:
             try:  # after summaries, so the day's concall/guidance filters are current
                 first = pipe.state.get("screenerV") != 5 and pipe.budget_ok("screener rebuild", read_limit=READ_SOFT - 5000)
-                # Weekly ML training reads history/{sym} (~3,000 reads) and takes minutes.
-                pipe.ml_train_ok = left() > 18 and pipe.budget_ok("ML training", read_limit=READ_SOFT - 8000)
                 pipe.process_screener(force=first)
                 pipe.state["screenerV"] = 5
             except Exception as e:  # ratios must never block results/summaries
@@ -2298,6 +2335,8 @@ def main() -> None:
         try:
             r, w = pipe.used()
             log.info("firestore usage today: %d reads, %d writes", r, w)
+            top = sorted(pipe.read_by_step.items(), key=lambda kv: -kv[1])[:8]
+            log.info("reads this run by step: %s", ", ".join(f"{k} {v}" for k, v in top))
             if not quota_hit:  # writes would only fail (slowly) until the reset
                 pipe.save_state()
         except Exception as e:
@@ -2318,6 +2357,34 @@ def _step(name, fn, *a, **k):
         if _quota_error(e):
             raise
         log.warning("%s skipped this run (NSE error, retried next run): %s", name, str(e)[:160])
+
+
+def _profile_reads(store, counts: Dict[str, int]) -> None:
+    """Attribute every Firestore read to the pipeline step that made it
+    (the nearest Pipeline method named process_*/flush_*/backfill/...)."""
+    steps = ("process_", "flush_", "backfill", "enrich", "save_state", "refresh_universe",
+             "sync_company_list", "morning_alerts", "_ml_train", "ml_outlook")
+
+    def caller() -> str:
+        f = sys._getframe(2)
+        while f is not None:
+            name = f.f_code.co_name
+            if name.startswith(steps) or name in steps:
+                return name
+            f = f.f_back
+        return "other"
+
+    def wrap(fn, per_call):
+        def inner(*a, **k):
+            before = store.reads
+            out = fn(*a, **k)
+            step = caller()
+            counts[step] = counts.get(step, 0) + (store.reads - before)
+            return out
+        return inner
+
+    store.get = wrap(store.get, 1)
+    store.list = wrap(store.list, None)
 
 
 def _quota_error(e: BaseException) -> bool:

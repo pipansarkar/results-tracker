@@ -166,6 +166,7 @@ def call_info(concalls: List[Dict], items: List[Dict]) -> Dict:
     if calls:
         last = max(calls, key=lambda c: c["date"])
         out["date"] = last["date"]
+        out["id"] = last.get("id") or last.get("period")
         out["type"] = last.get("callType")
         if last.get("tone") in _TONE:
             out["tone"] = _TONE[last["tone"]]

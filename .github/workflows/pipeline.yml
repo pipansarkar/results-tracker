@@ -27,7 +27,7 @@ jobs:
   run:
     runs-on: ubuntu-latest
     # Normal runs ~10 min; the one-off --backfill-all run can take hours.
-    timeout-minutes: ${{ contains(github.event.inputs.args, '--backfill-all') && 350 || 75 }}
+    timeout-minutes: ${{ contains(github.event.inputs.args, '--backfill-all') && 350 || 90 }}
     defaults:
       run:
         working-directory: backend
@@ -59,6 +59,8 @@ jobs:
           # Concall summaries per run: up to 80 within 16 minutes.
           MAX_SUMMARIES: "80"
           SUMMARY_MINUTES: "16"
+          # Whole-run budget (GitHub stops the job at 90 minutes).
+          RUN_MINUTES: "65"
           EXTRA_ARGS: ${{ github.event.inputs.args }}
         run: |
           if [ -z "$FIREBASE_SERVICE_ACCOUNT" ] && [[ "$EXTRA_ARGS" != *--dry-run* ]]; then

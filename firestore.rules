@@ -16,6 +16,7 @@ service cloud.firestore {
     match /activity/{sym} { allow read: if true; allow write: if false; }
     match /deals/{doc}    { allow read: if true; allow write: if false; }
     match /orders/{doc}   { allow read: if true; allow write: if false; }
+    match /picks/{doc}    { allow read: if true; allow write: if false; }
 
     // Saved screens: the app may create one (no login), with strict limits.
     // Only the pipeline reads them (to send alerts) and updates members.
