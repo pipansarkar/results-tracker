@@ -1437,7 +1437,7 @@ class Pipeline:
         from statistics import median as _median
 
         month = self.today.strftime("%Y-%m")
-        if self.state.get("picksMonth") != month:
+        if self.state.get("picksMonth") != month or self.state.get("picksRules") != pk.RULES:
             items = pk.choose(rows, "mb")
             if items:
                 self.store.set(f"picks/{month}", {"date": self.today.isoformat(), "kind": "rules", "items": items})
@@ -1445,6 +1445,7 @@ class Pipeline:
             if ml_items and (self.state.get("mlEval") or {}).get("enabled"):
                 self.store.set(f"picks/{month}-ml", {"date": self.today.isoformat(), "kind": "ml", "items": ml_items})
             self.state["picksMonth"] = month
+            self.state["picksRules"] = pk.RULES
         docs = {k: v for k, v in self.store.list("picks") if k != "summary"}
         if not docs:
             return
@@ -1568,6 +1569,9 @@ class Pipeline:
                 sec = by_sec.get(sector_of.get(r["s"]) or "")
                 if sec:
                     r["secs"], r["secl"] = sec["score"], sec["label"]
+                industry = ((companies.get(r["s"]) or {}).get("profile") or {}).get("industry") or ""
+                if pk.is_cyclical(sector_of.get(r["s"]) or "", industry):
+                    r["cyl"] = 1  # cyclical business: kept out of picks
                 r.update(pk.score(r, weights))
                 r.update(pk.health(r))
             if hist is not None:

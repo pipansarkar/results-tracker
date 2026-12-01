@@ -988,3 +988,14 @@ def test_spike_guard_health_lessons_and_weight_learning():
     assert abs(sum(w.values()) - 100) < 0.5
     assert w["growth"] >= pk.WEIGHTS["growth"] - 1 and w["undiscovered"] <= pk.WEIGHTS["undiscovered"]
     assert all(pk.MIN_W - 0.5 <= v <= pk.MAX_W + 0.5 for v in w.values())
+
+
+def test_cyclical_businesses_are_not_picked():
+    import picks as pk
+    assert pk.is_cyclical("Fast Moving Consumer Goods", "Sugar and Agro-Processing")
+    assert pk.is_cyclical("Metals & Mining", "")
+    assert pk.is_cyclical("Textiles", "Yarn Manufacturing")
+    assert not pk.is_cyclical("Chemicals", "Specialty Chemicals")
+    assert not pk.is_cyclical("Information Technology", "IT Services")
+    assert pk.score({"s": "A", "gs": 80, "mc": 1000, "cyl": 1}) == {}
+    assert pk.score({"s": "B", "gs": 80, "mc": 1000})["mb"] > 0

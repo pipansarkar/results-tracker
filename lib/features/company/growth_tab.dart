@@ -852,6 +852,15 @@ class _StatusCard extends ConsumerWidget {
                 style: text.bodySmall,
               ),
             ),
+          if (m.cyclicalBusiness)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                'Cyclical business (commodity-linked): profits swing with the '
+                'cycle, so it is kept out of Multibagger Picks.',
+                style: text.bodySmall,
+              ),
+            ),
           if (m.lowBase)
             Padding(
               padding: const EdgeInsets.only(top: 4),

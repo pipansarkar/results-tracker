@@ -27,6 +27,8 @@ PARTS = ("growth", "compound", "smart", "undiscovered", "price", "mgmt", "sector
 WEIGHTS = {"growth": 35, "compound": 20, "smart": 15, "undiscovered": 5, "price": 10, "mgmt": 5, "sector": 10}
 MIN_W, MAX_W = 3, 45
 N_PICKS = 20
+# Bump when the picking rules change: the current month's list is then remade.
+RULES = "2026-12-01 no-cyclicals"
 LESSON_DAYS = 180
 PART_LABELS = {"growth": "growth", "compound": "compounding", "smart": "smart-money buying",
                "undiscovered": "under-discovered", "price": "price strength", "mgmt": "management",
@@ -53,10 +55,23 @@ def parts(r: Dict) -> Dict[str, Optional[int]]:
     }
 
 
+CYCLICAL_SECTORS = ("Metals & Mining", "Oil Gas & Consumable Fuels", "Construction Materials", "Realty")
+CYCLICAL_WORDS = ("steel", "iron", "metal", "alumin", "copper", "zinc", "mining", "coal", "sugar", "ethanol",
+                  "cement", "refin", "crude", "petrochem", "fertili", "paper", "pulp", "ferro", "yarn",
+                  "spinning", "cotton", "shipping", "commodity", "caustic", "soda ash", "real estate")
+
+
+def is_cyclical(sector: str, industry: str) -> bool:
+    """Commodity- or cycle-driven business (prices it doesn't control): their
+    profits swing with the cycle, so a strong year says little about the next."""
+    ind = (industry or "").lower()
+    return (sector or "") in CYCLICAL_SECTORS or any(w in ind for w in CYCLICAL_WORDS)
+
+
 def eligible(r: Dict) -> bool:
     g = r.get
     return (g("gs") is not None and g("gs") >= 55 and (g("evf") or 0) == 0 and (g("rf") or 0) <= 1
-            and not g("cyc") and g("secl") != "Headwind"
+            and not g("cyc") and not g("cyl") and g("secl") != "Headwind"
             and g("mc") is not None and g("mc") <= 20000 and (g("liq") is None or g("liq") >= 0.3))
 
 

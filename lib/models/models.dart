@@ -870,6 +870,10 @@ class StockMetrics {
   final double? growthScoreChange;
   final bool lowBase, cyclePeak;
 
+  /// Commodity- or cycle-driven business (steel, sugar, cement, yarn...):
+  /// kept out of Multibagger Picks.
+  final bool cyclicalBusiness;
+
   /// Growth Score 0-100 and its six pillars (momentum, quality, outlook,
   /// track record, sector, ownership); a pillar is null without data.
   final double? growthScore;
@@ -1033,6 +1037,7 @@ class StockMetrics {
     this.growthScoreChange,
     this.lowBase = false,
     this.cyclePeak = false,
+    this.cyclicalBusiness = false,
     this.growthScore,
     this.growthPillars = const [],
   });
@@ -1147,6 +1152,7 @@ class StockMetrics {
       growthScoreChange: _d(m['gsd']),
       lowBase: m['lb'] == 1,
       cyclePeak: m['cyc'] == 1,
+      cyclicalBusiness: m['cyl'] == 1,
       growthScore: _d(m['gs']),
       growthPillars: [
         for (final v in (m['gx'] as List? ?? const [])) (v as num?)?.round(),
