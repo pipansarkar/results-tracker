@@ -2287,6 +2287,12 @@ def main() -> None:
     import signal
 
     def _overtime(signum, frame):
+        # Steps catch errors and carry on, so one alarm could be swallowed:
+        # use up the time budget (every later step skips) and keep firing
+        # each minute until the run reaches its final save.
+        nonlocal run_end
+        run_end = _t.time() - 1
+        signal.alarm(60)
         raise TimeoutError("run exceeded its time budget (a step hung)")
     if hasattr(signal, "SIGALRM"):
         signal.signal(signal.SIGALRM, _overtime)
@@ -2409,6 +2415,8 @@ def main() -> None:
             return
         raise
     finally:
+        if hasattr(signal, "SIGALRM"):
+            signal.alarm(0)  # never interrupt the final save
         try:
             r, w = pipe.used()
             log.info("firestore usage today: %d reads, %d writes", r, w)
