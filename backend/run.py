@@ -1140,7 +1140,20 @@ class Pipeline:
     def flush_news(self, keep: int = 40) -> None:
         """news/{symbol}: the company's latest NSE announcements (official news)."""
         n = 0
+        # Announcements already saved in recent runs (the same 2-3 day window is
+        # fetched every run): skip them without reading news/{sym} again.
+        seen_recent = self.state.setdefault("newsSeen", {})
+        cutoff = (self.today - timedelta(days=5)).isoformat()
+        for k in [k for k, d in seen_recent.items() if d < cutoff]:
+            del seen_recent[k]
+
+        def nkey(sym, i):
+            return _hash([sym, i["date"], i["title"]])[:12]
+
         for sym, items in self._news.items():
+            items = [i for i in items if nkey(sym, i) not in seen_recent]
+            if not items:
+                continue
             doc = self.store.get(f"news/{sym}") or {}
             seen = {(i["date"], i["title"]) for i in doc.get("items", [])}
             new = []
@@ -1150,8 +1163,12 @@ class Pipeline:
                     seen.add(k)
                     new.append(i)
             if not new:
+                for i in items:
+                    seen_recent[nkey(sym, i)] = (i["date"] or "")[:10] or self.today.isoformat()
                 continue
             merged = sorted(doc.get("items", []) + new, key=lambda i: i["date"], reverse=True)[:keep]
+            for i in items:
+                seen_recent[nkey(sym, i)] = (i["date"] or "")[:10] or self.today.isoformat()
             if merged == doc.get("items"):
                 continue  # only older items than the 40 kept: nothing changes
             self.store.set(f"news/{sym}", {"symbol": sym, "items": merged})
@@ -1258,12 +1275,17 @@ class Pipeline:
         import weekly as wk
 
         st = self.state.setdefault("pw", {})
-        if not st.get("next"):
+        days = wk.pending_days(date.fromisoformat(st["next"]), self.today) if st.get("next") else []
+        if not st.get("next") or (not days and not st.get("weeks")):
+            # Fresh start (or a stale marker with nothing ever stored): 10 years back.
+            if st.get("next"):
+                log.warning("weekly prices: resetting stale progress marker %s", st["next"])
             start = self.today.replace(year=self.today.year - wk.YEARS)
-            st["next"] = (start - timedelta(days=start.weekday())).isoformat()  # a Monday
-            st["last"] = {}
-        days = wk.pending_days(date.fromisoformat(st["next"]), self.today)
+            st.clear()
+            st.update(next=(start - timedelta(days=start.weekday())).isoformat(), last={}, weeks=0)
+            days = wk.pending_days(date.fromisoformat(st["next"]), self.today)
         if not days:
+            log.info("weekly prices: up to date (%d weeks stored)", st.get("weeks", 0))
             return
         deadline = _t.time() + minutes * 60
         builder = wk.WeekBuilder(st.get("last"))
@@ -1296,13 +1318,14 @@ class Pipeline:
                 if did not in docs:
                     docs[did] = wk.unpack(self.store.get(f"pricesWeekly/{did}"))
                 wk.add_week(docs[did], week_end, rows, names)
+                # Save each week before moving the marker, so a cut-off run never skips weeks.
+                self.store.set(f"pricesWeekly/{did}", wk.pack(docs[did]))
                 weeks_done += 1
+                st["weeks"] = st.get("weeks", 0) + 1
             i += len(week)
             st["next"] = (monday + timedelta(days=7)).isoformat()
             st["last"] = dict(builder.last)
-        for did, doc in docs.items():
-            self.store.set(f"pricesWeekly/{did}", wk.pack(doc))
-        log.info("weekly prices: %d weeks added, next %s", weeks_done, st["next"])
+        log.info("weekly prices: %d weeks added (%d stored), next %s", weeks_done, st.get("weeks", 0), st["next"])
 
     ML_CACHE = Path(__file__).resolve().parent / ".mlcache" / "ml.pkl"
 

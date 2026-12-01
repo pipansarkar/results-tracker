@@ -1029,3 +1029,29 @@ def test_picks_are_diversified_across_sectors_and_industries():
     assert secs.count("Auto") == 2  # industry cap (2) bites first
     assert secs.count("Chemicals") == 3 and secs.count("IT") == 3
     assert out[0]["s"] == "AUTO0"  # still best-first
+
+
+def test_news_is_not_reread_when_nothing_is_new(tmp_path):
+    """The same 2-3 day announcement window is fetched every run; repeats must
+    not cost a Firestore read (that was ~25k reads a day)."""
+    import run
+    from store import LocalStore
+    st = LocalStore(tmp_path)
+    calls = {"n": 0}
+    orig = st.get
+
+    def get(path):
+        calls["n"] += 1
+        return orig(path)
+    p = run.Pipeline(st, None, None, {"A": {"name": "A"}}, 1)
+    st.get = get
+    item = {"date": "2026-12-01T10:00:00", "title": "Board meeting", "text": "x"}
+    p._news = {"A": [dict(item)]}
+    p.flush_news()
+    p._news = {"A": [dict(item)]}
+    before = calls["n"]
+    p.flush_news()
+    assert calls["n"] == before
+    p._news = {"A": [dict(item), {"date": "2026-12-01T12:00:00", "title": "New order", "text": "y"}]}
+    p.flush_news()
+    assert len(orig("news/A")["items"]) == 2
