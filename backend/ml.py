@@ -394,8 +394,8 @@ def walk_forward(snaps, labels, every: int = 3, min_train: int = 12) -> List[Dic
         top = [labels[t][s] for _, s in ranked[:max(1, len(ranked) // 10)]]
         out.append({"t": t, "n": len(syms), "ml": round(spearman(pred, y), 3),
                     "gs": round(spearman([a for a, _ in gs], [b for _, b in gs]), 3) if len(gs) > 50 else None,
-                    "top10Pct": round(sum(p for p, _ in top) / len(top), 1),
-                    "top10Hit": round(sum(h for _, h in top) / len(top) * 100, 1)})
+                    "top10Pct": round(sum(lab[0] for lab in top) / len(top), 1),
+                    "top10Hit": round(sum(lab[1] for lab in top) / len(top) * 100, 1)})
     return out
 
 

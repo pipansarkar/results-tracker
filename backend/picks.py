@@ -30,7 +30,7 @@ MIN_W, MAX_W = 3, 45
 N_PICKS = 20
 ML_SHARE = 0.5  # once the ML model passes its test, half of the score
 # Bump when the picking rules change: the current month's list is then remade.
-RULES = "2026-12-02 v6 all cyclicals out"
+RULES = "2026-12-02 v7 agri products out"
 LESSON_DAYS = 180
 PART_LABELS = {"growth": "growth", "compound": "compounding", "smart": "smart-money buying",
                "undiscovered": "under-discovered", "price": "price strength", "mgmt": "management",
@@ -73,6 +73,7 @@ CYCLICAL_WORDS = (
     # agri commodities
     "sugar", "ethanol", "distiller", "edible oil", "vanaspati", "solvent extraction", "oilseed", "rice",
     "grain", "cashew", "tea plantation", "agro commodit", "poultry", "seafood", "shrimp",
+    "agricultural product", "basmati",
     # textiles (yarn / fabric / fibre makers; apparel brands are not matched)
     "textile", "yarn", "spinning", "weaving", "fabric", "denim", "cotton", "viscose", "polyester", "fibre", "fiber",
     # commodity chemicals, fertilisers, paper

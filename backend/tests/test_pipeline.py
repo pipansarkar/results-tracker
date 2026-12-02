@@ -810,7 +810,8 @@ def test_ml_learns_a_real_signal_without_lookahead():
         snaps[t] = rows
         rets = {s: f["rgt"] + random.gauss(0, 15) for s, f in rows.items()}  # returns follow sales growth
         pr = ml.pct_ranks(rets)
-        labels[t] = {s: (pr[s], pr[s] >= 90) for s in pr}
+        # Same shape as ml.build: (12m rank, top 10%, doubled in 2y or None)
+        labels[t] = {s: (pr[s], pr[s] >= 90, None) for s in pr}
     wf = ml.walk_forward(snaps, labels)
     assert wf
     for r in wf:  # every test month is at least 13 months after the first training month
@@ -998,6 +999,8 @@ def test_cyclical_businesses_are_not_picked():
     assert pk.is_cyclical("Fast Moving Consumer Goods", "Edible Oil Processing")
     assert pk.is_cyclical("Textiles", "Textiles and apparel")
     assert pk.is_cyclical("Chemicals", "Chlor-Alkali")
+    assert pk.is_cyclical("Fast Moving Consumer Goods", "Agricultural Products")
+    assert not pk.is_cyclical("Chemicals", "Agro-Chemicals")
     assert not pk.is_cyclical("Chemicals", "Specialty Chemicals")
     assert not pk.is_cyclical("Textiles", "Innerwear brand")
     assert not pk.is_cyclical("Healthcare", "Diagnostic Services")

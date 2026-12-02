@@ -1415,6 +1415,9 @@ class Pipeline:
         if deep < 0.9 * len(want):
             log.info("ML: deep history %d/%d companies, waiting before training", deep, len(want))
             return
+        if self.state.get("mlTried") == self.today.isoformat():
+            return  # at most one attempt a day (~5,000 reads each)
+        self.state["mlTried"] = self.today.isoformat()
         companies = dict(self.store.list("companies"))
         sector_of = {s: (u.get("sector") or (companies.get(s) or {}).get("sector") or "")
                      for s, u in self.universe.items()}
@@ -1532,10 +1535,17 @@ class Pipeline:
         import metrics
 
         trade_date, prices = metrics.latest_prices(self.nse, self.today)
-        if not force and (not trade_date or self.state.get("screenerPriceDate") == trade_date):
+        # Only a newer trading day triggers a rebuild: a missing latest price file
+        # must not flip the date back and forth (each rebuild ~3,600 reads).
+        if not force and (not trade_date or trade_date <= (self.state.get("screenerPriceDate") or "")):
             return
         companies = dict(self.store.list("companies"))
         rows = []
+        ci_day = self.state.setdefault("ciRefresh", {})
+        if ci_day.get("day") != self.today.isoformat():
+            ci_day.clear()
+            ci_day.update(day=self.today.isoformat(), n=0)
+        ci_budget = max(0, 150 - ci_day["n"])
         numbers_queue: List[str] = []
         numbers_call: Dict[str, str] = {}
         backfill_ci = 0
@@ -1549,7 +1559,7 @@ class Pipeline:
             ci = doc.get("callInfo")
             stale_ci = ci is not None and ci.get("date") and ("calls12" not in ci or "id" not in ci)
             # ~15 reads each, so at most 150 refreshes a day (free read quota).
-            if (ci is None and "credibility" in doc or stale_ci) and backfill_ci < 150:
+            if (ci is None and "credibility" in doc or stale_ci) and backfill_ci < ci_budget:
                 backfill_ci += 1  # summarised before callInfo (or its newer fields) existed
                 try:
                     ci = self._update_call_info(sym)
@@ -1572,6 +1582,7 @@ class Pipeline:
                 numbers_queue.append(sym)
                 if ci.get("id"):
                     numbers_call[sym] = ci["id"]
+        ci_day["n"] += backfill_ci
         self.state["numbersQueue"] = numbers_queue
         self.state["numbersCall"] = numbers_call
         sector_of = {s: (u.get("sector") or (companies.get(s) or {}).get("sector") or "")
@@ -1650,9 +1661,12 @@ class Pipeline:
         except Exception as e:
             log.warning("saved screens failed: %s", e)
 
-    def _update_call_info(self, sym: str, items: Optional[List[Dict]] = None) -> Dict:
-        """Refresh companies/{sym}.callInfo (latest call tone, guidance, credibility)."""
-        calls = [c for _, c in self.store.list(f"companies/{sym}/concalls") if c.get("v", 1) >= 2]
+    def _update_call_info(self, sym: str, items: Optional[List[Dict]] = None,
+                          calls: Optional[List[Dict]] = None) -> Dict:
+        """Refresh companies/{sym}.callInfo (latest call tone, guidance, credibility).
+        Pass calls/items already in memory to save Firestore reads."""
+        if calls is None:
+            calls = [c for _, c in self.store.list(f"companies/{sym}/concalls") if c.get("v", 1) >= 2]
         if items is None:
             items = [x for _, x in self.store.list(f"companies/{sym}/guidance")]
         info = gd.call_info(calls, items)
@@ -2216,7 +2230,9 @@ class Pipeline:
                 if prev_of_next is None or (prev_of_next.get("date") or "") < doc["date"]:
                     self._recompare(sym, doc, nxt, all_g)
             if company:
-                self._update_call_info(sym, all_g)
+                # all_docs was read before this summary: add it instead of re-reading.
+                known = [c for c in all_docs if (c.get("id") or c.get("period")) != cid] + [doc]
+                self._update_call_info(sym, all_g, calls=known)
 
             if filed >= self.today - timedelta(days=60):
                 self.add_event(call_date, {"symbol": sym, "type": "concall", "period": cid,
@@ -2405,7 +2421,8 @@ def main() -> None:
             try:  # weekly: retrain and re-test the ML model (it publishes only if it passes)
                 pipe.process_ml_training()
             except Exception as e:
-                log.warning("ML training failed: %s", e)
+                import traceback
+                log.warning("ML training failed: %s\n%s", e, traceback.format_exc(limit=6))
             pipe.save_state()
         if not symbols and left() > 12:
             try:  # daily closes, two years back (a few runs to fill)
