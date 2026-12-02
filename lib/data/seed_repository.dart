@@ -948,6 +948,21 @@ class SeedRepository implements Repository {
     final top = [...m]
       ..sort((a, b) => (b.growthScore ?? 0).compareTo(a.growthScore ?? 0));
     return PicksBoard(
+      backtest: const [
+        BacktestYear(
+          start: '2021-12-31',
+          count: 20,
+          x2: 7,
+          x3: 3,
+          x5: 1,
+          losers: 2,
+          avg: 142.5,
+          median: 88.0,
+          bench: 31.0,
+          baseX2: 14.0,
+          best: [PickLesson('KPITTECH', ret: 512)],
+        ),
+      ],
       weights: const {
         'growth': 35,
         'compound': 20,

@@ -274,8 +274,20 @@ void main() {
     await tester.tap(find.byTooltip('Multibagger Picks'));
     await tester.pumpAndSettle();
     expect(find.text('Multibagger Picks'), findsOneWidget);
+    expect(find.text('Backtest: picks from past Decembers'), findsOneWidget);
+    expect(find.text('Dec 2021'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Track record (live)'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
     expect(find.text('Track record (live)'), findsOneWidget);
     expect(find.text('+14.2%'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.textContaining('Picks of'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
     expect(find.byType(ListTile), findsWidgets);
     await tester.scrollUntilVisible(
       find.text('Lessons from 2026-09'),

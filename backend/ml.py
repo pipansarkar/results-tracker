@@ -151,7 +151,7 @@ def features_asof(quarters: List[Dict], holding: List[Dict], series, t: str,
         return None
     g = growth.company_metrics(qs, None, m)
     f: Dict = {k: m.get(k) for k in ("rgt", "pgt", "rg", "pg", "ebm", "npm")}
-    f.update({k: g.get(k) for k in ("ac", "mt", "ol", "ag", "sue", "eacc")})
+    f.update({k: g.get(k) for k in ("ac", "mt", "ol", "ag", "sue", "eacc", "lb", "cyc")})
     f["r3c"], f["p3c"] = g.get("r3"), g.get("p3")
     f["cons"] = g["cs"] / g["cn"] * 100 if g.get("cn") else None
     f["pac"] = m["pg"] - m["pgt"] if m.get("pg") is not None and m.get("pgt") is not None else None

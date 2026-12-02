@@ -1062,3 +1062,25 @@ def test_news_is_not_reread_when_nothing_is_new(tmp_path):
     p._news = {"A": [dict(item), {"date": "2026-12-01T12:00:00", "title": "New order", "text": "y"}]}
     p.flush_news()
     assert len(orig("news/A")["items"]) == 2
+
+
+def test_picker_backtest_uses_only_past_data_and_counts_multibaggers():
+    import picks as pk
+    snaps, prices = {"2021-12-31": {}}, {}
+    for i in range(60):
+        good = i < 30
+        snaps["2021-12-31"][f"S{i}"] = {
+            "rgt": 30 if good else -5, "pgt": 35 if good else -10, "mt": 2 if good else -2, "cons": 100 if good else 25,
+            "ret": 25 if good else 5, "de": 0.2, "mc": 1500, "m6": 20 if good else -10, "m12": 40, "hi52": -5,
+            "iroce": 30 if good else 5, "gyrs": 4, "sg": 15, "sp": 20}
+        prices[(f"S{i}", "2021-12-31")] = 100
+        prices[(f"S{i}", "now")] = 300 if good else 90
+    sector_of = {f"S{i}": f"Sector{i % 10}" for i in range(60)}
+    industry_of = {f"S{i}": ("Steel Products" if i == 0 else f"Industry{i % 15}") for i in range(60)}
+    bt = pk.backtest(snaps, lambda s, t: prices.get((s, t)), sector_of, industry_of, years=(2021,))
+    assert len(bt) == 1
+    b = bt[0]
+    assert b["start"] == "2021-12-31" and b["n"] == 20
+    assert "S0" not in b["picks"]        # steel: cyclical, excluded
+    assert b["x2"] == 20 and b["avg"] == 200.0 and b["bench"] < b["avg"]
+    assert b["baseX2"] == 50.0

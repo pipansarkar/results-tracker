@@ -249,3 +249,69 @@ def tune(prior: Dict[str, float], ics: Dict[str, float], step: float = 0.3) -> D
         out[k] = min(MAX_W, max(MIN_W, (1 - step) * prior.get(k, 0) + step * want))
     s = sum(out.values())
     return {k: round(v / s * 100, 1) for k, v in out.items()}
+
+
+def backtest(snaps: Dict[str, Dict], price_of, sector_of: Dict[str, str], industry_of: Dict[str, str],
+             years=(2019, 2020, 2021, 2022, 2023, 2024)) -> List[Dict]:
+    """What if the picker had run each December, using only what was known
+    then? snaps: ml.build snapshots {month-end: {sym: features}};
+    price_of(sym, iso) -> split-adjusted close on/before that date ('now' = latest).
+    Parts that can't be rebuilt for the past (management, concall visibility,
+    announcement flags) are left out; everything else uses the live rules."""
+    import growth
+    import sectors as sx
+    from ml import growth_score
+    out = []
+    for year in years:
+        ts = [t for t in snaps if t.startswith(f"{year}-12")]
+        if not ts:
+            continue
+        t = max(ts)
+        feats = snaps[t]
+        m6s = [f["m6"] for f in feats.values() if f.get("m6") is not None]
+        med6 = median(m6s) if len(m6s) > 50 else None
+        rows = []
+        for s, f in feats.items():
+            r = {"s": s, "gs": growth_score(f), "mc": f.get("mc"), "rgt": f.get("rgt"), "pgt": f.get("pgt"),
+                 "m6": f.get("m6"), "m12": f.get("m12"), "hi52": f.get("hi52"), "mt": f.get("mt"),
+                 "sec": sector_of.get(s, ""), "ind": industry_of.get(s, "")}
+            r.update({k: f.get(k) for k in ("iroce", "gyrs", "cc", "pb12", "inst6", "star12", "ib12", "inst",
+                                             "sue", "eacc", "lb", "cyc")})
+            rs6 = f["m6"] - med6 if med6 is not None and f.get("m6") is not None else None
+            r["gx"] = growth.pillars({"hi52": f.get("hi52"), "rs6": rs6})
+            flags = [f.get("cc") is not None and f["cc"] < 0.5, (f.get("rdd") or 0) > 30, (f.get("idd") or 0) > 45,
+                     (f.get("dil3") or 0) > 25, (f.get("pld") or 0) > 5]
+            r["rf"] = sum(flags)
+            if is_cyclical(r["sec"], r["ind"]):
+                r["cyl"] = 1
+            rows.append(r)
+        by_sec = {x["name"]: x for x in sx.compute(rows, sector_of)}
+        for r in rows:
+            x = by_sec.get(r["sec"])
+            if x:
+                r["secs"], r["secl"] = x["score"], x["label"]
+            r.update(score(r))
+        chosen = choose(rows)
+        rets = {}
+        for it in chosen:
+            p0, p1 = price_of(it["s"], t), price_of(it["s"], "now")
+            if p0 and p1:
+                rets[it["s"]] = p1 / p0 - 1
+        allr = [price_of(s, "now") / price_of(s, t) - 1 for s in feats
+                if price_of(s, t) and price_of(s, "now")]
+        if not rets or not allr:
+            continue
+        vals = sorted(rets.values())
+        top = sorted(rets.items(), key=lambda kv: -kv[1])
+        out.append({
+            "start": t, "n": len(rets),
+            "avg": round(sum(vals) / len(vals) * 100, 1), "median": round(median(vals) * 100, 1),
+            "bench": round(median(allr) * 100, 1),
+            "x2": sum(v >= 1 for v in vals), "x3": sum(v >= 2 for v in vals), "x5": sum(v >= 4 for v in vals),
+            "baseX2": round(sum(v >= 1 for v in allr) / len(allr) * 100, 1),
+            "losers": sum(v <= -0.3 for v in vals),
+            "best": [{"s": s, "ret": round(v * 100, 1)} for s, v in top[:3]],
+            "worst": [{"s": s, "ret": round(v * 100, 1)} for s, v in top[-2:]],
+            "picks": [it["s"] for it in chosen],
+        })
+    return out

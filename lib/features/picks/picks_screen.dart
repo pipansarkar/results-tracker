@@ -30,6 +30,7 @@ class PicksScreen extends ConsumerWidget {
           padding: const EdgeInsets.only(bottom: 24),
           children: [
             const _Intro(),
+            if (b.backtest.isNotEmpty) _Backtest(b.backtest),
             if (b.history.isNotEmpty) _TrackRecord(b.history),
             _SectionTitle(
               b.date == null
@@ -357,6 +358,96 @@ class _Weights extends StatelessWidget {
                   ],
                 ),
               ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// "If the picker had run in December 20XX, how would its 20 picks have done
+/// by today?" Uses only data known on that date.
+class _Backtest extends StatelessWidget {
+  const _Backtest(this.years);
+  final List<BacktestYear> years;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    TextStyle color(double? v) => TextStyle(
+      fontWeight: FontWeight.w600,
+      color: v == null ? null : (v >= 0 ? gainColor : lossColor),
+    );
+    return Card(
+      margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Backtest: picks from past Decembers',
+              style: text.titleMedium,
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'If the picker had run each December using only what was known '
+              'then, how its 20 picks did until today, vs the median stock. '
+              '2x = doubled or more (normal rate for all stocks in brackets).',
+              style: text.bodySmall,
+            ),
+            const SizedBox(height: 8),
+            Table(
+              defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+              children: [
+                TableRow(
+                  children: [
+                    for (final h in [
+                      'Start',
+                      'Picks',
+                      'Median stock',
+                      '2x',
+                      '3x',
+                    ])
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Text(h, style: text.labelMedium),
+                      ),
+                  ],
+                ),
+                for (final y in years)
+                  TableRow(
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 6),
+                        child: Text('Dec ${y.start.substring(0, 4)}'),
+                      ),
+                      Text(_pct(y.avg), style: color(y.avg)),
+                      Text(_pct(y.bench), style: color(y.bench)),
+                      Text(
+                        '${y.x2}/${y.count}'
+                        '${y.baseX2 == null ? '' : ' (${y.baseX2!.round()}%)'}',
+                      ),
+                      Text('${y.x3}/${y.count}'),
+                    ],
+                  ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            for (final y in years.where((y) => y.best.isNotEmpty))
+              Text(
+                'Dec ${y.start.substring(0, 4)} best: '
+                '${y.best.map((b) => '${b.symbol} ${_pct(b.ret)}').join(', ')}',
+                style: text.bodySmall,
+              ),
+            const SizedBox(height: 6),
+            Text(
+              'Leaves out what can\'t be rebuilt for the past (management '
+              'track record, concall order books, announcement red flags), and '
+              'stocks that were delisted later. Past results don\'t guarantee '
+              'future ones.',
+              style: text.bodySmall,
+            ),
           ],
         ),
       ),

@@ -1368,6 +1368,30 @@ class Pipeline:
             log.warning("weight tuning failed: %s", e)
         ev.update(date=self.today.isoformat(), months=len(snaps), labelled=len(labels),
                   rows=sum(len(v) for v in snaps.values()), weeks=len(w.weeks))
+        try:  # "what if the picker had run each December?" (published on the Picks screen)
+            import picks as pk
+            from bisect import bisect_right as _br
+            ser = {}
+
+            def price_of(sym, iso):
+                if sym not in ser:
+                    key = w.key_of.get(sym)
+                    ser[sym] = w.series(key)[:2] if key else ([], [])
+                ds, cl = ser[sym]
+                if not ds:
+                    return None
+                if iso == "now":
+                    return cl[-1]
+                i = _br(ds, iso) - 1
+                return cl[i] if i >= 0 else None
+
+            industry_of = {s: ((companies.get(s) or {}).get("profile") or {}).get("industry") or "" for s in stocks}
+            bt = pk.backtest(snaps, price_of, sector_of, industry_of)
+            self.store.set("meta/backtest", {"date": self.today.isoformat(), "asOf": w.weeks[-1], "years": bt,
+                                             "rules": pk.RULES})
+            log.info("picker backtest: %s", [(b["start"][:7], b["avg"], b["bench"], b["x2"]) for b in bt])
+        except Exception as e:
+            log.warning("picker backtest failed: %s", e)
         ens = ml.final_model(snaps, labels, doubles=ev["x2"]["enabled"]) if ev["enabled"] else None
         self.ML_CACHE.parent.mkdir(exist_ok=True)
         with open(self.ML_CACHE, "wb") as fh:

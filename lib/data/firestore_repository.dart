@@ -163,7 +163,12 @@ class FirestoreRepository implements Repository {
       doc = (await col.doc(id).get()).data();
       if (doc != null) break;
     }
+    final bt = (await _db.collection('meta').doc('backtest').get()).data();
     return PicksBoard(
+      backtest: [
+        for (final e in (bt?['years'] as List? ?? []))
+          BacktestYear.fromMap(Map<String, dynamic>.from(e as Map)),
+      ],
       weights: {
         for (final e in ((summary?['weights'] as Map?) ?? const {}).entries)
           e.key.toString(): (e.value as num).toDouble(),

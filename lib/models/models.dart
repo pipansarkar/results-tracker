@@ -2338,6 +2338,44 @@ class PickMonth {
   );
 }
 
+/// "What if the picker had run that December?" One backtest year.
+class BacktestYear {
+  final String start;
+  final int count, x2, x3, x5, losers;
+  final double? avg, median, bench, baseX2;
+  final List<PickLesson> best;
+  const BacktestYear({
+    required this.start,
+    this.count = 0,
+    this.x2 = 0,
+    this.x3 = 0,
+    this.x5 = 0,
+    this.losers = 0,
+    this.avg,
+    this.median,
+    this.bench,
+    this.baseX2,
+    this.best = const [],
+  });
+
+  factory BacktestYear.fromMap(Map<String, dynamic> m) => BacktestYear(
+    start: m['start'] as String,
+    count: (m['n'] as num?)?.toInt() ?? 0,
+    x2: (m['x2'] as num?)?.toInt() ?? 0,
+    x3: (m['x3'] as num?)?.toInt() ?? 0,
+    x5: (m['x5'] as num?)?.toInt() ?? 0,
+    losers: (m['losers'] as num?)?.toInt() ?? 0,
+    avg: _d(m['avg']),
+    median: _d(m['median']),
+    bench: _d(m['bench']),
+    baseX2: _d(m['baseX2']),
+    best: [
+      for (final e in (m['best'] as List? ?? const []))
+        PickLesson.fromMap(Map<String, dynamic>.from(e as Map)),
+    ],
+  );
+}
+
 /// This month's picks plus the live track record of every past month.
 class PicksBoard {
   final String? date;
@@ -2346,11 +2384,15 @@ class PicksBoard {
 
   /// Current weights of the score's parts (learned weekly from what worked).
   final Map<String, double> weights;
+
+  /// Backtest: picks the rules would have made each past December.
+  final List<BacktestYear> backtest;
   const PicksBoard({
     this.date,
     this.current = const [],
     this.history = const [],
     this.weights = const {},
+    this.backtest = const [],
   });
 }
 
