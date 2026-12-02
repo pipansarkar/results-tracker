@@ -995,7 +995,14 @@ def test_cyclical_businesses_are_not_picked():
     assert pk.is_cyclical("Fast Moving Consumer Goods", "Sugar and Agro-Processing")
     assert pk.is_cyclical("Metals & Mining", "")
     assert pk.is_cyclical("Textiles", "Yarn Manufacturing")
+    assert pk.is_cyclical("Fast Moving Consumer Goods", "Edible Oil Processing")
+    assert pk.is_cyclical("Textiles", "Textiles and apparel")
+    assert pk.is_cyclical("Chemicals", "Chlor-Alkali")
     assert not pk.is_cyclical("Chemicals", "Specialty Chemicals")
+    assert not pk.is_cyclical("Textiles", "Innerwear brand")
+    assert not pk.is_cyclical("Healthcare", "Diagnostic Services")
+    assert not pk.is_cyclical("Services", "Environmental Services")
+    assert not pk.is_cyclical("Services", "Price comparison platform")
     assert not pk.is_cyclical("Information Technology", "IT Services")
     assert pk.score({"s": "A", "gs": 80, "mc": 1000, "cyl": 1}) == {}
     assert pk.score({"s": "B", "gs": 80, "mc": 1000})["mb"] > 0

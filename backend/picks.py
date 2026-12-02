@@ -30,7 +30,7 @@ MIN_W, MAX_W = 3, 45
 N_PICKS = 20
 ML_SHARE = 0.5  # once the ML model passes its test, half of the score
 # Bump when the picking rules change: the current month's list is then remade.
-RULES = "2026-12-01 v5 diversified"
+RULES = "2026-12-02 v6 all cyclicals out"
 LESSON_DAYS = 180
 PART_LABELS = {"growth": "growth", "compound": "compounding", "smart": "smart-money buying",
                "undiscovered": "under-discovered", "price": "price strength", "mgmt": "management",
@@ -64,16 +64,31 @@ def parts(r: Dict) -> Dict[str, Optional[int]]:
 
 
 CYCLICAL_SECTORS = ("Metals & Mining", "Oil Gas & Consumable Fuels", "Construction Materials", "Realty")
-CYCLICAL_WORDS = ("steel", "iron", "metal", "alumin", "copper", "zinc", "mining", "coal", "sugar", "ethanol",
-                  "cement", "refin", "crude", "petrochem", "fertili", "paper", "pulp", "ferro", "yarn",
-                  "spinning", "cotton", "shipping", "commodity", "caustic", "soda ash", "real estate")
+CYCLICAL_WORDS = (
+    # metals, mining, energy
+    "steel", "iron", "metal", "alumin", "copper", "zinc", "mining", "coal", "crude", "refin", "petrochem",
+    "oil and gas", "oil & gas", "lng", "graphite electrode",
+    # cement, building commodities, real estate
+    "cement", "real estate", "realty",
+    # agri commodities
+    "sugar", "ethanol", "distiller", "edible oil", "vanaspati", "solvent extraction", "oilseed", "rice",
+    "grain", "cashew", "tea plantation", "agro commodit", "poultry", "seafood", "shrimp",
+    # textiles (yarn / fabric / fibre makers; apparel brands are not matched)
+    "textile", "yarn", "spinning", "weaving", "fabric", "denim", "cotton", "viscose", "polyester", "fibre", "fiber",
+    # commodity chemicals, fertilisers, paper
+    "fertili", "paper", "pulp", "caustic", "chlor", "soda ash", "pvc", "methanol", "commodity",
+    # other capacity-cycle businesses
+    "ferro", "shipping",
+)
 
 
 def is_cyclical(sector: str, industry: str) -> bool:
     """Commodity- or cycle-driven business (prices it doesn't control): their
     profits swing with the cycle, so a strong year says little about the next."""
+    import re
     ind = (industry or "").lower()
-    return (sector or "") in CYCLICAL_SECTORS or any(w in ind for w in CYCLICAL_WORDS)
+    # Words must start at a word boundary ("iron" must not match "environmental").
+    return (sector or "") in CYCLICAL_SECTORS or any(re.search(r"\b" + re.escape(w), ind) for w in CYCLICAL_WORDS)
 
 
 def eligible(r: Dict) -> bool:
