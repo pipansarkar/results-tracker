@@ -2420,7 +2420,11 @@ def main() -> None:
             pipe.save_state()
         if not symbols:
             try:  # after summaries, so the day's concall/guidance filters are current
-                first = pipe.state.get("screenerV") != 5 and pipe.budget_ok("screener rebuild", read_limit=READ_SOFT - 5000)
+                import picks as _pk
+                # Rebuild now (not only on a new trading day) when the screener
+                # or the picking rules changed, so new picks appear right away.
+                first = (pipe.state.get("screenerV") != 5 or pipe.state.get("picksRules") != _pk.RULES) \
+                    and pipe.budget_ok("screener rebuild", read_limit=READ_SOFT - 5000)
                 pipe.process_screener(force=first)
                 pipe.state["screenerV"] = 5
             except Exception as e:  # ratios must never block results/summaries
