@@ -242,7 +242,11 @@ void main() {
     expect(find.text('Biggest profit growth'), findsOneWidget);
     await tester.pageBack();
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Deals'));
+    await tester.ensureVisible(find.text('Deals').first);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Deals').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Deals').first);
     await tester.pumpAndSettle();
     expect(find.textContaining('Block deal'), findsWidgets);
   });
@@ -519,6 +523,8 @@ void main() {
     await tester.pumpAndSettle();
 
     // IPOs.
+    await tester.ensureVisible(find.text('IPOs').first);
+    await tester.pumpAndSettle();
     await tester.tap(find.text('IPOs').first);
     await tester.pumpAndSettle();
     expect(find.textContaining('Bright Energy'), findsOneWidget);
@@ -531,7 +537,11 @@ void main() {
     await tester.pumpAndSettle();
 
     // Order wins feed.
-    await tester.tap(find.text('Orders'));
+    await tester.ensureVisible(find.text('Orders').first);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Orders').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Orders').first);
     await tester.pumpAndSettle();
     expect(find.textContaining('of annual revenue'), findsWidgets);
     await tester.pageBack();

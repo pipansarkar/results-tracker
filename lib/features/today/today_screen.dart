@@ -310,11 +310,9 @@ class _Hero extends ConsumerWidget {
         clipBehavior: Clip.antiAlias,
         child: Ink(
           decoration: BoxDecoration(
-            gradient: LinearGradient(
-              colors: [
-                scheme.primary,
-                Color.lerp(scheme.primary, scheme.tertiary, 0.6)!,
-              ],
+            // Brand gradient (same blues as the app logo).
+            gradient: const LinearGradient(
+              colors: [Color(0xFF2F6BFF), Color(0xFF1631A8)],
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
             ),
@@ -487,48 +485,70 @@ class _QuickActions extends StatelessWidget {
       (Icons.handshake_outlined, 'Deals', () => context.push('/deals')),
       (Icons.leaderboard_outlined, 'Season', () => context.push('/season')),
       (Icons.compare_arrows, 'Compare', () => context.push('/compare')),
-      (Icons.star_outline, 'Watchlists', () => context.go('/watchlist')),
     ];
     return Padding(
       padding: const EdgeInsets.fromLTRB(8, 10, 8, 0),
       child: LayoutBuilder(
         builder: (context, box) {
-          final w = box.maxWidth / 4;
-          return Wrap(
-            children: [
-              for (final (icon, label, onTap) in actions)
-                SizedBox(
-                  width: w,
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(12),
-                    onTap: onTap,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 8),
-                      child: Column(
-                        children: [
-                          Container(
-                            width: 46,
-                            height: 46,
-                            decoration: BoxDecoration(
-                              color: scheme.primaryContainer.withValues(
-                                alpha: 0.6,
+          final w =
+              box.maxWidth /
+              4.6; // a part of the 5th shows: there's more to scroll
+          // One compact, horizontally scrolling row, so today's results stay
+          // near the top of the screen.
+          return SizedBox(
+            height: 86,
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: Row(
+                children: [
+                  for (final (icon, label, onTap) in actions)
+                    SizedBox(
+                      width: w,
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(14),
+                        onTap: onTap,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 6),
+                          child: Column(
+                            children: [
+                              Container(
+                                width: 46,
+                                height: 46,
+                                decoration: BoxDecoration(
+                                  gradient: LinearGradient(
+                                    colors: [
+                                      scheme.primaryContainer,
+                                      scheme.primaryContainer.withValues(
+                                        alpha: 0.55,
+                                      ),
+                                    ],
+                                    begin: Alignment.topLeft,
+                                    end: Alignment.bottomRight,
+                                  ),
+                                  borderRadius: BorderRadius.circular(15),
+                                ),
+                                child: Icon(
+                                  icon,
+                                  color: scheme.primary,
+                                  size: 22,
+                                ),
                               ),
-                              borderRadius: BorderRadius.circular(14),
-                            ),
-                            child: Icon(icon, color: scheme.onPrimaryContainer),
+                              const SizedBox(height: 6),
+                              Text(
+                                label,
+                                style: Theme.of(context).textTheme.labelSmall
+                                    ?.copyWith(fontWeight: FontWeight.w600),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ],
                           ),
-                          const SizedBox(height: 6),
-                          Text(
-                            label,
-                            style: const TextStyle(fontSize: 12),
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ],
+                        ),
                       ),
                     ),
-                  ),
-                ),
-            ],
+                ],
+              ),
+            ),
           );
         },
       ),
