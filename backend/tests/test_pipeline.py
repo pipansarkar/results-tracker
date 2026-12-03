@@ -1000,6 +1000,7 @@ def test_cyclical_businesses_are_not_picked():
     assert pk.is_cyclical("Textiles", "Textiles and apparel")
     assert pk.is_cyclical("Chemicals", "Chlor-Alkali")
     assert pk.is_cyclical("Fast Moving Consumer Goods", "Agricultural Products")
+    assert pk.is_cyclical("Services", "Offshore Support Services")
     assert not pk.is_cyclical("Chemicals", "Agro-Chemicals")
     assert not pk.is_cyclical("Chemicals", "Specialty Chemicals")
     assert not pk.is_cyclical("Textiles", "Innerwear brand")

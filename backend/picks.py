@@ -30,7 +30,7 @@ MIN_W, MAX_W = 3, 45
 N_PICKS = 20
 ML_SHARE = 0.5  # once the ML model passes its test, half of the score
 # Bump when the picking rules change: the current month's list is then remade.
-RULES = "2026-12-02 v7 agri products out"
+RULES = "2026-12-03 v8 offshore out"
 LESSON_DAYS = 180
 PART_LABELS = {"growth": "growth", "compound": "compounding", "smart": "smart-money buying",
                "undiscovered": "under-discovered", "price": "price strength", "mgmt": "management",
@@ -67,7 +67,7 @@ CYCLICAL_SECTORS = ("Metals & Mining", "Oil Gas & Consumable Fuels", "Constructi
 CYCLICAL_WORDS = (
     # metals, mining, energy
     "steel", "iron", "metal", "alumin", "copper", "zinc", "mining", "coal", "crude", "refin", "petrochem",
-    "oil and gas", "oil & gas", "lng", "graphite electrode",
+    "oil and gas", "oil & gas", "lng", "graphite electrode", "offshore", "oilfield", "drilling",
     # cement, building commodities, real estate
     "cement", "real estate", "realty",
     # agri commodities
