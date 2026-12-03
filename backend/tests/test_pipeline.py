@@ -1255,3 +1255,36 @@ def test_entry_zone_conviction_and_thesis_facts():
     f = th.facts({"sec": "Auto", "mc": 2000, "rgt": 25, "pgt": 30, "rfl": "receivables"},
                  {"callNumbers": {"positives": ["New plant"], "concerns": ["Input costs"]}})
     assert "New plant" in f and "Input costs" in f and "receivables" in f
+
+
+def test_guidance_multiples_are_not_percentages():
+    import guidance as gd
+    sjs = {"metric": "revenue_growth_yoy", "low": 1.2, "high": 1.5, "targetPeriod": "FY27",
+           "statement": "Revenue growth outlook recalibrated to 1.2x-1.5x of the growth of the industry."}
+    assert gd.is_multiple(sjs) and gd.format_target(sjs) == "1.2–1.5x"
+    assert gd._mid(sjs) is None                      # not "1.35% guided growth"
+    assert gd.evaluate(sjs, [])[0] == "pending"      # can't be checked against reported growth
+    pct = {"metric": "ebitda_margin", "low": 29, "high": 30, "statement": "EBITDA margin 29%-30%"}
+    assert not gd.is_multiple(pct) and gd.format_target(pct) == "29–30%"
+    assert gd.credibility([{**sjs, "status": "met"}, {**pct, "status": "missed"}])["score"] == 0
+    assert gd.is_multiple({"low": 2, "statement": "grow 2 times in 3 years"})
+    assert not gd.is_multiple({"low": 15, "high": 18, "statement": "15-18% growth, 2x capacity"})
+
+
+def test_guidance_repair_fixes_saved_multiples_for_every_company(tmp_path):
+    import run
+    from store import LocalStore
+    st = LocalStore(tmp_path)
+    st.set("companies/SJS", {"callInfo": {"gRev": 1.35}})
+    st.set("companies/SJS/guidance/a", {"metric": "revenue_growth_yoy", "low": 1.2, "high": 1.5,
+                                        "targetPeriod": "FY27", "target": "1.2–1.5%", "status": "met",
+                                        "statement": "Outperform industry * 1.2x-1.5x"})
+    st.set("companies/SJS/guidance/b", {"metric": "ebitda_margin", "low": 29, "high": 30, "target": "29–30%",
+                                        "statement": "EBITDA margin 29%-30%", "status": "pending"})
+    p = run.Pipeline(st, None, None, {"SJS": {"name": "SJS"}, "OTHER": {"name": "Other"}}, 1)
+    p.process_guidance_repair()
+    a, b = st.get("companies/SJS/guidance/a"), st.get("companies/SJS/guidance/b")
+    assert a["unit"] == "x" and a["target"] == "1.2–1.5x" and a["status"] == "pending"
+    assert b["target"] == "29–30%"                       # real percentages untouched
+    assert (st.get("companies/SJS").get("callInfo") or {}).get("gRev") is None   # no fake 1.35% guided growth
+    assert p.state["gRepair"]["finished"]

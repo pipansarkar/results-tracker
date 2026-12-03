@@ -628,18 +628,55 @@ class GuidanceItem {
     this.actual,
   });
 
-  factory GuidanceItem.fromMap(Map<String, dynamic> m) => GuidanceItem(
-    statement: m['statement'] as String? ?? '',
-    metric: m['metric'] as String? ?? '',
-    target: m['target']?.toString() ?? '',
-    targetPeriod: m['targetPeriod'] as String? ?? '',
-    madeIn: m['madeIn'] as String? ?? '',
-    status: GuidanceStatus.values.firstWhere(
+  factory GuidanceItem.fromMap(Map<String, dynamic> m) {
+    final statement = m['statement'] as String? ?? '';
+    var target = m['target']?.toString() ?? '';
+    // "1.2x-1.5x of industry growth" is a multiple, not a percentage (older
+    // items were saved as "1.2–1.5%" and checked as if it were growth %).
+    final multiple = isMultipleGuidance(
+      m['unit'] as String?,
+      statement,
+      _d(m['low']),
+      _d(m['high']),
+    );
+    if (multiple && target.endsWith('%')) {
+      target = '${target.substring(0, target.length - 1)}x';
+    }
+    final status = GuidanceStatus.values.firstWhere(
       (s) => s.name == m['status'],
       orElse: () => GuidanceStatus.pending,
-    ),
-    actual: m['actual']?.toString(),
-  );
+    );
+    return GuidanceItem(
+      statement: statement,
+      metric: m['metric'] as String? ?? '',
+      target: target,
+      targetPeriod: m['targetPeriod'] as String? ?? '',
+      madeIn: m['madeIn'] as String? ?? '',
+      status: multiple ? GuidanceStatus.pending : status,
+      actual: multiple ? null : m['actual']?.toString(),
+    );
+  }
+}
+
+final _multipleRe = RegExp(
+  r'\d+(?:\.\d+)?\s*(?:x|×|times)(?![a-z])',
+  caseSensitive: false,
+);
+
+/// Guidance stated as a multiple ("1.5x the industry", "2 times") rather than
+/// a percentage. Mirrors backend/guidance.py is_multiple().
+bool isMultipleGuidance(
+  String? unit,
+  String statement,
+  double? low,
+  double? high,
+) {
+  if (unit == 'x') return true;
+  if (unit == '%' || unit == 'Cr') return false;
+  final vals = [low, high].whereType<double>();
+  return vals.isNotEmpty &&
+      vals.reduce((a, b) => a > b ? a : b) <= 10 &&
+      _multipleRe.hasMatch(statement);
 }
 
 enum EventType { results, concall, investorMeet, corpAction }

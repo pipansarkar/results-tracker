@@ -287,6 +287,7 @@ _GUIDANCE_ITEMS = {"type": "ARRAY", "items": {
         "low": {"type": "NUMBER", "nullable": True},
         "high": {"type": "NUMBER", "nullable": True},
         "targetPeriod": {"type": "STRING"},
+        "unit": {"type": "STRING", "nullable": True, "enum": ["%", "x", "Cr"]},
     },
     "required": ["statement", "metric", "targetPeriod"],
 }}
@@ -350,7 +351,8 @@ summary:
   vague, defensive or cutting guidance); demand (strong / stable / weak);
   marginOutlook (expanding / stable / contracting); guidedGrowthNextYearPct and
   guidedGrowthMultiYearPct (revenue growth % a year management guided, null if
-  not stated); positives and concerns (up to 3 short points each, facts from
+  not stated; a multiple like "1.5x the industry's growth" is NOT a %: leave
+  these null unless an actual % is also given); positives and concerns (up to 3 short points each, facts from
   the call); qaDirectness (0-100: how directly management answered analysts'
   questions with specifics; low if answers were evasive, vague, deflected or
   promised to "come back later").
@@ -373,6 +375,10 @@ guidanceItems: only quantitative guidance checkable against reported results.
 targetPeriod is a quarter like "Q3FY27" or fiscal year like "FY27" (Indian FY
 ends March). low/high in % for growth/margin metrics or ₹ crore for revenue.
 "about 15%" -> low=15, high=15. "15-18%" -> 15, 18. "at least 20%" -> 20, null.
+unit: "%" for percentages, "Cr" for rupee amounts, "x" for multiples. A multiple
+such as "grow 1.2x-1.5x the industry" or "2 times" is NEVER a percentage: give
+low=1.2, high=1.5, unit "x", metric "other" (it can't be checked against
+reported growth on its own).
 
 Transcript:
 ---

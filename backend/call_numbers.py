@@ -31,8 +31,9 @@ in numbers. Use only what the notes say; leave a field null when not stated.
   sounds about growth; 50 neutral; lower if vague, defensive or cutting
   guidance); demand strong/stable/weak; marginOutlook expanding/stable/
   contracting; guidedGrowthNextYearPct and guidedGrowthMultiYearPct (revenue
-  growth % a year guided, null if not stated); positives and concerns (up to 3
-  short points each, facts only).
+  growth % a year guided, null if not stated; "1.5x industry growth" is a
+  multiple, not a %: leave null unless a % is given); positives and concerns
+  (up to 3 short points each, facts only).
 - qaDirectness 0-100: how directly management answered the analysts' questions
   (QA lines) with specifics; low if evasive, vague or deflecting.
 

@@ -75,16 +75,33 @@ def evaluate(item: Dict, quarters: List[Dict]) -> Tuple[str, Optional[float]]:
     metric = item.get("metric", "other")
     low, high = item.get("low"), item.get("high")
     target = low if low is not None else high
-    if metric not in TOLERANCE or target is None:
-        return "pending", None
+    if metric not in TOLERANCE or target is None or is_multiple(item):
+        return "pending", None  # multiples of industry growth can't be checked
     actual = actual_value(metric, item.get("targetPeriod", ""), quarters)
     if actual is None:
         return "pending", None
     return ("met" if actual >= target - TOLERANCE[metric] else "missed"), actual
 
 
+# "1.2x-1.5x of industry growth", "2 times", "1.5X": a multiple, not a %.
+_MULTIPLE = re.compile(r"\d+(?:\.\d+)?\s*(?:x|×|times)(?![a-z])", re.I)
+
+
+def is_multiple(item: Dict) -> bool:
+    """Guidance stated as a multiple (e.g. 1.5x the industry's growth). Such
+    items can't be read as a growth % or checked against reported growth."""
+    if item.get("unit") == "x":
+        return True
+    if item.get("unit") in ("%", "Cr"):
+        return False
+    vals = [v for v in (item.get("low"), item.get("high")) if v is not None]
+    return bool(vals) and max(vals) <= 10 and bool(_MULTIPLE.search(item.get("statement") or ""))
+
+
 def format_target(item: Dict) -> str:
     unit = " Cr" if item.get("metric") == "revenue" else "%"
+    if is_multiple(item):
+        unit = "x"
     low, high = item.get("low"), item.get("high")
     if low is not None and high is not None and low != high:
         return f"{low:g}–{high:g}{unit}"
@@ -95,6 +112,7 @@ def format_target(item: Dict) -> str:
 
 
 def credibility(items: List[Dict]) -> Dict[str, int]:
+    items = [i for i in items if not is_multiple(i)]  # older items mis-checked as %
     met = sum(1 for i in items if i.get("status") == "met")
     missed = sum(1 for i in items if i.get("status") == "missed")
     pending = sum(1 for i in items if i.get("status") == "pending")
@@ -107,6 +125,8 @@ _METRIC_LABEL = {"revenue_growth_yoy": "Revenue growth", "pat_growth_yoy": "Prof
 
 
 def _mid(item: Dict) -> Optional[float]:
+    if is_multiple(item):
+        return None  # "1.5x industry growth" is not a 1.5% growth guide
     lo, hi = item.get("low"), item.get("high")
     if lo is not None and hi is not None:
         return (lo + hi) / 2

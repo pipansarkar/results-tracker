@@ -363,6 +363,19 @@ void main() {
     expect(t.ltcg, 200000);
     expect(t.stcg, 1000);
     expect(t.estTax, closeTo(1000 * 0.2 + 75000 * 0.125, 0.01));
+    // Guidance multiples are shown as x, not %, and aren't marked met/missed.
+    final g = GuidanceItem.fromMap({
+      'statement': 'Revenue growth 1.2x-1.5x of the industry',
+      'metric': 'revenue_growth_yoy',
+      'target': '1.2–1.5%',
+      'low': 1.2,
+      'high': 1.5,
+      'status': 'met',
+    });
+    expect(g.target, '1.2–1.5x');
+    expect(g.status, GuidanceStatus.pending);
+    final pctG = GuidanceItem.fromMap({'statement': 'EBITDA margin 29-30%', 'target': '29–30%', 'low': 29, 'high': 30});
+    expect(pctG.target, '29–30%');
     // Thesis rules and trailing stop.
     const m = StockMetrics(
       symbol: 'X',

@@ -1797,7 +1797,12 @@ class Pipeline:
         if items is None:
             items = [x for _, x in self.store.list(f"companies/{sym}/guidance")]
         info = gd.call_info(calls, items)
-        self.store.set(f"companies/{sym}", {"callInfo": info}, merge=True)
+        # Merge-writes keep nested keys that are no longer produced (e.g. a
+        # wrong guided-growth value): write every known key, None if absent.
+        full = {k: None for k in ("date", "id", "type", "tone", "gDir", "gRev", "gPat", "gMgn", "cred",
+                                  "calls12", "promise", "toneTrend")}
+        full.update(info)
+        self.store.set(f"companies/{sym}", {"callInfo": full}, merge=True)
         if info.get("date") and self.state.setdefault("profiled", {}).get(sym) != info["date"]:
             q = self.state.setdefault("profileQueue", [])
             if sym not in q:
@@ -1851,6 +1856,42 @@ class Pipeline:
                     done += 1
             self.state["numbersQueue"] = queue
         log.info("concall numbers: %d companies done, %d queued", done, len(self.state.get("numbersQueue", [])))
+
+    def process_guidance_repair(self, per_day: int = 300) -> None:
+        """One-time fix across all companies: guidance stated as a multiple
+        ("1.2x-1.5x of industry growth") was stored and checked as a %.
+        Fix unit/target text, reset wrong met/missed, recompute callInfo."""
+        st = self.state.setdefault("gRepair", {"done": []})
+        if st.get("finished"):
+            return
+        day = self.today.isoformat()
+        if st.get("day") != day:
+            st.update(day=day, n=0)
+        done = set(st["done"])
+        todo = [s for s in sorted(self.universe) if s not in done]
+        fixed = 0
+        for sym in todo:
+            if st["n"] >= per_day:
+                break
+            st["n"] += 1
+            items = self.store.list(f"companies/{sym}/guidance")
+            changed = False
+            for gid, it in items:
+                if gd.is_multiple(it) and (it.get("unit") != "x" or it.get("status") in ("met", "missed")
+                                           or not (it.get("target") or "").endswith("x")):
+                    it.update(unit="x", target=gd.format_target({**it, "unit": "x"}))
+                    if it.get("status") in ("met", "missed"):
+                        it["status"], it["actual"] = "pending", None
+                    self.store.set(f"companies/{sym}/guidance/{gid}", it)
+                    changed = True
+                    fixed += 1
+            if changed:
+                self._update_call_info(sym, [it for _, it in items])
+            done.add(sym)
+        st["done"] = sorted(done)
+        if len(done) >= len(self.universe):
+            st["finished"] = True
+        log.info("guidance repair: %d items fixed today, %d/%d companies checked", fixed, len(done), len(self.universe))
 
     def process_theses(self, minutes: float = 3) -> None:
         """AI bull / bear / watch for the top Multibagger candidates."""
@@ -2333,6 +2374,8 @@ class Pipeline:
                 result["guidanceItems"] = []
             for g in result.get("guidanceItems", []):
                 g.update(madeIn=period, callId=cid, target=gd.format_target(g))
+                if gd.is_multiple(g):
+                    g["unit"] = "x"
             guidance_all = self.store.list(f"companies/{sym}/guidance")
             prev_id = (prev or {}).get("id") or (prev or {}).get("period")
             prev_guidance = [x for _, x in guidance_all
@@ -2578,6 +2621,12 @@ def main() -> None:
                 pipe.process_call_numbers(min(float(os.environ.get("NUMBERS_MINUTES", "2")), left() - 18))
             except Exception as e:
                 log.warning("concall numbers failed: %s", e)
+            pipe.save_state()
+        if not symbols and pipe.budget_ok("guidance repair", read_limit=READ_SOFT - 6000):
+            try:  # one-time: multiples like "1.5x industry growth" were stored as %
+                pipe.process_guidance_repair()
+            except Exception as e:
+                log.warning("guidance repair failed: %s", e)
             pipe.save_state()
         if not symbols and pipe.budget_ok("theses"):
             try:  # bull / bear / watch for the top Multibagger candidates
