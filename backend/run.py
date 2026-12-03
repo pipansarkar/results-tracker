@@ -96,6 +96,9 @@ QA_VERSION = 1
 # the soft limits so live results, deals and alerts always have room.
 WRITE_SOFT = int(os.environ.get("WRITE_SOFT", "12000"))
 READ_SOFT = int(os.environ.get("READ_SOFT", "35000"))   # bump to regenerate all summaries in a new format
+# Hard stop: the app's users share the 50,000 free reads a day, so the pipeline
+# never goes past this; the rest is kept for people using the app.
+READ_HARD = int(os.environ.get("READ_HARD", "42000"))
 ENRICH_VERSION = 3    # bump to re-run per-company enrichment (calls, docs, dividends)
 SUMMARY_MINUTES = float(os.environ.get("SUMMARY_MINUTES", "12"))
 
@@ -147,6 +150,7 @@ class Pipeline:
         self.store = store
         self.read_by_step: Dict[str, int] = {}
         _profile_reads(store, self.read_by_step)
+        self._guard_reads()
         self.nse = nse
         self.notify = notifier
         self.universe = universe
@@ -205,6 +209,24 @@ class Pipeline:
         """(reads, writes) used today so far, including this run."""
         u = self._usage()
         return u["reads"] + self.store.reads - self._base[0], u["writes"] + self.store.writes - self._base[1]
+
+    def _guard_reads(self) -> None:
+        """Stop the run (cleanly, progress saved) once the day's reads reach
+        READ_HARD, so the app's users always have reads left."""
+        get, lst = self.store.get, self.store.list
+
+        def check():
+            if getattr(self, "_base", None) is not None and self.used()[0] >= READ_HARD:
+                raise ReadCap(f"{READ_HARD} reads used today; stopping to keep reads for the app")
+
+        def g(*a, **k):
+            check()
+            return get(*a, **k)
+
+        def l(*a, **k):
+            check()
+            return lst(*a, **k)
+        self.store.get, self.store.list = g, l
 
     def budget_ok(self, what: str, write_limit: int = WRITE_SOFT, read_limit: int = READ_SOFT) -> bool:
         """False once today's usage passes the soft limit: catch-up work
@@ -2330,9 +2352,21 @@ def main() -> None:
     logging.getLogger("pypdf").setLevel(logging.ERROR)  # font-encoding noise
     store: Store = LocalStore(args.out) if args.dry_run else FirestoreStore()
     nse = NseClient()
-    universe = load_universe(store)
-    symbols = [s.strip().upper() for s in args.symbols.split(",")] if args.symbols else None
-    pipe = Pipeline(store, nse, Notifier(dry_run=args.dry_run), universe, args.max_summaries)
+    try:
+        universe = load_universe(store)
+        symbols = [s.strip().upper() for s in args.symbols.split(",")] if args.symbols else None
+        pipe = Pipeline(store, nse, Notifier(dry_run=args.dry_run), universe, args.max_summaries)
+    except Exception as e:
+        if _quota_error(e):  # free daily quota used up: wait quietly for the reset
+            log.warning("Firestore free quota is used up; this run waits for the daily reset "
+                        "(about 13:30 IST). (%s)", str(e)[:100])
+            return
+        raise
+    reads_used, _ = pipe.used()
+    if reads_used >= READ_HARD and not args.dry_run:
+        log.warning("%d reads used today (limit kept at %d so the app keeps working); "
+                    "skipping this run until the daily reset", reads_used, READ_HARD)
+        return
 
     if args.morning:
         try:
@@ -2476,6 +2510,9 @@ def main() -> None:
             now = now_ist()
             if (now.hour, now.minute) >= (7, 50):
                 pipe.morning_alerts()  # once a day: concalls / results today
+    except ReadCap as e:
+        log.warning("stopping this run: %s (resumes after the daily reset)", e)
+        return
     except Exception as e:
         if _quota_error(e):
             quota_hit = True
@@ -2511,6 +2548,10 @@ def _step(name, fn, *a, **k):
         if _quota_error(e):
             raise
         log.warning("%s skipped this run (NSE error, retried next run): %s", name, str(e)[:160])
+
+
+class ReadCap(Exception):
+    """The pipeline's own daily read cap (READ_HARD) was reached."""
 
 
 def _profile_reads(store, counts: Dict[str, int]) -> None:

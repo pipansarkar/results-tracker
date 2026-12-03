@@ -1087,3 +1087,15 @@ def test_picker_backtest_uses_only_past_data_and_counts_multibaggers():
     assert "S0" not in b["picks"]        # steel: cyclical, excluded
     assert b["x2"] == 20 and b["avg"] == 200.0 and b["bench"] < b["avg"]
     assert b["baseX2"] == 50.0
+
+
+def test_pipeline_stops_reading_at_its_daily_cap(tmp_path):
+    """The app's users share the free 50k reads: the pipeline stops at READ_HARD."""
+    import pytest
+    import run
+    from store import LocalStore
+    p = run.Pipeline(LocalStore(tmp_path), None, None, {"A": {"name": "A"}}, 1)
+    p.store.get("companies/A")  # fine below the cap
+    p.state["quota"] = {"day": p.quota_day(), "reads": run.READ_HARD, "writes": 0}
+    with pytest.raises(run.ReadCap):
+        p.store.get("companies/A")
