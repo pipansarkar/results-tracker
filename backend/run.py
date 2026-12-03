@@ -1497,6 +1497,37 @@ class Pipeline:
         ml.add_cross_section(rows, sector_of)
         return ml.predict(cache["model"], rows)
 
+    _HS_RANK = {"strong": 0, "improving": 0, "steady": 1, "weakening": 2, "redflag": 3, "broken": 4}
+    _HS_LABEL = {"strong": "Strong", "improving": "Improving", "steady": "Steady", "weakening": "Weakening",
+                 "redflag": "Red flag", "broken": "Thesis broken"}
+
+    def _signal_alerts(self, rows: List[Dict], cap: int = 150) -> None:
+        """Push to holders/watchers (stock topics) when a stock's status changes
+        meaningfully: to weakening / red flag / thesis broken, or back to
+        improving / strong. The first run only records a baseline."""
+        prev = self.state.get("hsPrev")
+        now = {r["s"]: r["hs"] for r in rows if r.get("hs")}
+        self.state["hsPrev"] = now
+        if not prev or self.notify is None:
+            return
+        sent = 0
+        for r in rows:
+            old, new = prev.get(r["s"]), r.get("hs")
+            if not old or not new or old == new:
+                continue
+            ro, rn = self._HS_RANK.get(old, 1), self._HS_RANK.get(new, 1)
+            if not ((rn >= 2 and rn > ro) or (rn == 0 and ro >= 2)):
+                continue
+            name = (self.universe.get(r["s"]) or {}).get("name", r["s"])
+            reason = (r.get("hsw") or [""])[0]
+            self.notify.send(r["s"], f"{name}: now {self._HS_LABEL.get(new, new)}",
+                             reason or f"Was {self._HS_LABEL.get(old, old)}", {"type": "signal"})
+            sent += 1
+            if sent >= cap:
+                break
+        if sent:
+            log.info("signal alerts: %d stocks changed status", sent)
+
     def _growth_score_change(self, rows: List[Dict]) -> None:
         """gsd = Growth Score now minus about a month ago (weekly snapshots kept ~100 days)."""
         snaps = self.state.setdefault("gsHist", {})
@@ -1612,7 +1643,7 @@ class Pipeline:
                     pass
             rows.append({"s": sym, **m})
             nums = doc.get("callNumbers") or {}
-            if (ci or {}).get("date") and (not nums or nums.get("needsAi") or nums.get("v", 1) < 2
+            if (ci or {}).get("date") and (not nums or nums.get("needsAi") or nums.get("v", 1) < 3
                                            or (nums.get("date") or "") < ci["date"][:10]):
                 numbers_queue.append(sym)
                 if ci.get("id"):
@@ -1658,7 +1689,15 @@ class Pipeline:
             secs = sx.compute(rows, sector_of)
             self.store.set("meta/sectors", {"date": t, "items": secs})
             by_sec = {x["name"]: x for x in secs}
-            weights = self.state.get("mbWeights") or pk.WEIGHTS
+            mood = sx.market_mood(rows, secs)
+            if mood:
+                hist = self.state.setdefault("moodHist", {})
+                hist[t] = mood["mood"]
+                for d in sorted(hist)[:-60]:
+                    del hist[d]
+                self.store.set("meta/market", {"date": t, **mood,
+                                               "history": [[d, hist[d]] for d in sorted(hist)]})
+            weights = pk.regime_weights(self.state.get("mbWeights") or pk.WEIGHTS, (mood or {}).get("regime"))
             for r in rows:
                 sec = by_sec.get(sector_of.get(r["s"]) or "")
                 if sec:
@@ -1673,6 +1712,12 @@ class Pipeline:
                     r["mbr"] = r["mb"]
                     r["mb"] = round(pk.ML_SHARE * r["ml"] + (1 - pk.ML_SHARE) * r["mb"])
                 r.update(pk.health(r))
+            self._signal_alerts(rows)
+            try:  # well-known investors' bulk/block deals, last 2 years
+                since = (self.today - timedelta(days=730)).isoformat()
+                self.store.set("meta/superstars", {"date": t, "investors": fl.superstars(flows_, since)})
+            except Exception as e:
+                log.warning("superstars failed: %s", e)
             if hist is not None:
                 self.process_picks(rows, hist)
         except Exception as e:

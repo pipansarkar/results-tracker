@@ -97,3 +97,32 @@ def reasons(st: Dict) -> List[str]:
     if st.get("buying") is not None and st["buying"] >= 15:
         out.append(f"{st['buying']:.0f}% of companies saw promoter / fund buying")
     return out
+
+
+def market_mood(rows: List[Dict], sectors_: List[Dict]) -> Dict:
+    """Market mood 0-100 (Extreme fear .. Extreme greed) from breadth and trend
+    across all tracked stocks, plus the regime the picker uses: 'down' when
+    most stocks are below their 200-day average and the median 6-month return
+    is negative (momentum then tends to crash, so quality gets more weight)."""
+    def share(key, cond):
+        have = [r for r in rows if r.get(key) is not None]
+        return sum(1 for r in have if cond(r[key])) / len(have) * 100 if len(have) >= 50 else None
+    st = {
+        "above200": share("a200", lambda v: v == 1),
+        "above50": share("a50", lambda v: v == 1),
+        "nearHigh": share("hi52", lambda v: v >= -5),
+        "advancing": share("d1", lambda v: v > 0),
+        "m1": _med(rows, "m1"), "m6": _med(rows, "m6"),
+        "tailwinds": sum(1 for s in sectors_ if s["label"] == "Tailwind"),
+        "headwinds": sum(1 for s in sectors_ if s["label"] == "Headwind"),
+    }
+    parts = [_band(st["above200"], 20, 80), _band(st["above50"], 20, 80), _band(st["nearHigh"], 3, 25),
+             _band(st["m1"], -6, 6), _band(st["advancing"], 25, 75)]
+    mood = _avg(parts)
+    if mood is None:
+        return {}
+    label = ("Extreme fear" if mood < 25 else "Fear" if mood < 45 else "Neutral" if mood < 55
+             else "Greed" if mood < 75 else "Extreme greed")
+    down = (st["above200"] is not None and st["above200"] < 40 and (st["m6"] or 0) < 0)
+    return {"mood": mood, "label": label, "regime": "down" if down else "up",
+            **{k: (round(v, 1) if isinstance(v, float) else v) for k, v in st.items() if v is not None}}

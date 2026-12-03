@@ -788,7 +788,7 @@ def test_concall_numbers_and_visibility():
     call = {"id": "Q2FY27", "date": "2026-11-10", "period": "Q2FY27", "summary": {
         "orderBook": {"valueCr": 3000, "asOf": "Sep 2026"},
         "growthPlan": {"capexCr": 500, "capacityAddPct": 60, "revenueTargetCr": 2000,
-                       "revenueTargetFY": "FY29", "confidence": 80, "demand": "strong"}}}
+                       "revenueTargetFY": "FY29", "confidence": 80, "demand": "strong", "qaDirectness": 70}}}
     nums = cn.from_call(call)
     assert nums["orderBookCr"] == 3000 and "needsAi" not in nums
     assert cn.from_call({"summary": {"capex": ["x"]}})["needsAi"] is True  # older summary
@@ -1190,3 +1190,51 @@ def test_management_outlook_drives_the_score_and_can_veto_a_pick():
     assert pk.score({**base, "conf": 25}) == {}                # very low confidence
     assert pk.score({**base, "dem": -1, "mgo": -1}) == {}      # weak demand + shrinking margins
     assert pk.score({**base, **m})["mb"] > 0
+
+
+def test_qa_directness_and_talk_vs_delivery():
+    import growth
+    import picks as pk
+    assert growth.management({"qaDirectness": 20})["qad"] == 20
+    base = {"conf": 85, "dem": 1, "gd": 1, "tn": 1, "qad": 80}
+    delivers = pk.management_part({**base, "cr": 85})
+    overpromises = pk.management_part({**base, "cr": 30, "qad": 25})
+    assert delivers > overpromises + 20
+    assert pk.talk_vs_delivery({"conf": 90, "cr": 40}) == 0
+    assert "often misses" in " ".join(pk.health({"gs": 70, "conf": 90, "cr": 40})["hsw"])
+
+
+def test_market_mood_and_down_regime_weights():
+    import picks as pk
+    import sectors as sx
+    bull = [{"s": f"S{i}", "a200": 1, "a50": 1, "hi52": -2, "m1": 4, "m6": 15, "d1": 0.8} for i in range(60)]
+    bear = [{"s": f"S{i}", "a200": 0, "a50": 0, "hi52": -35, "m1": -6, "m6": -18, "d1": -1.2} for i in range(60)]
+    up, down = sx.market_mood(bull, []), sx.market_mood(bear, [])
+    assert up["label"] in ("Greed", "Extreme greed") and up["regime"] == "up"
+    assert down["label"] in ("Fear", "Extreme fear") and down["regime"] == "down"
+    w = pk.regime_weights(pk.WEIGHTS, "down")
+    assert w["price"] == pk.WEIGHTS["price"] * 0.5 and w["compound"] == pk.WEIGHTS["compound"] * 1.5
+    assert pk.regime_weights(pk.WEIGHTS, "up") == pk.WEIGHTS
+
+
+def test_signal_change_alerts_and_superstars(tmp_path):
+    import flows as fl
+    import run
+    from store import LocalStore
+
+    class N:
+        sent = []
+
+        def send(self, sym, title, body, data=None):
+            self.sent.append((sym, title))
+    n = N()
+    p = run.Pipeline(LocalStore(tmp_path), None, n, {"A": {"name": "Alpha"}, "B": {"name": "Beta"}}, 1)
+    p._signal_alerts([{"s": "A", "hs": "strong"}, {"s": "B", "hs": "steady"}])   # baseline: silent
+    assert n.sent == []
+    p._signal_alerts([{"s": "A", "hs": "weakening", "hsw": ["Growth Score down 12"]},
+                      {"s": "B", "hs": "improving"}])
+    assert n.sent == [("A", "Alpha: now Weakening")]   # steady -> improving isn't a recovery from trouble
+    f = fl.Flows([{"s": "X", "d": "2026-06-01", "k": "bulk", "w": "ASHISH KACHOLIA", "b": 1, "v": 5.0},
+                  {"s": "Y", "d": "2026-07-01", "k": "block", "w": "MUKUL MAHAVIR AGRAWAL", "b": -1, "v": 2.0}])
+    st = {x["name"]: x for x in fl.superstars(f, "2025-01-01")}
+    assert st["Ashish Kacholia"]["buys"][0]["s"] == "X" and st["Mukul Agrawal"]["sells"][0]["s"] == "Y"

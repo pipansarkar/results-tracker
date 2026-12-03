@@ -193,3 +193,48 @@ class Flows:
         if stars:
             out["nstar"] = len(stars)
         return {k: v for k, v in out.items() if v}
+
+
+# Canonical names for the well-known investors (several spellings in filings).
+STAR_NAMES = {
+    "ASHISH KACHOLIA": "Ashish Kacholia", "VIJAY KEDIA": "Vijay Kedia", "KEDIA SECURITIES": "Vijay Kedia",
+    "MUKUL MAHAVIR AGRAWAL": "Mukul Agrawal", "MUKUL AGRAWAL": "Mukul Agrawal",
+    "DOLLY KHANNA": "Dolly Khanna", "RAJIV KHANNA": "Dolly Khanna", "PORINJU": "Porinju Veliyath",
+    "EQUITY INTELLIGENCE": "Porinju Veliyath", "SUNIL SINGHANIA": "Sunil Singhania", "ABAKKUS": "Sunil Singhania",
+    "RADHAKISHAN DAMANI": "Radhakishan Damani", "DERIVE TRADING": "Radhakishan Damani",
+    "ASHISH DHAWAN": "Ashish Dhawan", "MADHUSUDAN KELA": "Madhusudan Kela", "RAKESH JHUNJHUNWALA": "Jhunjhunwala family",
+    "REKHA JHUNJHUNWALA": "Jhunjhunwala family", "RARE ENTERPRISES": "Jhunjhunwala family", "NEMISH SHAH": "Nemish Shah",
+    "ENAM": "Nemish Shah", "SATPAL KHATTAR": "Satpal Khattar", "MOHNISH PABRAI": "Mohnish Pabrai",
+    "DALAL STREET INVESTMENT": "Mohnish Pabrai", "MANISH JAIN": "Manish Jain", "AKASH BHANSHALI": "Akash Bhanshali",
+}
+
+
+def star_name(who: str) -> Optional[str]:
+    w = (who or "").upper()
+    return next((v for k, v in STAR_NAMES.items() if k in w), None)
+
+
+def superstars(fl: "Flows", since: str) -> List[Dict]:
+    """Per well-known investor: stocks bought / sold through bulk and block
+    deals since `since` (net ₹ Cr, last date), most active first."""
+    per: Dict[str, Dict[str, Dict]] = {}
+    for sym, evs in fl.by.items():
+        for e in evs:
+            if e["k"] not in ("bulk", "block") or e["d"] < since:
+                continue
+            name = star_name(e.get("w", ""))
+            if not name:
+                continue
+            x = per.setdefault(name, {}).setdefault(sym, {"s": sym, "net": 0.0, "last": e["d"], "deals": 0})
+            x["net"] += e["b"] * e["v"]
+            x["deals"] += 1
+            x["last"] = max(x["last"], e["d"])
+    out = []
+    for name, stocks in per.items():
+        items = sorted(stocks.values(), key=lambda x: x["last"], reverse=True)
+        for x in items:
+            x["net"] = round(x["net"], 2)
+        out.append({"name": name, "buys": [x for x in items if x["net"] > 0][:25],
+                    "sells": [x for x in items if x["net"] < 0][:15],
+                    "deals": sum(x["deals"] for x in items), "last": items[0]["last"] if items else None})
+    return sorted(out, key=lambda x: (x["last"] or "", x["deals"]), reverse=True)

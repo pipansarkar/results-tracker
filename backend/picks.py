@@ -57,7 +57,18 @@ def management_part(r: Dict) -> Optional[int]:
         {1: 100, 0: 55, -1: 10}.get(g("mgo")),
         _band(g("cr"), 30, 90),          # met past guidance?
         _band(g("promise"), 30, 90),     # kept past promises?
+        _band(g("qad"), 30, 80),         # answered analysts directly?
+        talk_vs_delivery(r),             # confident words backed by results?
     ])
+
+
+def talk_vs_delivery(r: Dict) -> Optional[float]:
+    """100 when confidence is matched by a record of meeting guidance; falls
+    as confidence runs ahead of delivery (optimistic talk, weak results)."""
+    conf, cr = r.get("conf"), r.get("cr")
+    if conf is None or cr is None:
+        return None
+    return max(0.0, 100 - max(0.0, conf - cr) * 2)
 
 
 def management_negative(r: Dict) -> bool:
@@ -152,6 +163,16 @@ def eligible(r: Dict) -> bool:
             and g("mc") is not None and g("mc") <= 20000 and (g("liq") is None or g("liq") >= 0.3))
 
 
+def regime_weights(weights: Dict[str, float], regime: Optional[str]) -> Dict[str, float]:
+    """In a falling market momentum tends to crash: lean on quality instead."""
+    if regime != "down":
+        return weights
+    w = dict(weights)
+    w["price"] = w.get("price", 0) * 0.5
+    w["compound"] = w.get("compound", 0) * 1.5
+    return w
+
+
 def score(r: Dict, weights: Optional[Dict[str, float]] = None) -> Dict:
     """{'mb': 0-100, 'mbx': [parts in PARTS order]} for eligible stocks, else {}."""
     if not eligible(r):
@@ -192,6 +213,10 @@ def health(r: Dict) -> Dict:
         why.append("Red flags: " + g("rfl").replace(",", ", ").replace("_", " "))
     if management_negative(r):
         why.append("Management sounded negative in the latest call")
+    elif g("conf") is not None and g("cr") is not None and g("conf") - g("cr") >= 30:
+        why.append("Confident talk, but often misses its guidance")
+    elif g("qad") is not None and g("qad") < 35:
+        why.append("Evasive answers to analysts")
     elif (g("conf") or 0) >= 75 and (g("gd") or 0) >= 0:
         why.append("Management confident in the latest call")
     if g("cyc"):

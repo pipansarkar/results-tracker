@@ -209,6 +209,7 @@ GROWTH_PLAN = {
         "guidedGrowthMultiYearPct": {"type": "NUMBER", "nullable": True},
         "positives": {"type": "ARRAY", "items": {"type": "STRING"}},
         "concerns": {"type": "ARRAY", "items": {"type": "STRING"}},
+        "qaDirectness": {"type": "INTEGER", "nullable": True},
     },
 }
 
@@ -350,7 +351,9 @@ summary:
   marginOutlook (expanding / stable / contracting); guidedGrowthNextYearPct and
   guidedGrowthMultiYearPct (revenue growth % a year management guided, null if
   not stated); positives and concerns (up to 3 short points each, facts from
-  the call).
+  the call); qaDirectness (0-100: how directly management answered analysts'
+  questions with specifics; low if answers were evasive, vague, deflected or
+  promised to "come back later").
 - promises: concrete commitments with timelines (capacity, plants, launches,
   capex, debt reduction, deliveries). status vs the PREVIOUS CALL if given:
   new, on_track, delayed (with note on the new timeline), completed, dropped

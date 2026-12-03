@@ -59,6 +59,8 @@ def management(numbers: Optional[Dict]) -> Dict:
         out["conf"] = max(0, min(100, int(numbers["confidence"])))
     out["dem"] = {"strong": 1, "stable": 0, "weak": -1}.get(numbers.get("demand"))
     out["mgo"] = {"expanding": 1, "stable": 0, "contracting": -1}.get(numbers.get("marginOutlook"))
+    if numbers.get("qaDirectness") is not None:
+        out["qad"] = max(0, min(100, int(numbers["qaDirectness"])))
     for src, key in (("guidedGrowthNextYearPct", "gny"), ("guidedGrowthMultiYearPct", "gmy")):
         if numbers.get(src) is not None:
             out[key] = _r(numbers[src], 1)
