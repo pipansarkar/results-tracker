@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import 'charts.dart';
+
 import '../../core/format.dart';
 import '../../core/theme.dart';
 import '../../data/providers.dart';
@@ -104,7 +106,11 @@ class GrowthTab extends ConsumerWidget {
                 ),
         ),
         _StatusCard(m, sector),
+        _EntryCard(m),
+        _ThesisCard(symbol),
         _OutlookCard(symbol, m),
+        _HistoryCard(symbol),
+        _PeersCard(symbol, sector),
         if (m.multibagger != null) _MbCard(m),
         _ChecksCard(m),
         if (m.mlOutlook != null) _MlCard(m),
@@ -1014,6 +1020,255 @@ class _OutlookCard extends ConsumerWidget {
                 child: Text('− $c', style: text.bodySmall),
               ),
           ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Plain words for entry zones and conviction levels (backend picks.py).
+const entryZoneText = {
+  'good': (
+    'Good entry zone',
+    'Near its 200-day trend and not expensive vs its sector',
+  ),
+  'fair': ('Fair', 'Reasonably priced; not a bargain, not stretched'),
+  'stretched': (
+    'Stretched: wait for a dip',
+    'Far above its trend or expensive vs its sector',
+  ),
+  'below': (
+    'Below trend: wait',
+    'Trading under its 200-day average; let it recover first',
+  ),
+};
+const convictionText = {
+  'high': 'High conviction',
+  'medium': 'Medium conviction',
+  'speculative': 'Speculative',
+};
+
+Color entryZoneColor(String z) => switch (z) {
+  'good' => gainColor,
+  'stretched' => const Color(0xFFF59E0B),
+  'below' => lossColor,
+  _ => const Color(0xFF64748B),
+};
+
+class _EntryCard extends StatelessWidget {
+  const _EntryCard(this.m);
+  final StockMetrics m;
+
+  @override
+  Widget build(BuildContext context) {
+    if (m.entryZone == null && m.conviction == null && m.picksMonths == null) {
+      return const SizedBox.shrink();
+    }
+    final text = Theme.of(context).textTheme;
+    final z = entryZoneText[m.entryZone];
+    return _Card(
+      title: 'Entry & conviction',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (z != null) ...[
+            Text(
+              z.$1,
+              style: text.titleSmall?.copyWith(
+                color: entryZoneColor(m.entryZone!),
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            Text(
+              '${z.$2}'
+              '${m.above200 != null ? ' · ${m.above200! >= 0 ? '+' : ''}${m.above200!.toStringAsFixed(0)}% vs 200-day average' : ''}'
+              '${m.pe != null && m.sectorPe != null ? ' · P/E ${m.pe!.toStringAsFixed(0)} vs sector ${m.sectorPe!.toStringAsFixed(0)}' : ''}',
+              style: text.bodySmall,
+            ),
+          ],
+          if (m.conviction != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              '${convictionText[m.conviction] ?? m.conviction}'
+              '${m.sizeHint != null ? ' · suggested size ${m.sizeHint} of a portfolio' : ''}',
+              style: text.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+            ),
+            Text(
+              'Based on how many score parts agree, trading liquidity, volatility and size. '
+              'Riskier stocks get smaller amounts.',
+              style: text.bodySmall,
+            ),
+          ],
+          if (m.picksMonths != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              'In the monthly Multibagger Picks ${m.picksMonths!.round()} time${m.picksMonths == 1 ? '' : 's'}'
+              '${m.picksSince != null ? ' since ${m.picksSince}' : ''}',
+              style: text.bodySmall,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _ThesisCard extends ConsumerWidget {
+  const _ThesisCard(this.symbol);
+  final String symbol;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final c = ref.watch(companyProvider(symbol)).value;
+    if (c == null || (c.bull == null && c.bear == null))
+      return const SizedBox.shrink();
+    final text = Theme.of(context).textTheme;
+    Widget part(String title, String? body, IconData icon, Color color) =>
+        body == null
+        ? const SizedBox.shrink()
+        : Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(icon, size: 18, color: color),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(title, style: text.labelLarge),
+                      Text(body, style: text.bodySmall),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          );
+    return _Card(
+      title: 'Bull case vs bear case',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          part('Bull case', c.bull, Icons.trending_up, gainColor),
+          part('Bear case', c.bear, Icons.trending_down, lossColor),
+          part(
+            'Watch next quarter',
+            c.watch,
+            Icons.visibility_outlined,
+            Theme.of(context).colorScheme.primary,
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Written by AI from the app\'s data; can be wrong.',
+            style: text.bodySmall,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _HistoryCard extends ConsumerWidget {
+  const _HistoryCard(this.symbol);
+  final String symbol;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final hist =
+        ref.watch(companyProvider(symbol)).value?.scoreHist ?? const [];
+    if (hist.length < 2) return const SizedBox.shrink();
+    return _Card(
+      title: 'Score history (weekly)',
+      child: ScoreHistoryChart(
+        points: [for (final h in hist) (h.$1, h.$2, h.$3)],
+      ),
+    );
+  }
+}
+
+/// This stock against its closest peers (same sector, nearest in size).
+class _PeersCard extends ConsumerWidget {
+  const _PeersCard(this.symbol, this.sector);
+  final String symbol, sector;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (sector.isEmpty) return const SizedBox.shrink();
+    final all = ref.watch(screenerProvider).value ?? const <StockMetrics>[];
+    final lite = {
+      for (final c
+          in ref.watch(companiesProvider).value ?? const <CompanyLite>[])
+        c.symbol: c,
+    };
+    final me = all.where((m) => m.symbol == symbol).firstOrNull;
+    if (me == null || me.marketCap == null) return const SizedBox.shrink();
+    final peers =
+        all
+            .where(
+              (m) =>
+                  m.symbol != symbol &&
+                  lite[m.symbol]?.sector == sector &&
+                  m.marketCap != null,
+            )
+            .toList()
+          ..sort(
+            (a, b) => (a.marketCap! - me.marketCap!).abs().compareTo(
+              (b.marketCap! - me.marketCap!).abs(),
+            ),
+          );
+    final rows = [me, ...peers.take(4)];
+    if (rows.length < 2) return const SizedBox.shrink();
+    final text = Theme.of(context).textTheme;
+    String f(double? v, [String suffix = '']) =>
+        v == null ? '—' : '${v.toStringAsFixed(0)}$suffix';
+    return _Card(
+      title: 'Peers',
+      child: Table(
+        columnWidths: const {0: FlexColumnWidth(1.6)},
+        defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+        children: [
+          TableRow(
+            children: [
+              for (final h in ['', 'Sales', 'Profit', 'ROCE', 'P/E', 'Score'])
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 4),
+                  child: Text(h, style: text.labelSmall),
+                ),
+            ],
+          ),
+          for (final m in rows)
+            TableRow(
+              decoration: m.symbol == symbol
+                  ? BoxDecoration(
+                      color: Theme.of(
+                        context,
+                      ).colorScheme.primaryContainer.withValues(alpha: 0.4),
+                    )
+                  : null,
+              children: [
+                InkWell(
+                  onTap: m.symbol == symbol
+                      ? null
+                      : () => context.push(
+                          '/company/${Uri.encodeComponent(m.symbol)}',
+                        ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: Text(
+                      m.symbol,
+                      style: text.bodySmall,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
+                Text(f(m.revGrowthTtm, '%'), style: text.bodySmall),
+                Text(f(m.profitGrowthTtm, '%'), style: text.bodySmall),
+                Text(f(m.roce ?? m.roe, '%'), style: text.bodySmall),
+                Text(f(m.pe), style: text.bodySmall),
+                Text(f(m.growthScore), style: text.bodySmall),
+              ],
+            ),
         ],
       ),
     );

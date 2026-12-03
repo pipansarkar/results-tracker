@@ -187,6 +187,16 @@ class SeedRepository implements Repository {
           ],
           concerns: ['[Sample] Raw material prices volatile'],
         ),
+        bull:
+            '[Sample] Capacity doubling and export orders support 20%+ growth.',
+        bear:
+            '[Sample] A raw-material spike could squeeze margins; valuation is above peers.',
+        watch: '[Sample] Utilisation of the new plant next quarter.',
+        scoreHist: const [
+          ('2026-10-01', 62, 58, 70, 1400),
+          ('2026-11-01', 68, 64, 74, 1500),
+          ('2026-12-01', 74, 70, 78, 1580),
+        ],
         dividends: [
           Dividend(
             today.subtract(const Duration(days: 60)),
@@ -804,6 +814,13 @@ class SeedRepository implements Repository {
             'Sector in a tailwind',
           ],
           growthScoreChange: 6,
+          entryZone: 'good',
+          conviction: 'high',
+          sizeHint: '5-7%',
+          above200: 9,
+          sectorPe: 28,
+          picksMonths: 3,
+          picksSince: '2026-09',
           multibaggerParts: bank ? const [] : const [75, 70, 60, 55, 60, 70],
           redFlagCount: bank ? 0 : 1,
           redFlagCodes: bank ? null : 'receivables',

@@ -144,7 +144,11 @@ void main() {
         .last;
     for (final f in [
       find.text('Status'),
+      find.text('Good entry zone'),
+      find.text('Bull case vs bear case'),
       find.text('Management confidence'),
+      find.text('Score history (weekly)'),
+      find.text('Peers'),
       find.text('Safety, compounding & smart money'),
       find.text('ML outlook (12 months)'),
       find.text('sales growth'),
@@ -355,6 +359,34 @@ void main() {
     expect(t.ltcg, 200000);
     expect(t.stcg, 1000);
     expect(t.estTax, closeTo(1000 * 0.2 + 75000 * 0.125, 0.01));
+    // Thesis rules and trailing stop.
+    const m = StockMetrics(
+      symbol: 'X',
+      price: 80,
+      revGrowthTtm: 12,
+      profitGrowthTtm: 30,
+      from52wHigh: -20,
+      volatility: 30,
+      redFlagCount: 0,
+    );
+    final h = Holding(
+      'X',
+      const [Lot(10, 50)],
+      rules: const [ThesisRule('sales', 20), ThesisRule('flags')],
+    );
+    expect(h.brokenRules(m).single, contains('sales growth 12%'));
+    expect(
+      trailingStop(m)!.round(),
+      78,
+    ); // high 100, minus 21.7% (2.5 months of 30% yearly swing)
+    final v = holdingVerdict(
+      m,
+      weightPct: 5,
+      sectorPct: 10,
+      brokenThesis: h.brokenRules(m),
+    );
+    expect(v.action, HoldingAction.review);
+    expect(v.reasons.first, startsWith('Your thesis broke'));
   });
 
   testWidgets('My holdings: add a stock, see its signal and sector mix', (

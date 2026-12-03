@@ -7,6 +7,7 @@ import '../../core/theme.dart';
 import '../../data/providers.dart';
 import '../../models/models.dart';
 import '../../widgets/common.dart';
+import '../company/growth_tab.dart' show entryZoneText, convictionText;
 
 /// Multibagger Picks: this month's top 20 by Multibagger Potential and a
 /// live track record of every month's list since it was published.
@@ -212,6 +213,11 @@ class _PickTile extends ConsumerWidget {
         'Incr. ROCE ${m!.incrementalRoce!.toStringAsFixed(0)}%',
       if ((m?.starBuyers ?? 0) > 0) 'Well-known investor bought',
       if ((m?.promoterBuying ?? 0) > 0) 'Promoter buying',
+      if (m?.entryZone != null) entryZoneText[m!.entryZone]?.$1 ?? '',
+      if (m?.conviction != null)
+        '${convictionText[m!.conviction] ?? ''}${m.sizeHint != null ? ' (${m.sizeHint})' : ''}',
+      if ((m?.picksMonths ?? 0) > 1)
+        'In picks ${m!.picksMonths!.round()} months',
     ];
     return ListTile(
       onTap: () => context.push('/company/${pick.symbol}'),

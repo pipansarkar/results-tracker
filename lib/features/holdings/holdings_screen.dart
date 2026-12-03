@@ -41,6 +41,7 @@ class HoldingsScreen extends ConsumerWidget {
       for (final r in rows)
         r.$1.symbol: holdingVerdict(
           r.$2,
+          brokenThesis: r.$1.brokenRules(r.$2),
           weightPct: total > 0 ? valueOf(r) / total * 100 : 0,
           sectorPct: total > 0
               ? (bySector[(r.$3?.sector ?? '').isEmpty
@@ -123,6 +124,7 @@ class HoldingsScreen extends ConsumerWidget {
                     ),
                   ]),
                 ),
+                _HealthCard(rows: rows, valueOf: valueOf, total: total),
                 _TaxCard(
                   taxView(holdings, {
                     for (final r in rows) r.$1.symbol: r.$2?.price,
@@ -142,6 +144,13 @@ class HoldingsScreen extends ConsumerWidget {
                     weightPct: total > 0 ? valueOf(r) / total * 100 : 0,
                     total: total,
                     verdict: verdicts[r.$1.symbol]!,
+                    swap: _swapIdea(
+                      ref,
+                      r.$1.symbol,
+                      r.$3?.sector,
+                      verdicts[r.$1.symbol]!.action,
+                      {for (final x in holdings) x.symbol},
+                    ),
                     onEdit: () => _edit(context, ref, r.$1),
                   ),
                 const Padding(
@@ -157,6 +166,39 @@ class HoldingsScreen extends ConsumerWidget {
               ],
             ),
     );
+  }
+
+  /// For a weak holding: the strongest pick-quality stock in the same sector
+  /// that you don't own.
+  static String? _swapIdea(
+    WidgetRef ref,
+    String symbol,
+    String? sector,
+    HoldingAction a,
+    Set<String> owned,
+  ) {
+    if (sector == null ||
+        sector.isEmpty ||
+        (a != HoldingAction.review && a != HoldingAction.exit))
+      return null;
+    final lite = {
+      for (final c
+          in ref.read(companiesProvider).value ?? const <CompanyLite>[])
+        c.symbol: c,
+    };
+    final best = (ref.read(screenerProvider).value ?? const <StockMetrics>[])
+        .where(
+          (m) =>
+              m.multibagger != null &&
+              !owned.contains(m.symbol) &&
+              lite[m.symbol]?.sector == sector,
+        )
+        .fold<StockMetrics?>(
+          null,
+          (b, m) => b == null || m.multibagger! > b.multibagger! ? m : b,
+        );
+    if (best == null) return null;
+    return '${lite[best.symbol]?.name ?? best.symbol} (Multibagger Potential ${best.multibagger!.round()})';
   }
 
   static int _order(HoldingAction a) => switch (a) {
@@ -300,6 +342,106 @@ class _Summary extends StatelessWidget {
                     ),
               ],
             ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Portfolio quality, risk, performance vs the market and dividend income.
+class _HealthCard extends ConsumerWidget {
+  const _HealthCard({
+    required this.rows,
+    required this.valueOf,
+    required this.total,
+  });
+  final List<(Holding, StockMetrics?, CompanyLite?)> rows;
+  final double Function((Holding, StockMetrics?, CompanyLite?)) valueOf;
+  final double total;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (total <= 0) return const SizedBox.shrink();
+    final text = Theme.of(context).textTheme;
+    double? weighted(double? Function(StockMetrics) f) {
+      var w = 0.0, sum = 0.0;
+      for (final r in rows) {
+        final v = r.$2 == null ? null : f(r.$2!);
+        if (v == null) continue;
+        w += valueOf(r);
+        sum += v * valueOf(r);
+      }
+      return w > 0 ? sum / w : null;
+    }
+
+    final gs = weighted((m) => m.growthScore);
+    final vol = weighted((m) => m.volatility);
+    final dd = weighted((m) => m.from52wHigh);
+    final m6 = weighted((m) => m.ret6m);
+    final mkt = ref.watch(marketMoodProvider).value?.m6;
+    final flagged = rows
+        .where(
+          (r) => (r.$2?.redFlagCount ?? 0) > 0 || (r.$2?.eventFlags ?? 0) > 0,
+        )
+        .length;
+    final income = rows.fold<double>(
+      0,
+      (a, r) => a + (r.$2?.dividendPerShare ?? 0) * r.$1.quantity,
+    );
+    final invested = rows.fold<double>(0, (a, r) => a + r.$1.invested);
+    Widget row(String a, String b, {Color? color}) => Padding(
+      padding: const EdgeInsets.only(top: 3),
+      child: Row(
+        children: [
+          Expanded(child: Text(a, style: text.bodySmall)),
+          Text(
+            b,
+            style: text.bodyMedium?.copyWith(
+              fontWeight: FontWeight.w600,
+              color: color,
+            ),
+          ),
+        ],
+      ),
+    );
+    return Card(
+      margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Portfolio health', style: text.titleMedium),
+            if (gs != null)
+              row(
+                'Average Growth Score (by value)',
+                '${gs.round()}/100',
+                color: gs >= 65 ? gainColor : (gs < 45 ? lossColor : null),
+              ),
+            row(
+              'Holdings with red flags',
+              '$flagged of ${rows.length}',
+              color: flagged > 0 ? lossColor : gainColor,
+            ),
+            if (vol != null)
+              row('Typical yearly swing (volatility)', '${vol.round()}%'),
+            if (dd != null)
+              row(
+                'Average distance from 52-week highs',
+                '${dd.toStringAsFixed(0)}%',
+              ),
+            if (m6 != null)
+              row(
+                '6-month return${mkt != null ? ' vs median stock ${mkt >= 0 ? '+' : ''}${mkt.toStringAsFixed(0)}%' : ''}',
+                '${m6 >= 0 ? '+' : ''}${m6.toStringAsFixed(1)}%',
+                color: mkt == null ? null : (m6 >= mkt ? gainColor : lossColor),
+              ),
+            if (income > 0)
+              row(
+                'Yearly dividend income',
+                '${_rupees(income)}${invested > 0 ? ' (${(income / invested * 100).toStringAsFixed(1)}% on cost)' : ''}',
+              ),
           ],
         ),
       ),
@@ -453,7 +595,9 @@ class _HoldingTile extends StatelessWidget {
     required this.total,
     required this.verdict,
     required this.onEdit,
+    this.swap,
   });
+  final String? swap;
   final Holding holding;
   final StockMetrics? m;
   final String? name;
@@ -521,11 +665,32 @@ class _HoldingTile extends StatelessWidget {
                             '${_rupees((holding.targetPct! - weightPct) / 100 * total)}',
                   style: text.bodySmall?.copyWith(fontWeight: FontWeight.w600),
                 ),
+              if (trailingStop(m) != null)
+                Text(
+                  'Trailing stop ₹${trailingStop(m)!.toStringAsFixed(0)}'
+                  '${m?.price != null ? ' (${((trailingStop(m)! / m!.price! - 1) * 100).toStringAsFixed(0)}% from now)' : ''}',
+                  style: text.bodySmall,
+                ),
+              if (holding.note != null && holding.note!.isNotEmpty)
+                Text(
+                  'Your thesis: ${holding.note}',
+                  style: text.bodySmall?.copyWith(fontStyle: FontStyle.italic),
+                ),
               const SizedBox(height: 4),
               for (final r in verdict.reasons.take(3))
                 Padding(
                   padding: const EdgeInsets.only(top: 2),
                   child: Text('• $r', style: text.bodySmall),
+                ),
+              if (swap != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                    'Swap idea in the same sector: $swap',
+                    style: text.bodySmall?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
                 ),
             ],
           ),
@@ -662,6 +827,30 @@ class _EditDialog extends ConsumerStatefulWidget {
 
 class _EditDialogState extends ConsumerState<_EditDialog> {
   late List<Lot> _lots = [...widget.holding.lots];
+  late final _note = TextEditingController(text: widget.holding.note ?? '');
+  static const _defaults = {
+    'sales': 15.0,
+    'profit': 15.0,
+    'gs': 60.0,
+    'margin': 0.0,
+    'flags': 0.0,
+  };
+  late final Map<String, bool> _on = {
+    for (final k in _defaults.keys)
+      k: widget.holding.rules.any((r) => r.kind == k),
+  };
+  late final Map<String, TextEditingController> _val = {
+    for (final e in _defaults.entries)
+      e.key: TextEditingController(
+        text:
+            (widget.holding.rules
+                        .where((r) => r.kind == e.key)
+                        .firstOrNull
+                        ?.value ??
+                    e.value)
+                .toStringAsFixed(0),
+      ),
+  };
   late final _target = TextEditingController(
     text: widget.holding.targetPct?.toString() ?? '',
   );
@@ -669,6 +858,10 @@ class _EditDialogState extends ConsumerState<_EditDialog> {
   @override
   void dispose() {
     _target.dispose();
+    _note.dispose();
+    for (final c in _val.values) {
+      c.dispose();
+    }
     super.dispose();
   }
 
@@ -692,6 +885,45 @@ class _EditDialogState extends ConsumerState<_EditDialog> {
                 helperText: 'Used to suggest trimming or topping up',
               ),
             ),
+            const SizedBox(height: 12),
+            Text('Your thesis', style: text.labelLarge),
+            TextField(
+              controller: _note,
+              maxLines: 2,
+              decoration: const InputDecoration(
+                hintText: 'Why you bought it (optional)',
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Alert me (Review) if this stops being true:',
+              style: text.bodySmall,
+            ),
+            for (final k in _defaults.keys)
+              Row(
+                children: [
+                  Checkbox(
+                    value: _on[k],
+                    onChanged: (v) => setState(() => _on[k] = v ?? false),
+                  ),
+                  Expanded(
+                    child: Text(ThesisRule.labels[k]!, style: text.bodySmall),
+                  ),
+                  if (k != 'margin' && k != 'flags')
+                    SizedBox(
+                      width: 52,
+                      child: TextField(
+                        controller: _val[k],
+                        enabled: _on[k],
+                        keyboardType: TextInputType.number,
+                        decoration: InputDecoration(
+                          isDense: true,
+                          suffixText: k == 'gs' ? '' : '%',
+                        ),
+                      ),
+                    ),
+                ],
+              ),
             const SizedBox(height: 12),
             Text('Purchases', style: text.labelLarge),
             for (final (i, l) in _lots.indexed)
@@ -739,6 +971,16 @@ class _EditDialogState extends ConsumerState<_EditDialog> {
                     lots: _lots,
                     targetPct: t,
                     clearTarget: t == null,
+                    note: _note.text.trim(),
+                    rules: [
+                      for (final k in _defaults.keys)
+                        if (_on[k] == true)
+                          ThesisRule(
+                            k,
+                            double.tryParse(_val[k]!.text.trim()) ??
+                                _defaults[k]!,
+                          ),
+                    ],
                   ),
                 );
             if (context.mounted) Navigator.pop(context);

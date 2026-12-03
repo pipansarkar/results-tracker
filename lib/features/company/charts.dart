@@ -181,10 +181,95 @@ class _Legend extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
     children: [
       Container(width: 10, height: 10, color: color),
       const SizedBox(width: 4),
       Text(label, style: const TextStyle(fontSize: 12)),
     ],
   );
+}
+
+/// Weekly Growth Score and Multibagger Potential over time.
+class ScoreHistoryChart extends StatelessWidget {
+  const ScoreHistoryChart({super.key, required this.points});
+
+  /// (date, Growth Score, Multibagger) oldest first.
+  final List<(String, double?, double?)> points;
+
+  @override
+  Widget build(BuildContext context) {
+    final primary = Theme.of(context).colorScheme.primary;
+    LineChartBarData line(int which, Color color) => LineChartBarData(
+      spots: [
+        for (var i = 0; i < points.length; i++)
+          if ((which == 0 ? points[i].$2 : points[i].$3) != null)
+            FlSpot(i.toDouble(), which == 0 ? points[i].$2! : points[i].$3!),
+      ],
+      isCurved: true,
+      color: color,
+      barWidth: 2.5,
+      dotData: FlDotData(show: points.length < 12),
+    );
+    String label(int i) =>
+        i >= 0 && i < points.length ? points[i].$1.substring(5) : '';
+    return Column(
+      children: [
+        SizedBox(
+          height: 160,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(8, 12, 20, 0),
+            child: LineChart(
+              LineChartData(
+                minY: 0,
+                maxY: 100,
+                borderData: FlBorderData(show: false),
+                gridData: const FlGridData(show: true, drawVerticalLine: false),
+                titlesData: FlTitlesData(
+                  topTitles: const AxisTitles(),
+                  rightTitles: const AxisTitles(),
+                  leftTitles: AxisTitles(
+                    sideTitles: SideTitles(
+                      showTitles: true,
+                      reservedSize: 28,
+                      interval: 25,
+                      getTitlesWidget: (v, _) => Text(
+                        '${v.round()}',
+                        style: const TextStyle(fontSize: 10),
+                      ),
+                    ),
+                  ),
+                  bottomTitles: AxisTitles(
+                    sideTitles: SideTitles(
+                      showTitles: true,
+                      reservedSize: 22,
+                      interval: (points.length / 4).clamp(1, 100).toDouble(),
+                      getTitlesWidget: (v, _) => Text(
+                        label(v.round()),
+                        style: const TextStyle(fontSize: 10),
+                      ),
+                    ),
+                  ),
+                ),
+                lineBarsData: [line(0, primary), line(1, gainColor)],
+              ),
+            ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.only(top: 6),
+          // Wrap, not Row: on narrow phones the two labels don't fit on one line.
+          child: Wrap(
+            alignment: WrapAlignment.center,
+            spacing: 16,
+            runSpacing: 4,
+            children: [
+              _Legend(primary, 'Growth Score'),
+              const _Legend(gainColor, 'Multibagger Potential'),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
 }

@@ -243,6 +243,12 @@ class Company {
   /// Management outlook from the latest concall / analyst meet.
   final ManagementOutlook? outlook;
 
+  /// AI write-up: bull case, bear case, what to watch (top candidates only).
+  final String? bull, bear, watch;
+
+  /// Weekly history: (date, Growth Score, Multibagger, confidence, price).
+  final List<(String, double?, double?, double?, double?)> scoreHist;
+
   const Company({
     required this.symbol,
     required this.name,
@@ -254,6 +260,10 @@ class Company {
     this.corpActions = const [],
     this.profile,
     this.outlook,
+    this.bull,
+    this.bear,
+    this.watch,
+    this.scoreHist = const [],
   });
 
   QuarterResult? get latest => quarters.isEmpty ? null : quarters.first;
@@ -298,6 +308,20 @@ class Company {
       outlook: ManagementOutlook.fromMap(
         (m['callNumbers'] as Map?)?.cast<String, dynamic>(),
       ),
+      bull: (m['thesis'] as Map?)?['bull'] as String?,
+      bear: (m['thesis'] as Map?)?['bear'] as String?,
+      watch: (m['thesis'] as Map?)?['watch'] as String?,
+      scoreHist: [
+        for (final e in (m['scoreHist'] as List? ?? const []))
+          if (e is List && e.isNotEmpty)
+            (
+              e[0] as String,
+              e.length > 1 ? _d(e[1]) : null,
+              e.length > 2 ? _d(e[2]) : null,
+              e.length > 3 ? _d(e[3]) : null,
+              e.length > 4 ? _d(e[4]) : null,
+            ),
+      ],
     );
   }
 }
@@ -943,6 +967,12 @@ class StockMetrics {
   /// growth since the previous call (%).
   final double? sue, earningsAccel, resultsReaction, orderBookGrowth;
 
+  /// Entry zone (good / fair / stretched / below), % above the 200-day
+  /// average, sector median P/E; conviction (high / medium / speculative)
+  /// with a suggested position size; months in the monthly picks and since.
+  final String? entryZone, conviction, sizeHint, picksSince;
+  final double? above200, sectorPe, picksMonths;
+
   /// Growth Score 0-100 and its six pillars (momentum, quality, outlook,
   /// track record, sector, ownership); a pillar is null without data.
   final double? growthScore;
@@ -1111,6 +1141,13 @@ class StockMetrics {
     this.earningsAccel,
     this.resultsReaction,
     this.orderBookGrowth,
+    this.entryZone,
+    this.conviction,
+    this.sizeHint,
+    this.picksSince,
+    this.above200,
+    this.sectorPe,
+    this.picksMonths,
     this.growthScore,
     this.growthPillars = const [],
   });
@@ -1230,6 +1267,13 @@ class StockMetrics {
       earningsAccel: _d(m['eacc']),
       resultsReaction: _d(m['rx']),
       orderBookGrowth: _d(m['obg']),
+      entryZone: m['ez'] as String?,
+      conviction: m['cv'] as String?,
+      sizeHint: m['size'] as String?,
+      picksSince: m['pkf'] as String?,
+      above200: _d(m['ext200']),
+      sectorPe: _d(m['spe']),
+      picksMonths: _d(m['pkm']),
       growthScore: _d(m['gs']),
       growthPillars: [
         for (final v in (m['gx'] as List? ?? const [])) (v as num?)?.round(),
@@ -2506,11 +2550,93 @@ class Lot {
 
 /// One stock the user owns (kept only on the device): its purchase lots and
 /// an optional target share of the portfolio (%).
+/// A condition from your buy thesis that the app re-checks every day.
+class ThesisRule {
+  /// sales | profit | gs | conf | margin | flags
+  final String kind;
+  final double value;
+  const ThesisRule(this.kind, [this.value = 0]);
+
+  static const labels = {
+    'sales': 'Sales growth (12m) at least',
+    'profit': 'Profit growth (12m) at least',
+    'gs': 'Growth Score at least',
+    'conf': 'Management confidence at least',
+    'margin': 'Margins not falling',
+    'flags': 'No red flags',
+  };
+
+  factory ThesisRule.fromMap(Map<String, dynamic> m) =>
+      ThesisRule(m['k'] as String, (m['v'] as num?)?.toDouble() ?? 0);
+  Map<String, dynamic> toMap() => {'k': kind, 'v': value};
+
+  /// null if it can't be checked yet, else (passes, description).
+  (bool, String)? check(StockMetrics m) => switch (kind) {
+    'sales' =>
+      m.revGrowthTtm == null
+          ? null
+          : (
+              m.revGrowthTtm! >= value,
+              'sales growth ${m.revGrowthTtm!.toStringAsFixed(0)}% (wanted ${value.toStringAsFixed(0)}%+)',
+            ),
+    'profit' =>
+      m.profitGrowthTtm == null
+          ? null
+          : (
+              m.profitGrowthTtm! >= value,
+              'profit growth ${m.profitGrowthTtm!.toStringAsFixed(0)}% (wanted ${value.toStringAsFixed(0)}%+)',
+            ),
+    'gs' =>
+      m.growthScore == null
+          ? null
+          : (
+              m.growthScore! >= value,
+              'Growth Score ${m.growthScore!.round()} (wanted ${value.round()}+)',
+            ),
+    'conf' => null, // checked against the company's outlook on its page
+    'margin' =>
+      m.marginTrend == null
+          ? null
+          : (
+              m.marginTrend! > -1,
+              'EBITDA margin ${m.marginTrend! >= 0 ? 'up' : 'down'} ${m.marginTrend!.abs().toStringAsFixed(1)} pts',
+            ),
+    'flags' =>
+      m.redFlagCount == null
+          ? null
+          : (
+              m.redFlagCount == 0 && (m.eventFlags ?? 0) == 0,
+              m.redFlagCount == 0
+                  ? 'no red flags'
+                  : 'red flags: ${m.redFlagCodes ?? ''}',
+            ),
+    _ => null,
+  };
+}
+
 class Holding {
   final String symbol;
   final List<Lot> lots;
   final double? targetPct;
-  const Holding(this.symbol, this.lots, {this.targetPct});
+
+  /// Why you bought it, and the conditions that must stay true.
+  final String? note;
+  final List<ThesisRule> rules;
+  const Holding(
+    this.symbol,
+    this.lots, {
+    this.targetPct,
+    this.note,
+    this.rules = const [],
+  });
+
+  /// Your conditions that no longer hold (empty if all fine / unknown).
+  List<String> brokenRules(StockMetrics? m) => m == null
+      ? const []
+      : [
+          for (final r in rules)
+            if (r.check(m) case (false, final why)) why,
+        ];
 
   double get quantity => lots.fold(0, (a, l) => a + l.quantity);
   double get invested => lots.fold(0, (a, l) => a + l.quantity * l.price);
@@ -2520,10 +2646,14 @@ class Holding {
     List<Lot>? lots,
     double? targetPct,
     bool clearTarget = false,
+    String? note,
+    List<ThesisRule>? rules,
   }) => Holding(
     symbol,
     lots ?? this.lots,
     targetPct: clearTarget ? null : (targetPct ?? this.targetPct),
+    note: note ?? this.note,
+    rules: rules ?? this.rules,
   );
 
   factory Holding.fromMap(Map<String, dynamic> m) => Holding(
@@ -2537,12 +2667,19 @@ class Holding {
             Lot((m['q'] as num).toDouble(), (m['p'] as num).toDouble()),
           ], // older format
     targetPct: (m['t'] as num?)?.toDouble(),
+    note: m['n'] as String?,
+    rules: [
+      for (final r in (m['r'] as List? ?? const []))
+        ThesisRule.fromMap(Map<String, dynamic>.from(r as Map)),
+    ],
   );
 
   Map<String, dynamic> toMap() => {
     's': symbol,
     'lots': [for (final l in lots) l.toMap()],
     if (targetPct != null) 't': targetPct,
+    if (note != null && note!.isNotEmpty) 'n': note,
+    if (rules.isNotEmpty) 'r': [for (final r in rules) r.toMap()],
   };
 }
 
@@ -2747,10 +2884,24 @@ class HoldingVerdict {
 /// - Add more: passes the picker's checks (has a Multibagger Potential score
 ///   of 65+), healthy, and the position / sector isn't already too big.
 /// - Hold: everything else.
+/// Trailing stop: the 52-week high minus 2.5 months of typical movement
+/// (from the stock's own volatility), kept between 8% and 35% below the high.
+double? trailingStop(StockMetrics? m) {
+  if (m == null ||
+      m.price == null ||
+      m.from52wHigh == null ||
+      m.volatility == null)
+    return null;
+  final high = m.price! / (1 + m.from52wHigh! / 100);
+  final drop = (2.5 * m.volatility! / math.sqrt(12)).clamp(8.0, 35.0);
+  return high * (1 - drop / 100);
+}
+
 HoldingVerdict holdingVerdict(
   StockMetrics? m, {
   required double weightPct,
   required double sectorPct,
+  List<String> brokenThesis = const [],
 }) {
   if (m == null) {
     return const HoldingVerdict(HoldingAction.hold, [
@@ -2765,7 +2916,11 @@ HoldingVerdict holdingVerdict(
       why.isEmpty ? ['Thesis broken'] : why,
     );
   }
+  final stop = trailingStop(m);
   final weak = <String>[
+    for (final b in brokenThesis) 'Your thesis broke: $b',
+    if (stop != null && m.price != null && m.price! < stop)
+      'Below its trailing stop (₹${stop.toStringAsFixed(0)})',
     if (h == 'weakening') 'Growth Score falling',
     if (h == 'redflag') 'Red flags: ${m.redFlagCodes ?? ''}',
     if ((m.profitGrowthTtm ?? 0) < 0) 'Profit down over 12 months',
