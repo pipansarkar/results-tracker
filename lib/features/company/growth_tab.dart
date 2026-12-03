@@ -104,6 +104,7 @@ class GrowthTab extends ConsumerWidget {
                 ),
         ),
         _StatusCard(m, sector),
+        _OutlookCard(symbol, m),
         if (m.multibagger != null) _MbCard(m),
         _ChecksCard(m),
         if (m.mlOutlook != null) _MlCard(m),
@@ -879,6 +880,130 @@ class _StatusCard extends ConsumerWidget {
                 style: text.bodySmall,
               ),
             ),
+        ],
+      ),
+    );
+  }
+}
+
+/// What management said in the latest concall / analyst meet, and whether it
+/// has delivered before.
+class _OutlookCard extends ConsumerWidget {
+  const _OutlookCard(this.symbol, this.m);
+  final String symbol;
+  final StockMetrics m;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final o = ref.watch(companyProvider(symbol)).value?.outlook;
+    final text = Theme.of(context).textTheme;
+    if (o == null && m.callTone == null && m.guidanceDir == null) {
+      return const SizedBox.shrink();
+    }
+    String pct(double v) => '${v >= 0 ? '+' : ''}${v.toStringAsFixed(0)}%';
+    Widget fact(String label, String value, {Color? color}) => Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Row(
+        children: [
+          Expanded(child: Text(label, style: text.bodySmall)),
+          Text(
+            value,
+            style: text.bodyMedium?.copyWith(
+              fontWeight: FontWeight.w600,
+              color: color,
+            ),
+          ),
+        ],
+      ),
+    );
+    Color? good(bool? v) => v == null ? null : (v ? gainColor : lossColor);
+    final conf = o?.confidence;
+    return _Card(
+      title: 'Management outlook',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'From the latest concall / analyst meet'
+            '${o?.period != null ? ' (${o!.period})' : ''}. Counts for 28% of '
+            'the Multibagger score.',
+            style: text.bodySmall,
+          ),
+          if (conf != null)
+            fact(
+              'Management confidence',
+              '${conf.round()}/100',
+              color: conf >= 70 ? gainColor : (conf < 45 ? lossColor : null),
+            ),
+          if (m.callTone != null)
+            fact(
+              'Tone',
+              metricValue(m.callTone, 'tone'),
+              color: good(m.callTone! == 0 ? null : m.callTone! > 0),
+            ),
+          if (m.guidanceDir != null)
+            fact(
+              'Guidance vs previous call',
+              metricValue(m.guidanceDir, 'dir'),
+              color: good(m.guidanceDir! == 0 ? null : m.guidanceDir! > 0),
+            ),
+          if (o?.demand != null)
+            fact(
+              'Demand',
+              o!.demand!,
+              color: good(o.demand == 'stable' ? null : o.demand == 'strong'),
+            ),
+          if (o?.marginOutlook != null)
+            fact(
+              'Margin outlook',
+              o!.marginOutlook!,
+              color: good(
+                o.marginOutlook == 'stable'
+                    ? null
+                    : o.marginOutlook == 'expanding',
+              ),
+            ),
+          if (o?.guidedNextYear != null)
+            fact('Guided growth, next year', pct(o!.guidedNextYear!)),
+          if (o?.guidedMultiYear != null)
+            fact('Guided growth, 2-3 years (a year)', pct(o!.guidedMultiYear!)),
+          if (o?.revenueTargetCr != null)
+            fact(
+              'Revenue target',
+              '${crore(o!.revenueTargetCr!)}${o.revenueTargetFY != null ? ' by ${o.revenueTargetFY}' : ''}',
+            ),
+          if (o?.orderBookCr != null)
+            fact('Order book', crore(o!.orderBookCr!)),
+          if (o?.capacityAddPct != null)
+            fact('Capacity being added', '${o!.capacityAddPct!.round()}%'),
+          if (m.credibility != null)
+            fact(
+              'Met past guidance',
+              '${m.credibility!.round()}%',
+              color: m.credibility! >= 70
+                  ? gainColor
+                  : (m.credibility! < 40 ? lossColor : null),
+            ),
+          if (m.promiseKept != null)
+            fact('Kept past promises', '${m.promiseKept!.round()}%'),
+          if (o != null && o.positives.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text('Positives', style: text.labelLarge),
+            for (final p in o.positives)
+              Padding(
+                padding: const EdgeInsets.only(top: 3),
+                child: Text('+ $p', style: text.bodySmall),
+              ),
+          ],
+          if (o != null && o.concerns.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text('Concerns', style: text.labelLarge),
+            for (final c in o.concerns)
+              Padding(
+                padding: const EdgeInsets.only(top: 3),
+                child: Text('− $c', style: text.bodySmall),
+              ),
+          ],
         ],
       ),
     );

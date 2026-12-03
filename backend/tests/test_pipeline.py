@@ -788,7 +788,7 @@ def test_concall_numbers_and_visibility():
     call = {"id": "Q2FY27", "date": "2026-11-10", "period": "Q2FY27", "summary": {
         "orderBook": {"valueCr": 3000, "asOf": "Sep 2026"},
         "growthPlan": {"capexCr": 500, "capacityAddPct": 60, "revenueTargetCr": 2000,
-                       "revenueTargetFY": "FY29"}}}
+                       "revenueTargetFY": "FY29", "confidence": 80, "demand": "strong"}}}
     nums = cn.from_call(call)
     assert nums["orderBookCr"] == 3000 and "needsAi" not in nums
     assert cn.from_call({"summary": {"capex": ["x"]}})["needsAi"] is True  # older summary
@@ -1175,3 +1175,19 @@ def test_picks_require_strong_growth_now_and_skip_holding_companies():
     assert pk.score({**good, "pgt": 3.2}) == {}                # weak 12-month profit growth
     assert pk.score({**good, "rgt": 8.2}) == {}                # weak 12-month sales growth
     assert pk.score({**good, "ind": "Investment Company"}) == {}
+
+
+def test_management_outlook_drives_the_score_and_can_veto_a_pick():
+    import growth
+    import picks as pk
+    m = growth.management({"confidence": 85, "demand": "strong", "marginOutlook": "expanding",
+                           "guidedGrowthNextYearPct": 25})
+    assert m == {"conf": 85, "dem": 1, "mgo": 1, "gny": 25.0}
+    base = {"s": "A", "gs": 75, "mc": 2000, "rgt": 25, "pgt": 30, "rg": 20, "pg": 15, "ind": "Pharma"}
+    upbeat = pk.parts({**base, **m, "gd": 1, "tn": 1, "cr": 85})["mgmt"]
+    gloomy = pk.parts({**base, "conf": 45, "dem": 0, "gd": 0, "tn": 0, "cr": 40})["mgmt"]
+    assert upbeat >= 90 and gloomy < 50
+    assert pk.score({**base, "tn": -1, "gd": -1}) == {}        # cautious + guidance cut
+    assert pk.score({**base, "conf": 25}) == {}                # very low confidence
+    assert pk.score({**base, "dem": -1, "mgo": -1}) == {}      # weak demand + shrinking margins
+    assert pk.score({**base, **m})["mb"] > 0

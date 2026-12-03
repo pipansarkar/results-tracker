@@ -201,6 +201,14 @@ GROWTH_PLAN = {
         "revenueTargetCr": {"type": "NUMBER", "nullable": True},
         "revenueTargetFY": {"type": "STRING", "nullable": True},
         "growthTargetPct": {"type": "NUMBER", "nullable": True},
+        # Management outlook (how management sees the next 1-3 years)
+        "confidence": {"type": "INTEGER", "nullable": True},
+        "demand": {"type": "STRING", "nullable": True, "enum": ["strong", "stable", "weak"]},
+        "marginOutlook": {"type": "STRING", "nullable": True, "enum": ["expanding", "stable", "contracting"]},
+        "guidedGrowthNextYearPct": {"type": "NUMBER", "nullable": True},
+        "guidedGrowthMultiYearPct": {"type": "NUMBER", "nullable": True},
+        "positives": {"type": "ARRAY", "items": {"type": "STRING"}},
+        "concerns": {"type": "ARRAY", "items": {"type": "STRING"}},
     },
 }
 
@@ -336,7 +344,13 @@ summary:
   (capacity being added as % of current capacity) and capacityNote (what and
   when, one line); revenueTargetCr and revenueTargetFY (e.g. 5000, "FY29") if
   management gave a revenue target; growthTargetPct (% a year) if they gave a
-  multi-year growth target instead.
+  multi-year growth target instead. Management outlook: confidence (0-100: how
+  confident and specific management sounds about growth, 50 = neutral, lower if
+  vague, defensive or cutting guidance); demand (strong / stable / weak);
+  marginOutlook (expanding / stable / contracting); guidedGrowthNextYearPct and
+  guidedGrowthMultiYearPct (revenue growth % a year management guided, null if
+  not stated); positives and concerns (up to 3 short points each, facts from
+  the call).
 - promises: concrete commitments with timelines (capacity, plants, launches,
   capex, debt reduction, deliveries). status vs the PREVIOUS CALL if given:
   new, on_track, delayed (with note on the new timeline), completed, dropped

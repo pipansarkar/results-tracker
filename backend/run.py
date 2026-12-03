@@ -1612,7 +1612,7 @@ class Pipeline:
                     pass
             rows.append({"s": sym, **m})
             nums = doc.get("callNumbers") or {}
-            if (ci or {}).get("date") and (not nums or nums.get("needsAi")
+            if (ci or {}).get("date") and (not nums or nums.get("needsAi") or nums.get("v", 1) < 2
                                            or (nums.get("date") or "") < ci["date"][:10]):
                 numbers_queue.append(sym)
                 if ci.get("id"):

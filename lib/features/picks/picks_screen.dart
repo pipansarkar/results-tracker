@@ -304,9 +304,9 @@ const _partNames = {
   'smart': 'Smart money',
   'undiscovered': 'Under-discovered',
   'price': 'Price strength',
-  'mgmt': 'Management',
+  'mgmt': 'Management (concalls)',
   'sector': 'Sector',
-  'visibility': 'Visibility',
+  'visibility': 'Visibility (concalls)',
   'surprise': 'Results surprise',
 };
 

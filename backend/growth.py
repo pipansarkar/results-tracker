@@ -47,6 +47,24 @@ def _cagr(now: Optional[float], before: Optional[float], years: int) -> Optional
     return ((now / before) ** (1 / years) - 1) * 100
 
 
+def management(numbers: Optional[Dict]) -> Dict:
+    """Management outlook from the latest concall / analyst meet (call_numbers):
+    conf 0-100 confidence, dem demand (1 strong / 0 stable / -1 weak),
+    mgo margin outlook (1 expanding / 0 stable / -1 contracting),
+    gny / gmy guided revenue growth % next year / per year over 2-3 years."""
+    if not numbers:
+        return {}
+    out: Dict = {}
+    if numbers.get("confidence") is not None:
+        out["conf"] = max(0, min(100, int(numbers["confidence"])))
+    out["dem"] = {"strong": 1, "stable": 0, "weak": -1}.get(numbers.get("demand"))
+    out["mgo"] = {"expanding": 1, "stable": 0, "contracting": -1}.get(numbers.get("marginOutlook"))
+    for src, key in (("guidedGrowthNextYearPct", "gny"), ("guidedGrowthMultiYearPct", "gmy")):
+        if numbers.get(src) is not None:
+            out[key] = _r(numbers[src], 1)
+    return {k: v for k, v in out.items() if v is not None}
+
+
 def visibility(numbers: Optional[Dict], quarters: List[Dict], row: Dict) -> Dict:
     """Forward visibility from the latest concall's numbers (call_numbers.py):
     ob order book / TTM revenue (years), cx planned capex / fixed assets (%),
@@ -124,6 +142,7 @@ def company_metrics(quarters: List[Dict], holding: Optional[List[Dict]], row: Di
     """New per-company metrics from stored quarters (newest first), holding
     history and the latest concall's numbers."""
     out: Dict = visibility(numbers, quarters, row)
+    out.update(management(numbers))
     out.update(surprise(quarters))
     if quarters:
         for years in (3, 2):
@@ -257,9 +276,10 @@ def pillars(row: Dict) -> List[Optional[int]]:
                      (_band(g("pl"), 30, 0) if g("pl") else None, 1),
                      (_band(g("ag"), 30, 0), 0.5)])  # assets growing faster than EBITDA
     fresh = g("lc") is not None and g("lc") <= STALE_CALL_DAYS
-    guided = max((x for x in (g("gr"), g("gp")) if x is not None), default=None)
+    guided = max((x for x in (g("gr"), g("gp"), g("gny"), g("gmy")) if x is not None), default=None)
     outlook = _avg([_band(guided, 0, 25), {1: 100, 0: 60, -1: 0}.get(g("gd")),
-                    {1: 100, 0: 55, -1: 10}.get(g("tn"))]) if fresh else None
+                    {1: 100, 0: 55, -1: 10}.get(g("tn")), _band(g("conf"), 40, 85),
+                    {1: 100, 0: 55, -1: 0}.get(g("dem"))]) if fresh else None
     track = _avg([_band(g("cr"), 30, 90)])
     sector = _avg([_band(g("sg"), 0, 20), _band(g("sp"), 0, 25)])
     ownership = _avg([_band(g("ph"), -3, 3), _band(g("ih"), -3, 3)])

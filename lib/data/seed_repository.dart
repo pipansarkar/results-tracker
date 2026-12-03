@@ -175,6 +175,18 @@ class SeedRepository implements Repository {
           risk: '[Sample] A slowdown in demand could delay the expansion.',
           industry: sector,
         ),
+        outlook: const ManagementOutlook(
+          period: 'Q2FY27',
+          confidence: 78,
+          demand: 'strong',
+          marginOutlook: 'expanding',
+          guidedNextYear: 18,
+          positives: [
+            '[Sample] New plant on track for Q4',
+            '[Sample] Export orders up',
+          ],
+          concerns: ['[Sample] Raw material prices volatile'],
+        ),
         dividends: [
           Dividend(
             today.subtract(const Duration(days: 60)),

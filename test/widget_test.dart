@@ -133,25 +133,27 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    // Growth tab: score, its parts and the signals behind it.
+    // Growth tab: score, status, management outlook, parts and signals.
     await tapTab('Growth');
     expect(find.text('Growth Score'), findsOneWidget);
-    await tester.scrollUntilVisible(
+    final growthList = find
+        .byWidgetPredicate(
+          (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+        )
+        .last;
+    for (final f in [
+      find.text('Status'),
+      find.text('Management confidence'),
+      find.text('Safety, compounding & smart money'),
+      find.text('ML outlook (12 months)'),
+      find.text('sales growth'),
       find.text('What drives the score'),
-      300,
-      scrollable: find
-          .byWidgetPredicate(
-            (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
-          )
-          .last,
-    );
-    expect(find.text('What drives the score'), findsOneWidget);
-    expect(find.textContaining('Business momentum'), findsOneWidget);
-    expect(find.textContaining('Price strength · info only'), findsOneWidget);
-    expect(find.text('ML outlook (12 months)'), findsOneWidget);
-    expect(find.text('sales growth'), findsOneWidget);
-    expect(find.text('Safety, compounding & smart money'), findsOneWidget);
-    expect(find.text('Status'), findsOneWidget);
+      find.textContaining('Business momentum'),
+      find.textContaining('Price strength · info only'),
+    ]) {
+      await tester.scrollUntilVisible(f, 200, scrollable: growthList);
+      expect(f, findsOneWidget);
+    }
 
     // Financials tab: balance sheet + cash flow.
     await tapTab('Financials');

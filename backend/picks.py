@@ -24,18 +24,46 @@ from typing import Dict, List, Optional
 from growth import _avg, _band
 
 PARTS = ("growth", "compound", "smart", "undiscovered", "price", "mgmt", "sector", "visibility", "surprise")
-WEIGHTS = {"growth": 30, "compound": 15, "smart": 10, "undiscovered": 5, "price": 10, "mgmt": 5, "sector": 10,
-           "visibility": 8, "surprise": 7}
+# Concall / analyst-meet signals (management 20 + visibility 8) are 28% of the score.
+WEIGHTS = {"growth": 24, "compound": 11, "smart": 10, "undiscovered": 3, "price": 9, "mgmt": 20, "sector": 10,
+           "visibility": 8, "surprise": 5}
 MIN_W, MAX_W = 3, 45
 N_PICKS = 20
 ML_SHARE = 0.5  # once the ML model passes its test, half of the score
 # Bump when the picking rules change: the current month's list is then remade.
-RULES = "2026-12-03 v9 growth gates, no holding cos"
+RULES = "2026-12-03 v10 management outlook"
 LESSON_DAYS = 180
 PART_LABELS = {"growth": "growth", "compound": "compounding", "smart": "smart-money buying",
                "undiscovered": "under-discovered", "price": "price strength", "mgmt": "management",
                "sector": "sector potential", "visibility": "order book / expansion visibility",
                "surprise": "results surprise"}
+
+
+def management_part(r: Dict) -> Optional[int]:
+    """What management says and whether it delivers: confidence, how much
+    growth it guides, guidance raised/cut, tone and its trend, demand and
+    margin outlook, track record on past guidance and promises."""
+    g = r.get
+    guided = max((x for x in (g("gny"), g("gmy"), g("gr"), g("gp"), g("tg")) if x is not None), default=None)
+    return _avg([
+        _band(g("conf"), 40, 85),
+        _band(guided, 10, 30),
+        {1: 100, 0: 55, -1: 0}.get(g("gd")),
+        {1: 100, 0: 55, -1: 10}.get(g("tn")),
+        _band(g("toneTrend"), -1, 1),
+        {1: 100, 0: 55, -1: 0}.get(g("dem")),
+        {1: 100, 0: 55, -1: 10}.get(g("mgo")),
+        _band(g("cr"), 30, 90),          # met past guidance?
+        _band(g("promise"), 30, 90),     # kept past promises?
+    ])
+
+
+def management_negative(r: Dict) -> bool:
+    """Management itself is signalling trouble: cautious and cutting guidance,
+    very low confidence, or weak demand with shrinking margins."""
+    g = r.get
+    return ((g("tn") == -1 and g("gd") == -1) or (g("conf") is not None and g("conf") < 35)
+            or (g("dem") == -1 and g("mgo") == -1))
 
 
 def parts(r: Dict) -> Dict[str, Optional[int]]:
@@ -53,7 +81,7 @@ def parts(r: Dict) -> Dict[str, Optional[int]]:
         "smart": _avg(smart_bits),
         "undiscovered": _avg([_band(g("inst"), 30, 3), _band(g("calls12"), 6, 0), _band(g("mc"), 20000, 500)]),
         "price": gx[6] if len(gx) > 6 else None,
-        "mgmt": _avg([_band(g("promise"), 30, 90), _band(g("toneTrend"), -1, 1)]),
+        "mgmt": management_part(r),
         "sector": g("secs"),
         # Forward visibility from the latest concall (order book, expansion, targets).
         "visibility": _avg([_band(g("ob"), 0.5, 3), _band(g("obg"), 0, 30), _band(g("ce"), 0, 50),
@@ -117,7 +145,7 @@ def is_holding(industry: str) -> bool:
 def eligible(r: Dict) -> bool:
     g = r.get
     return (g("gs") is not None and g("gs") >= 55 and (g("evf") or 0) == 0 and (g("rf") or 0) <= 1
-            and growing_now(r) and not is_holding(g("ind") or "")
+            and growing_now(r) and not is_holding(g("ind") or "") and not management_negative(r)
             and not g("cyc") and not g("cyl") and g("secl") != "Headwind"
             and g("mc") is not None and g("mc") <= 20000 and (g("liq") is None or g("liq") >= 0.3))
 
@@ -160,6 +188,10 @@ def health(r: Dict) -> Dict:
         why.append(f"Growth Score {'up' if d > 0 else 'down'} {abs(d):.0f} in a month (now {gs:.0f})")
     if g("rfl"):
         why.append("Red flags: " + g("rfl").replace(",", ", ").replace("_", " "))
+    if management_negative(r):
+        why.append("Management sounded negative in the latest call")
+    elif (g("conf") or 0) >= 75 and (g("gd") or 0) >= 0:
+        why.append("Management confident in the latest call")
     if g("cyc"):
         why.append("Margins far above normal: possible cycle peak")
     if g("secl") == "Headwind":
@@ -269,7 +301,12 @@ def tune(prior: Dict[str, float], ics: Dict[str, float], step: float = 0.3) -> D
         return dict(prior)
     out = {}
     for k in PARTS:
-        want = target[k] / tot * 100 if k in ics else prior.get(k, 0)
+        # Parts with no testable history (management, visibility) keep their
+        # starting weight rather than drifting with the others.
+        if k not in ics:
+            out[k] = max(prior.get(k, 0), WEIGHTS.get(k, 0))
+            continue
+        want = target[k] / tot * 100
         out[k] = min(MAX_W, max(MIN_W, (1 - step) * prior.get(k, 0) + step * want))
     s = sum(out.values())
     return {k: round(v / s * 100, 1) for k, v in out.items()}

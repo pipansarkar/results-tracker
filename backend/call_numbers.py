@@ -15,7 +15,10 @@ from summarize import GROWTH_PLAN, QuotaExceeded, generate_json
 
 BATCH = 10
 _PLAN_KEYS = ("capexCr", "capexPeriod", "capacityAddPct", "capacityNote",
-              "revenueTargetCr", "revenueTargetFY", "growthTargetPct")
+              "revenueTargetCr", "revenueTargetFY", "growthTargetPct",
+              "confidence", "demand", "marginOutlook", "guidedGrowthNextYearPct",
+              "guidedGrowthMultiYearPct", "positives", "concerns")
+VERSION = 2  # 2: management outlook fields
 
 PROMPT = """From each company's concall notes below, pull out its forward plans
 in numbers. Use only what the notes say; leave a field null when not stated.
@@ -24,6 +27,12 @@ in numbers. Use only what the notes say; leave a field null when not stated.
   = 100); capacityNote: one line on what and when.
 - revenueTargetCr + revenueTargetFY (e.g. 5000, "FY29") if a revenue target is
   given; growthTargetPct (% a year) if a multi-year growth target is given.
+- Management outlook: confidence 0-100 (how confident and specific management
+  sounds about growth; 50 neutral; lower if vague, defensive or cutting
+  guidance); demand strong/stable/weak; marginOutlook expanding/stable/
+  contracting; guidedGrowthNextYearPct and guidedGrowthMultiYearPct (revenue
+  growth % a year guided, null if not stated); positives and concerns (up to 3
+  short points each, facts only).
 
 COMPANIES:
 {companies}
@@ -40,10 +49,13 @@ def notes(call: Dict) -> str:
     """Compact text of the summary parts that carry forward plans."""
     s = call.get("summary") or {}
     parts = []
-    for key in ("capex", "guidance", "outlook", "highlights", "financials"):
+    for key in ("guidance", "outlook", "capex", "highlights", "risks", "redFlags", "financials"):
         for line in s.get(key) or []:
             parts.append(f"{key}: {line}")
-    return "\n".join(parts)[:1800]
+    tone = call.get("tone")
+    if tone:
+        parts.insert(0, f"tone: {tone}")
+    return "\n".join(parts)[:2200]
 
 
 def from_call(call: Dict) -> Dict:
@@ -56,10 +68,11 @@ def from_call(call: Dict) -> Dict:
         out.update(orderBookCr=ob["valueCr"], orderBookAsOf=ob.get("asOf"),
                    bookToBill=ob.get("bookToBill"), inflowsCr=ob.get("inflowsCr"))
     plan = s.get("growthPlan")
-    if plan is None:
-        out["needsAi"] = True
+    if plan is None or "confidence" not in plan:
+        out["needsAi"] = True  # older summary: extract plans + outlook from its text
     else:
         out.update({k: plan.get(k) for k in _PLAN_KEYS if plan.get(k) is not None})
+    out["v"] = VERSION
     return {k: v for k, v in out.items() if v is not None}
 
 

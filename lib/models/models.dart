@@ -239,6 +239,9 @@ class Company {
   final List<CorpAction> corpActions;
   final CompanyProfile? profile;
 
+  /// Management outlook from the latest concall / analyst meet.
+  final ManagementOutlook? outlook;
+
   const Company({
     required this.symbol,
     required this.name,
@@ -249,6 +252,7 @@ class Company {
     this.dividends = const [],
     this.corpActions = const [],
     this.profile,
+    this.outlook,
   });
 
   QuarterResult? get latest => quarters.isEmpty ? null : quarters.first;
@@ -290,6 +294,63 @@ class Company {
       profile: CompanyProfile.fromMap(
         (m['profile'] as Map?)?.cast<String, dynamic>(),
       ),
+      outlook: ManagementOutlook.fromMap(
+        (m['callNumbers'] as Map?)?.cast<String, dynamic>(),
+      ),
+    );
+  }
+}
+
+/// How management sees the next 1-3 years (latest concall / analyst meet).
+class ManagementOutlook {
+  final String? period, date, demand, marginOutlook, revenueTargetFY;
+  final double? confidence, guidedNextYear, guidedMultiYear, revenueTargetCr;
+  final double? orderBookCr, capacityAddPct, capexCr;
+  final List<String> positives, concerns;
+  const ManagementOutlook({
+    this.period,
+    this.date,
+    this.demand,
+    this.marginOutlook,
+    this.revenueTargetFY,
+    this.confidence,
+    this.guidedNextYear,
+    this.guidedMultiYear,
+    this.revenueTargetCr,
+    this.orderBookCr,
+    this.capacityAddPct,
+    this.capexCr,
+    this.positives = const [],
+    this.concerns = const [],
+  });
+
+  bool get hasOutlook =>
+      confidence != null ||
+      demand != null ||
+      positives.isNotEmpty ||
+      concerns.isNotEmpty;
+
+  static ManagementOutlook? fromMap(Map<String, dynamic>? m) {
+    if (m == null) return null;
+    return ManagementOutlook(
+      period: m['period'] as String?,
+      date: m['date'] as String?,
+      demand: m['demand'] as String?,
+      marginOutlook: m['marginOutlook'] as String?,
+      revenueTargetFY: m['revenueTargetFY'] as String?,
+      confidence: _d(m['confidence']),
+      guidedNextYear: _d(m['guidedGrowthNextYearPct']),
+      guidedMultiYear: _d(m['guidedGrowthMultiYearPct']),
+      revenueTargetCr: _d(m['revenueTargetCr']),
+      orderBookCr: _d(m['orderBookCr']),
+      capacityAddPct: _d(m['capacityAddPct']),
+      capexCr: _d(m['capexCr']),
+      positives: [
+        for (final p in (m['positives'] as List? ?? const [])) p.toString(),
+      ],
+      concerns: [
+        for (final c in (m['concerns'] as List? ?? const [])) c.toString(),
+      ],
     );
   }
 }
