@@ -1532,8 +1532,10 @@ class Pipeline:
         """gsd = Growth Score now minus about a month ago (weekly snapshots kept ~100 days)."""
         snaps = self.state.setdefault("gsHist", {})
         t = self.today.isoformat()
+        self._snap_taken = False
         if not snaps or max(snaps) <= (self.today - timedelta(days=7)).isoformat():
             snaps[t] = {r["s"]: r["gs"] for r in rows if r.get("gs") is not None}
+            self._snap_taken = True
         cutoff = (self.today - timedelta(days=45)).isoformat()
         for d in [d for d in snaps if d < cutoff]:
             del snaps[d]
@@ -1566,6 +1568,17 @@ class Pipeline:
         docs = {k: v for k, v in self.store.list("picks") if k != "summary"}
         if not docs:
             return
+        # 11. How many monthly lists each stock has been in (and since when).
+        listed: Dict[str, List[str]] = {}
+        for m, d in docs.items():
+            if d.get("kind") == "ml":
+                continue
+            for it in d.get("items", []):
+                listed.setdefault(it["s"], []).append(m[:7])
+        for r in rows:
+            ms = sorted(set(listed.get(r["s"], [])))
+            if ms:
+                r["pkm"], r["pkf"] = len(ms), ms[0]
         cache: Dict[str, tuple] = {}
 
         def series(sym):
@@ -1712,7 +1725,41 @@ class Pipeline:
                     r["mbr"] = r["mb"]
                     r["mb"] = round(pk.ML_SHARE * r["ml"] + (1 - pk.ML_SHARE) * r["mb"])
                 r.update(pk.health(r))
+            sec_pe: Dict[str, List[float]] = {}
+            for r in rows:
+                if r.get("pe") and r.get("sec"):
+                    sec_pe.setdefault(r["sec"], []).append(r["pe"])
+            from statistics import median as _med
+            for r in rows:
+                pes = sec_pe.get(r.get("sec") or "", [])
+                spe = _med(pes) if len(pes) >= 5 else None
+                if spe:
+                    r["spe"] = round(spe, 1)
+                ez = pk.entry_zone(r, spe)
+                if ez:
+                    r["ez"] = ez
+                r.update(pk.conviction(r) or {})
             self._signal_alerts(rows)
+            # 7. AI bull/bear write-ups: top candidates, refreshed monthly.
+            import thesis as th
+            cut = (self.today - timedelta(days=30)).isoformat()
+            ranked = sorted((r for r in rows if r.get("mb") is not None), key=lambda r: -r["mb"])[:80]
+            self.state["thesisQueue"] = [
+                {"symbol": r["s"], "name": (self.universe.get(r["s"]) or {}).get("name", r["s"]),
+                 "facts": th.facts(r, companies.get(r["s"]) or {})}
+                for r in ranked
+                if ((companies.get(r["s"]) or {}).get("thesis") or {}).get("date", "") < cut]
+            # 2. Weekly score history in each company doc (charts in the app).
+            if getattr(self, "_snap_taken", False):
+                n_hist = 0
+                for r in rows:
+                    if r.get("gs") is None:
+                        continue
+                    old = (companies.get(r["s"]) or {}).get("scoreHist") or []
+                    point = [t, r.get("gs"), r.get("mb"), r.get("conf"), r.get("p")]
+                    self.store.set(f"companies/{r['s']}", {"scoreHist": (old + [point])[-104:]}, merge=True)
+                    n_hist += 1
+                log.info("score history: %d companies updated", n_hist)
             try:  # well-known investors' bulk/block deals, last 2 years
                 since = (self.today - timedelta(days=730)).isoformat()
                 self.store.set("meta/superstars", {"date": t, "investors": fl.superstars(flows_, since)})
@@ -1804,6 +1851,34 @@ class Pipeline:
                     done += 1
             self.state["numbersQueue"] = queue
         log.info("concall numbers: %d companies done, %d queued", done, len(self.state.get("numbersQueue", [])))
+
+    def process_theses(self, minutes: float = 3) -> None:
+        """AI bull / bear / watch for the top Multibagger candidates."""
+        import thesis as th
+        import time as _t
+        from summarize import QuotaExceeded
+
+        queue = self.state.get("thesisQueue") or []
+        if not queue or not os.environ.get("GEMINI_API_KEY"):
+            return
+        deadline = _t.time() + minutes * 60
+        done = 0
+        while queue and _t.time() < deadline:
+            batch, queue = queue[:th.BATCH], queue[th.BATCH:]
+            try:
+                got = th.write(batch)
+            except QuotaExceeded as e:
+                log.warning("theses paused (quota): %s", str(e)[:120])
+                queue = batch + queue
+                break
+            except Exception as e:
+                log.warning("thesis batch failed: %s", e)
+                continue
+            for sym, t in got.items():
+                self.store.set(f"companies/{sym}", {"thesis": {**t, "date": self.today.isoformat()}}, merge=True)
+                done += 1
+        self.state["thesisQueue"] = queue
+        log.info("theses: %d written, %d queued", done, len(queue))
 
     def process_profiles(self, minutes: float = 4) -> None:
         """'About', 'future potential' and sector for every company (Gemini
@@ -2327,7 +2402,9 @@ class Pipeline:
             cuts = [g for g in gdiff if g["direction"] in ("cut", "dropped")]
             if filed >= self.today - timedelta(days=2):
                 self.counters["summaries"] = self.counters.get("summaries", 0) + 1
-                body = "Detailed summary, guidance and Q&A" + (f" · {n_flags} red flags" if n_flags else "")
+                tops = [h for h in ((result.get("summary") or {}).get("highlights") or [])[:2] if h]
+                body = (" • ".join(t[:110] for t in tops) if tops else "Detailed summary, guidance and Q&A") \
+                    + (f" · {n_flags} red flags" if n_flags else "")
                 if cuts:
                     c0 = cuts[0]
                     body = (f"Guidance {c0['direction']}: {c0['label']} {c0['targetPeriod']} "
@@ -2501,6 +2578,12 @@ def main() -> None:
                 pipe.process_call_numbers(min(float(os.environ.get("NUMBERS_MINUTES", "2")), left() - 18))
             except Exception as e:
                 log.warning("concall numbers failed: %s", e)
+            pipe.save_state()
+        if not symbols and pipe.budget_ok("theses"):
+            try:  # bull / bear / watch for the top Multibagger candidates
+                pipe.process_theses(min(float(os.environ.get("THESIS_MINUTES", "3")), left() - 18))
+            except Exception as e:
+                log.warning("theses failed: %s", e)
             pipe.save_state()
         if not symbols and pipe.budget_ok("profiles"):
             try:

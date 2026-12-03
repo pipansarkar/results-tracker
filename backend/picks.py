@@ -404,3 +404,36 @@ def backtest(snaps: Dict[str, Dict], price_of, sector_of: Dict[str, str], indust
             "picks": [it["s"] for it in chosen],
         })
     return out
+
+
+def entry_zone(r: Dict, sector_pe: Optional[float] = None) -> Optional[str]:
+    """Is the price reasonable now?  'below' (below its 200-day trend: wait),
+    'stretched' (far above trend or rich vs sector), 'good' (near trend and
+    not expensive), else 'fair'."""
+    g = r.get
+    ext, pe = g("ext200"), g("pe")
+    if ext is None:
+        return None
+    if g("a200") == 0 or ext < 0:
+        return "below"
+    rich = pe is not None and sector_pe and pe > sector_pe * 1.6
+    if ext > 45 or (ext > 25 and rich):
+        return "stretched"
+    if ext <= 15 and not rich and (g("hi52") is None or g("hi52") <= -5 or ext <= 8):
+        return "good"
+    return "fair"
+
+
+def conviction(r: Dict) -> Optional[Dict]:
+    """High / Medium / Speculative, with a suggested position size (% of a
+    portfolio): how many score parts agree, liquidity, volatility, size."""
+    g = r.get
+    if g("mb") is None:
+        return None
+    strong_parts = sum(1 for v in (g("mbx") or []) if v is not None and v >= 60)
+    speculative = (g("liq") is not None and g("liq") < 1) or (g("vol") or 0) > 60 or (g("mc") or 0) < 800
+    if speculative:
+        return {"cv": "speculative", "size": "1-2%"}
+    if g("mb") >= 72 and strong_parts >= 5 and (g("vol") or 0) <= 45:
+        return {"cv": "high", "size": "5-7%"}
+    return {"cv": "medium", "size": "3-5%"}

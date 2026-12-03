@@ -156,7 +156,10 @@ def signals(ds: List[str], cl: List[float], val: List[float], today: date) -> Di
             out["vol"] = round(pstdev(rets) * (250 ** 0.5) * 100, 1)
     for n, key in ((200, "a200"), (50, "a50")):
         if len(cl) >= n:
-            out[key] = 1 if cl[-1] > sum(cl[-n:]) / n else 0
+            avg = sum(cl[-n:]) / n
+            out[key] = 1 if cl[-1] > avg else 0
+            if n == 200 and avg:
+                out["ext200"] = round((cl[-1] / avg - 1) * 100, 1)
     if len(cl) >= 2 and cl[-2]:
         out["d1"] = round((cl[-1] / cl[-2] - 1) * 100, 2)
     j = bisect_left(ds, (today - timedelta(days=91)).isoformat())

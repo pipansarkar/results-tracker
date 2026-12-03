@@ -1238,3 +1238,20 @@ def test_signal_change_alerts_and_superstars(tmp_path):
                   {"s": "Y", "d": "2026-07-01", "k": "block", "w": "MUKUL MAHAVIR AGRAWAL", "b": -1, "v": 2.0}])
     st = {x["name"]: x for x in fl.superstars(f, "2025-01-01")}
     assert st["Ashish Kacholia"]["buys"][0]["s"] == "X" and st["Mukul Agrawal"]["sells"][0]["s"] == "Y"
+
+
+def test_entry_zone_conviction_and_thesis_facts():
+    import picks as pk
+    import thesis as th
+    assert pk.entry_zone({"ext200": 8, "a200": 1, "pe": 25, "hi52": -12}, 24) == "good"
+    assert pk.entry_zone({"ext200": 60, "a200": 1, "pe": 30}, 25) == "stretched"
+    assert pk.entry_zone({"ext200": 30, "a200": 1, "pe": 60}, 25) == "stretched"   # far above trend and rich
+    assert pk.entry_zone({"ext200": -5, "a200": 0}, 25) == "below"
+    assert pk.entry_zone({"ext200": 20, "a200": 1, "pe": 25, "hi52": -2}, 25) == "fair"
+    hi = pk.conviction({"mb": 80, "mbx": [80, 70, 65, 60, 75, 70, 66, None, None], "liq": 5, "vol": 35, "mc": 3000})
+    assert hi == {"cv": "high", "size": "5-7%"}
+    assert pk.conviction({"mb": 80, "mbx": [], "liq": 0.5, "vol": 30, "mc": 3000})["cv"] == "speculative"
+    assert pk.conviction({"mb": 65, "mbx": [70, 50], "liq": 3, "vol": 40, "mc": 5000})["cv"] == "medium"
+    f = th.facts({"sec": "Auto", "mc": 2000, "rgt": 25, "pgt": 30, "rfl": "receivables"},
+                 {"callNumbers": {"positives": ["New plant"], "concerns": ["Input costs"]}})
+    assert "New plant" in f and "Input costs" in f and "receivables" in f
