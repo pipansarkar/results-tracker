@@ -2481,3 +2481,97 @@ class SectorInfo {
     ],
   );
 }
+
+/// One stock the user owns (kept only on the device).
+class Holding {
+  final String symbol;
+  final double quantity;
+  final double avgPrice;
+  const Holding(this.symbol, this.quantity, this.avgPrice);
+
+  double get invested => quantity * avgPrice;
+
+  factory Holding.fromMap(Map<String, dynamic> m) => Holding(
+    m['s'] as String,
+    (m['q'] as num).toDouble(),
+    (m['p'] as num).toDouble(),
+  );
+
+  Map<String, dynamic> toMap() => {'s': symbol, 'q': quantity, 'p': avgPrice};
+}
+
+/// What the app's rules say about a holding. Not investment advice.
+enum HoldingAction { addMore, hold, review, exit }
+
+class HoldingVerdict {
+  final HoldingAction action;
+  final List<String> reasons;
+  const HoldingVerdict(this.action, this.reasons);
+}
+
+/// Rules (same signals as the Multibagger picker, applied to your stock):
+/// - Consider exiting: thesis broken (sales and profit falling with warning
+///   signs) or a serious red flag (auditor exit, default, fraud...).
+/// - Review: weakening Growth Score, weak growth, headwind sector, possible
+///   cycle peak, or management sounding negative.
+/// - Add more: passes the picker's checks (has a Multibagger Potential score
+///   of 65+), healthy, and the position / sector isn't already too big.
+/// - Hold: everything else.
+HoldingVerdict holdingVerdict(
+  StockMetrics? m, {
+  required double weightPct,
+  required double sectorPct,
+}) {
+  if (m == null) {
+    return const HoldingVerdict(HoldingAction.hold, [
+      'No data for this stock yet',
+    ]);
+  }
+  final why = <String>[...m.healthWhy];
+  final h = m.health;
+  if (h == 'broken' || (h == 'redflag' && (m.eventFlags ?? 0) > 0)) {
+    return HoldingVerdict(
+      HoldingAction.exit,
+      why.isEmpty ? ['Thesis broken'] : why,
+    );
+  }
+  final weak = <String>[
+    if (h == 'weakening') 'Growth Score falling',
+    if (h == 'redflag') 'Red flags: ${m.redFlagCodes ?? ''}',
+    if ((m.profitGrowthTtm ?? 0) < 0) 'Profit down over 12 months',
+    if ((m.profitGrowth ?? 0) < -20) 'Latest-quarter profit down sharply',
+    if (m.sectorLabel == 'Headwind') 'Sector in a headwind',
+    if (m.cyclePeak) 'Margins far above normal: possible cycle peak',
+    if (m.healthWhy.any((w) => w.contains('Management sounded negative')))
+      'Management sounded negative',
+  ];
+  if (weak.isNotEmpty) {
+    return HoldingVerdict(HoldingAction.review, {...weak, ...why}.toList());
+  }
+  final mb = m.multibagger;
+  if (mb != null &&
+      mb >= 65 &&
+      (h == 'strong' || h == 'improving' || h == 'steady')) {
+    if (weightPct >= 20) {
+      return HoldingVerdict(HoldingAction.hold, [
+        'Strong signals (Multibagger Potential ${mb.round()}), but already '
+            '${weightPct.round()}% of your portfolio',
+        ...why,
+      ]);
+    }
+    if (sectorPct >= 35) {
+      return HoldingVerdict(HoldingAction.hold, [
+        'Strong signals, but ${sectorPct.round()}% of your portfolio is already in this sector',
+        ...why,
+      ]);
+    }
+    return HoldingVerdict(HoldingAction.addMore, [
+      'Multibagger Potential ${mb.round()}: growing strongly, no serious red flags',
+      ...why,
+    ]);
+  }
+  return HoldingVerdict(
+    HoldingAction.hold,
+    why.isEmpty ? ['Nothing alarming; signals are mixed'] : why,
+  );
+}

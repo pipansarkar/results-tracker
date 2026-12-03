@@ -211,6 +211,63 @@ final watchlistsProvider =
       WatchlistsNotifier.new,
     );
 
+// ---------------------------------------------------------------- holdings
+
+/// The user's own portfolio, saved only on the device. Each holding also
+/// gets push alerts for its results, concalls and red flags.
+class HoldingsNotifier extends Notifier<List<Holding>> {
+  static const _key = 'holdings';
+
+  @override
+  List<Holding> build() {
+    final raw = ref.read(prefsProvider).getString(_key);
+    if (raw == null) return const [];
+    try {
+      return [
+        for (final e in jsonDecode(raw) as List)
+          Holding.fromMap(Map<String, dynamic>.from(e as Map)),
+      ];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<void> _save(List<Holding> next) async {
+    final before = {for (final h in state) h.symbol};
+    state = next;
+    await ref
+        .read(prefsProvider)
+        .setString(_key, jsonEncode([for (final h in next) h.toMap()]));
+    if (!ref.read(firebaseEnabledProvider)) return;
+    final after = {for (final h in next) h.symbol};
+    try {
+      final fm = FirebaseMessaging.instance;
+      for (final s in after.difference(before)) {
+        await fm.requestPermission();
+        await fm.subscribeToTopic(topicForSymbol(s));
+      }
+      // Keep alerts if the stock is still on a watchlist.
+      final watched = ref.read(watchlistProvider).toSet();
+      for (final s in before.difference(after).difference(watched)) {
+        await fm.unsubscribeFromTopic(topicForSymbol(s));
+      }
+    } catch (e) {
+      debugPrint('FCM topic sync failed: $e');
+    }
+  }
+
+  /// Add a new holding, or replace the one with the same symbol.
+  Future<void> upsert(Holding h) async =>
+      _save([...state.where((x) => x.symbol != h.symbol), h]);
+
+  Future<void> remove(String symbol) async =>
+      _save(state.where((x) => x.symbol != symbol).toList());
+}
+
+final holdingsProvider = NotifierProvider<HoldingsNotifier, List<Holding>>(
+  HoldingsNotifier.new,
+);
+
 /// Every stock in any watchlist (for "Watchlist only" filters).
 final watchlistProvider = Provider<List<String>>(
   (ref) =>

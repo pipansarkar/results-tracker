@@ -24,14 +24,16 @@ from typing import Dict, List, Optional
 from growth import _avg, _band
 
 PARTS = ("growth", "compound", "smart", "undiscovered", "price", "mgmt", "sector", "visibility", "surprise")
-# Concall / analyst-meet signals (management 20 + visibility 8) are 28% of the score.
-WEIGHTS = {"growth": 24, "compound": 11, "smart": 10, "undiscovered": 3, "price": 9, "mgmt": 20, "sector": 10,
-           "visibility": 8, "surprise": 5}
+# Concall / analyst / investor-meet signals (management 14 + visibility 6) are
+# 20% of the score: forward-looking but self-reported, and not yet testable on
+# history. The weight can rise once a year of calls lets the weekly check test it.
+WEIGHTS = {"growth": 28, "compound": 13, "smart": 10, "undiscovered": 3, "price": 9, "mgmt": 14, "sector": 11,
+           "visibility": 6, "surprise": 6}
 MIN_W, MAX_W = 3, 45
 N_PICKS = 20
 ML_SHARE = 0.5  # once the ML model passes its test, half of the score
 # Bump when the picking rules change: the current month's list is then remade.
-RULES = "2026-12-03 v10 management outlook"
+RULES = "2026-12-03 v11 2 per sector, concalls 20%"
 LESSON_DAYS = 180
 PART_LABELS = {"growth": "growth", "compound": "compounding", "smart": "smart-money buying",
                "undiscovered": "under-discovered", "price": "price strength", "mgmt": "management",
@@ -201,7 +203,7 @@ def health(r: Dict) -> Dict:
     return {"hs": status, "hsw": why[:3]}
 
 
-MAX_PER_SECTOR = 3
+MAX_PER_SECTOR = 2
 MAX_PER_INDUSTRY = 2
 
 

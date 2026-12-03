@@ -309,6 +309,32 @@ void main() {
     expect(find.text('Tailwind'), findsOneWidget);
   });
 
+  testWidgets('My holdings: add a stock, see its signal and sector mix', (tester) async {
+    await pumpApp(tester);
+    await tester.tap(find.text('Watchlist').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('My holdings'));
+    await tester.pumpAndSettle();
+    expect(find.text('My holdings'), findsOneWidget);
+    await tester.tap(find.text('Add a holding').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'Stock'), 'HDFC');
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('HDFC Bank').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'Quantity'), '10');
+    await tester.enterText(find.widgetWithText(TextField, 'Average buy price (₹)'), '1500');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(find.text('Portfolio'), findsOneWidget);
+    expect(find.text('Sector mix'), findsOneWidget);
+    expect(
+      find.textContaining(RegExp(r'^(Add more|Hold|Review|Consider exiting)$')),
+      findsWidgets,
+    );
+  });
+
   testWidgets('Search bar finds a stock by name', (tester) async {
     await pumpApp(tester);
     await tester.tap(find.byType(SearchBar));

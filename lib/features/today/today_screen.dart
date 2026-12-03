@@ -473,6 +473,11 @@ class _QuickActions extends StatelessWidget {
         'Orders',
         () => context.push('/orders'),
       ),
+      (
+        Icons.account_balance_wallet_outlined,
+        'Holdings',
+        () => context.push('/holdings'),
+      ),
       (Icons.auto_awesome, 'Picks', () => context.push('/picks')),
       (Icons.pie_chart_outline, 'Sectors', () => context.push('/sectors')),
       (Icons.rocket_launch_outlined, 'IPOs', () => context.push('/ipos')),

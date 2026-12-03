@@ -12,6 +12,7 @@ import 'features/concall/concall_screen.dart';
 import 'features/deals/deals_screen.dart';
 import 'features/ipo/ipo_screen.dart';
 import 'features/orders/orders_screen.dart';
+import 'features/holdings/holdings_screen.dart';
 import 'features/picks/picks_screen.dart';
 import 'features/sectors/sectors_screen.dart';
 import 'features/weekly/weekly_screen.dart';
@@ -73,6 +74,7 @@ GoRouter buildRouter() => GoRouter(
     GoRoute(path: '/deals', builder: (_, _) => const DealsScreen()),
     GoRoute(path: '/orders', builder: (_, _) => const OrdersScreen()),
     GoRoute(path: '/picks', builder: (_, _) => const PicksScreen()),
+    GoRoute(path: '/holdings', builder: (_, _) => const HoldingsScreen()),
     GoRoute(path: '/sectors', builder: (_, _) => const SectorsScreen()),
     GoRoute(path: '/ipos', builder: (_, _) => const IpoScreen()),
     GoRoute(
