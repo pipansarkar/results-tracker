@@ -919,7 +919,7 @@ def test_flows_signals_and_party_kinds():
 def test_multibagger_score_gates_and_track_record():
     from datetime import date
     import picks as pk
-    good = {"s": "A", "gs": 80, "gx": [80, 70, None, None, 60, None, 70, None], "mc": 2000, "liq": 2,
+    good = {"s": "A", "gs": 80, "gx": [80, 70, None, None, 60, None, 70, None], "mc": 2000, "liq": 2, "rgt": 25, "pgt": 30, "rg": 20, "pg": 15, 
             "iroce": 30, "gyrs": 5, "cc": 1.0, "pb12": 0.3, "inst": 4, "calls12": 1, "promise": 90}
     assert 60 < pk.score(good)["mb"] <= 100
     assert pk.score({**good, "evf": 1}) == {}       # auditor exit etc.
@@ -1008,8 +1008,8 @@ def test_cyclical_businesses_are_not_picked():
     assert not pk.is_cyclical("Services", "Environmental Services")
     assert not pk.is_cyclical("Services", "Price comparison platform")
     assert not pk.is_cyclical("Information Technology", "IT Services")
-    assert pk.score({"s": "A", "gs": 80, "mc": 1000, "cyl": 1}) == {}
-    assert pk.score({"s": "B", "gs": 80, "mc": 1000})["mb"] > 0
+    assert pk.score({"s": "A", "gs": 80, "mc": 1000, "cyl": 1, "rgt": 25, "pgt": 30, "rg": 20, "pg": 15, }) == {}
+    assert pk.score({"s": "B", "gs": 80, "mc": 1000, "rgt": 25, "pgt": 30, "rg": 20, "pg": 15, })["mb"] > 0
 
 
 def test_surprise_and_visibility_parts():
@@ -1027,7 +1027,7 @@ def test_surprise_and_visibility_parts():
     assert v["ob"] == 3.0 and v["obg"] == 50.0 and v["ce"] == 40
     p = pk.parts({"gs": 70, **s, **v})
     assert p["surprise"] >= 70 and p["visibility"] >= 80
-    assert len(pk.score({"s": "A", "gs": 70, "mc": 1000, **s, **v})["mbx"]) == len(pk.PARTS)
+    assert len(pk.score({"s": "A", "gs": 70, "mc": 1000, "rgt": 25, "pgt": 30, "rg": 20, "pg": 15, **s, **v})["mbx"]) == len(pk.PARTS)
 
 
 def test_picks_are_diversified_across_sectors_and_industries():
@@ -1076,6 +1076,7 @@ def test_picker_backtest_uses_only_past_data_and_counts_multibaggers():
         snaps["2021-12-31"][f"S{i}"] = {
             "rgt": 30 if good else -5, "pgt": 35 if good else -10, "mt": 2 if good else -2, "cons": 100 if good else 25,
             "ret": 25 if good else 5, "de": 0.2, "mc": 1500, "m6": 20 if good else -10, "m12": 40, "hi52": -5,
+            "rg": 25 if good else -5, "pg": 30 if good else -10,
             "iroce": 30 if good else 5, "gyrs": 4, "sg": 15, "sp": 20}
         prices[(f"S{i}", "2021-12-31")] = 100
         prices[(f"S{i}", "now")] = 300 if good else 90
@@ -1162,3 +1163,15 @@ def test_split_in_a_thinly_traded_stock_is_adjusted_across_no_trade_days():
     assert round(cl[0], 1) == 50.0                    # split adjusted
     assert cl[2] == 40.0 and round(cl[1], 1) == 51.0  # the fall is kept
     assert px._clean_ratio(0.5) and px._clean_ratio(2 / 3) and not px._clean_ratio(0.78)
+
+
+def test_picks_require_strong_growth_now_and_skip_holding_companies():
+    import picks as pk
+    good = {"s": "G", "gs": 80, "mc": 2000, "rgt": 25, "pgt": 30, "rg": 20, "pg": 15, "mt": 0.5,
+            "ind": "Auto Components"}
+    assert pk.score(good)["mb"] > 0
+    assert pk.score({**good, "pg": -86}) == {}                 # latest-quarter profit collapse (CEAT case)
+    assert pk.score({**good, "pgt": -14.7, "mt": -17.9}) == {}  # profit + margins falling
+    assert pk.score({**good, "pgt": 3.2}) == {}                # weak 12-month profit growth
+    assert pk.score({**good, "rgt": 8.2}) == {}                # weak 12-month sales growth
+    assert pk.score({**good, "ind": "Investment Company"}) == {}

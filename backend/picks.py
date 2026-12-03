@@ -30,7 +30,7 @@ MIN_W, MAX_W = 3, 45
 N_PICKS = 20
 ML_SHARE = 0.5  # once the ML model passes its test, half of the score
 # Bump when the picking rules change: the current month's list is then remade.
-RULES = "2026-12-03 v8 offshore out"
+RULES = "2026-12-03 v9 growth gates, no holding cos"
 LESSON_DAYS = 180
 PART_LABELS = {"growth": "growth", "compound": "compounding", "smart": "smart-money buying",
                "undiscovered": "under-discovered", "price": "price strength", "mgmt": "management",
@@ -92,9 +92,32 @@ def is_cyclical(sector: str, industry: str) -> bool:
     return (sector or "") in CYCLICAL_SECTORS or any(re.search(r"\b" + re.escape(w), ind) for w in CYCLICAL_WORDS)
 
 
+# A multibagger has to be growing strongly *now*; nothing else (cheapness,
+# price trend, the ML model) may stand in for that.
+MIN_SALES_TTM, MIN_PROFIT_TTM = 15.0, 15.0     # % growth over the last 12 months
+MIN_SALES_QTR, MIN_PROFIT_QTR = 10.0, 0.0      # latest quarter vs a year ago
+MAX_MARGIN_DROP = 3.0                          # EBITDA margin points over a year
+HOLDING_WORDS = ("investment company", "investment holding", "holding company", "holdco")
+
+
+def growing_now(r: Dict) -> bool:
+    g = r.get
+    return (g("rgt") is not None and g("rgt") >= MIN_SALES_TTM
+            and g("pgt") is not None and g("pgt") >= MIN_PROFIT_TTM
+            and g("rg") is not None and g("rg") >= MIN_SALES_QTR
+            and g("pg") is not None and g("pg") >= MIN_PROFIT_QTR
+            and (g("mt") is None or g("mt") > -MAX_MARGIN_DROP))
+
+
+def is_holding(industry: str) -> bool:
+    ind = (industry or "").lower()
+    return any(w in ind for w in HOLDING_WORDS)
+
+
 def eligible(r: Dict) -> bool:
     g = r.get
     return (g("gs") is not None and g("gs") >= 55 and (g("evf") or 0) == 0 and (g("rf") or 0) <= 1
+            and growing_now(r) and not is_holding(g("ind") or "")
             and not g("cyc") and not g("cyl") and g("secl") != "Headwind"
             and g("mc") is not None and g("mc") <= 20000 and (g("liq") is None or g("liq") >= 0.3))
 
@@ -274,6 +297,7 @@ def backtest(snaps: Dict[str, Dict], price_of, sector_of: Dict[str, str], indust
         rows = []
         for s, f in feats.items():
             r = {"s": s, "gs": growth_score(f), "mc": f.get("mc"), "rgt": f.get("rgt"), "pgt": f.get("pgt"),
+                 "rg": f.get("rg"), "pg": f.get("pg"),
                  "m6": f.get("m6"), "m12": f.get("m12"), "hi52": f.get("hi52"), "mt": f.get("mt"),
                  "sec": sector_of.get(s, ""), "ind": industry_of.get(s, "")}
             r.update({k: f.get(k) for k in ("iroce", "gyrs", "cc", "pb12", "inst6", "star12", "ib12", "inst",
