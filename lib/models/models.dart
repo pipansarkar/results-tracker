@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 // Data models. Field names match the Firestore documents written by the
 // Python pipeline in backend/ (see backend/firestore_io.py).
 // All money values are in ₹ crore.
@@ -305,7 +306,7 @@ class Company {
 class ManagementOutlook {
   final String? period, date, demand, marginOutlook, revenueTargetFY;
   final double? confidence, guidedNextYear, guidedMultiYear, revenueTargetCr;
-  final double? orderBookCr, capacityAddPct, capexCr;
+  final double? orderBookCr, capacityAddPct, capexCr, qaDirectness;
   final List<String> positives, concerns;
   const ManagementOutlook({
     this.period,
@@ -320,6 +321,7 @@ class ManagementOutlook {
     this.orderBookCr,
     this.capacityAddPct,
     this.capexCr,
+    this.qaDirectness,
     this.positives = const [],
     this.concerns = const [],
   });
@@ -345,6 +347,7 @@ class ManagementOutlook {
       orderBookCr: _d(m['orderBookCr']),
       capacityAddPct: _d(m['capacityAddPct']),
       capexCr: _d(m['capexCr']),
+      qaDirectness: _d(m['qaDirectness']),
       positives: [
         for (final p in (m['positives'] as List? ?? const [])) p.toString(),
       ],
@@ -2482,22 +2485,249 @@ class SectorInfo {
   );
 }
 
-/// One stock the user owns (kept only on the device).
+/// One purchase of a holding: quantity, price and (optional) buy date.
+class Lot {
+  final double quantity, price;
+  final DateTime? date;
+  const Lot(this.quantity, this.price, [this.date]);
+
+  factory Lot.fromMap(Map<String, dynamic> m) => Lot(
+    (m['q'] as num).toDouble(),
+    (m['p'] as num).toDouble(),
+    m['d'] == null ? null : DateTime.tryParse(m['d'] as String),
+  );
+
+  Map<String, dynamic> toMap() => {
+    'q': quantity,
+    'p': price,
+    if (date != null) 'd': date!.toIso8601String().substring(0, 10),
+  };
+}
+
+/// One stock the user owns (kept only on the device): its purchase lots and
+/// an optional target share of the portfolio (%).
 class Holding {
   final String symbol;
-  final double quantity;
-  final double avgPrice;
-  const Holding(this.symbol, this.quantity, this.avgPrice);
+  final List<Lot> lots;
+  final double? targetPct;
+  const Holding(this.symbol, this.lots, {this.targetPct});
 
-  double get invested => quantity * avgPrice;
+  double get quantity => lots.fold(0, (a, l) => a + l.quantity);
+  double get invested => lots.fold(0, (a, l) => a + l.quantity * l.price);
+  double get avgPrice => quantity > 0 ? invested / quantity : 0;
+
+  Holding copyWith({
+    List<Lot>? lots,
+    double? targetPct,
+    bool clearTarget = false,
+  }) => Holding(
+    symbol,
+    lots ?? this.lots,
+    targetPct: clearTarget ? null : (targetPct ?? this.targetPct),
+  );
 
   factory Holding.fromMap(Map<String, dynamic> m) => Holding(
     m['s'] as String,
-    (m['q'] as num).toDouble(),
-    (m['p'] as num).toDouble(),
+    m['lots'] != null
+        ? [
+            for (final l in m['lots'] as List)
+              Lot.fromMap(Map<String, dynamic>.from(l as Map)),
+          ]
+        : [
+            Lot((m['q'] as num).toDouble(), (m['p'] as num).toDouble()),
+          ], // older format
+    targetPct: (m['t'] as num?)?.toDouble(),
   );
 
-  Map<String, dynamic> toMap() => {'s': symbol, 'q': quantity, 'p': avgPrice};
+  Map<String, dynamic> toMap() => {
+    's': symbol,
+    'lots': [for (final l in lots) l.toMap()],
+    if (targetPct != null) 't': targetPct,
+  };
+}
+
+/// Annualised return (XIRR) of cash flows; null if it can't be solved.
+double? xirr(List<(DateTime, double)> flows) {
+  if (flows.length < 2 ||
+      !flows.any((f) => f.$2 < 0) ||
+      !flows.any((f) => f.$2 > 0))
+    return null;
+  final t0 = flows.map((f) => f.$1).reduce((a, b) => a.isBefore(b) ? a : b);
+  double npv(double r) => flows.fold(0, (s, f) {
+    final years = f.$1.difference(t0).inDays / 365.0;
+    return s + f.$2 / math.pow(1 + r, years);
+  });
+  double lo = -0.99, hi = 10;
+  if (npv(lo) * npv(hi) > 0) return null;
+  for (var i = 0; i < 200; i++) {
+    final mid = (lo + hi) / 2;
+    if (npv(lo) * npv(mid) <= 0) {
+      hi = mid;
+    } else {
+      lo = mid;
+    }
+  }
+  return (lo + hi) / 2 * 100;
+}
+
+/// Capital-gains view if everything were sold today (India, from FY25:
+/// short-term 20%, long-term 12.5% above ₹1.25 lakh a year; listed shares
+/// held > 12 months are long-term). An estimate, not tax advice.
+class TaxView {
+  final double stcg, ltcg, estTax, lossesAvailable, ltcgExemptionLeft;
+  final List<String> tips;
+  const TaxView({
+    this.stcg = 0,
+    this.ltcg = 0,
+    this.estTax = 0,
+    this.lossesAvailable = 0,
+    this.ltcgExemptionLeft = 125000,
+    this.tips = const [],
+  });
+}
+
+TaxView taxView(
+  List<Holding> holdings,
+  Map<String, double?> prices,
+  DateTime today,
+) {
+  double stcg = 0, ltcg = 0, loss = 0;
+  var undated = 0;
+  final tips = <String>[];
+  for (final h in holdings) {
+    final price = prices[h.symbol];
+    if (price == null) continue;
+    for (final l in h.lots) {
+      if (l.date == null) {
+        undated++;
+        continue;
+      }
+      final gain = (price - l.price) * l.quantity;
+      final long = today.difference(l.date!).inDays > 365;
+      if (gain < 0) {
+        loss += -gain;
+        if (-gain > 5000) {
+          tips.add(
+            '${h.symbol}: ${long ? 'long' : 'short'}-term loss of ₹${(-gain).round()} can offset gains if booked',
+          );
+        }
+      } else if (long) {
+        ltcg += gain;
+      } else {
+        stcg += gain;
+        final days = 366 - today.difference(l.date!).inDays;
+        if (days > 0 && days <= 60 && gain > 10000) {
+          tips.add(
+            '${h.symbol}: becomes long-term in $days days (12.5% instead of 20%)',
+          );
+        }
+      }
+    }
+  }
+  final taxableLtcg = math.max(0.0, ltcg - 125000);
+  final est = stcg * 0.20 + taxableLtcg * 0.125;
+  if (ltcg > 0 && ltcg < 125000) {
+    tips.add(
+      'Long-term gains of ₹${ltcg.round()} are within the ₹1.25 lakh yearly exemption: '
+      'booking and re-buying them resets your cost tax-free',
+    );
+  }
+  if (undated > 0)
+    tips.add(
+      '$undated purchase(s) have no buy date: add dates for an accurate view',
+    );
+  return TaxView(
+    stcg: stcg,
+    ltcg: ltcg,
+    estTax: est,
+    lossesAvailable: loss,
+    ltcgExemptionLeft: math.max(0, 125000 - ltcg),
+    tips: tips,
+  );
+}
+
+/// Market mood (meta/market): breadth and trend across all tracked stocks.
+class MarketMood {
+  final double mood;
+  final String label, regime;
+  final double? above200, above50, nearHigh, advancing, m1, m6;
+  final int tailwinds, headwinds;
+  final List<(String, double)> history;
+  const MarketMood({
+    required this.mood,
+    required this.label,
+    required this.regime,
+    this.above200,
+    this.above50,
+    this.nearHigh,
+    this.advancing,
+    this.m1,
+    this.m6,
+    this.tailwinds = 0,
+    this.headwinds = 0,
+    this.history = const [],
+  });
+
+  static MarketMood? fromMap(Map<String, dynamic>? m) {
+    if (m == null || m['mood'] == null) return null;
+    return MarketMood(
+      mood: (m['mood'] as num).toDouble(),
+      label: m['label'] as String? ?? '',
+      regime: m['regime'] as String? ?? 'up',
+      above200: _d(m['above200']),
+      above50: _d(m['above50']),
+      nearHigh: _d(m['nearHigh']),
+      advancing: _d(m['advancing']),
+      m1: _d(m['m1']),
+      m6: _d(m['m6']),
+      tailwinds: (m['tailwinds'] as num?)?.toInt() ?? 0,
+      headwinds: (m['headwinds'] as num?)?.toInt() ?? 0,
+      history: [
+        for (final e in (m['history'] as List? ?? const []))
+          ((e as List)[0] as String, (e[1] as num).toDouble()),
+      ],
+    );
+  }
+}
+
+/// A well-known investor's bulk/block deals (meta/superstars).
+class StarDeal {
+  final String symbol, last;
+  final double net;
+  final int deals;
+  const StarDeal(this.symbol, this.net, this.last, this.deals);
+
+  factory StarDeal.fromMap(Map<String, dynamic> m) => StarDeal(
+    m['s'] as String,
+    _d(m['net']) ?? 0,
+    m['last'] as String? ?? '',
+    (m['deals'] as num?)?.toInt() ?? 0,
+  );
+}
+
+class Superstar {
+  final String name;
+  final String? last;
+  final List<StarDeal> buys, sells;
+  const Superstar(
+    this.name, {
+    this.last,
+    this.buys = const [],
+    this.sells = const [],
+  });
+
+  factory Superstar.fromMap(Map<String, dynamic> m) => Superstar(
+    m['name'] as String,
+    last: m['last'] as String?,
+    buys: [
+      for (final e in (m['buys'] as List? ?? const []))
+        StarDeal.fromMap(Map<String, dynamic>.from(e as Map)),
+    ],
+    sells: [
+      for (final e in (m['sells'] as List? ?? const []))
+        StarDeal.fromMap(Map<String, dynamic>.from(e as Map)),
+    ],
+  );
 }
 
 /// What the app's rules say about a holding. Not investment advice.

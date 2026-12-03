@@ -183,6 +183,20 @@ class FirestoreRepository implements Repository {
   }
 
   @override
+  Future<MarketMood?> marketMood() async => MarketMood.fromMap(
+    (await _db.collection('meta').doc('market').get()).data(),
+  );
+
+  @override
+  Future<List<Superstar>> superstars() async {
+    final doc = await _db.collection('meta').doc('superstars').get();
+    return [
+      for (final e in (doc.data()?['investors'] as List? ?? []))
+        Superstar.fromMap(Map<String, dynamic>.from(e as Map)),
+    ];
+  }
+
+  @override
   Future<List<SectorInfo>> sectors() async {
     final doc = await _db.collection('meta').doc('sectors').get();
     return [

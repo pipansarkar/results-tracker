@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -64,6 +66,14 @@ class HoldingsScreen extends ConsumerWidget {
         title: const Text('My holdings'),
         actions: [
           IconButton(
+            tooltip: 'Import from your broker',
+            icon: const Icon(Icons.upload_file_outlined),
+            onPressed: () => showDialog<void>(
+              context: context,
+              builder: (_) => const _ImportDialog(),
+            ),
+          ),
+          IconButton(
             tooltip: 'Add a holding',
             icon: const Icon(Icons.add),
             onPressed: () => _edit(context, ref, null),
@@ -90,6 +100,31 @@ class HoldingsScreen extends ConsumerWidget {
                   total: total,
                   invested: invested,
                   verdicts: verdicts.values.toList(),
+                  xirrPct: xirr([
+                    for (final r in rows)
+                      for (final l in r.$1.lots)
+                        if (l.date != null) (l.date!, -l.quantity * l.price),
+                    (
+                      DateTime.now(),
+                      rows.fold<double>(
+                        0,
+                        (a, r) =>
+                            a +
+                            r.$1.lots
+                                .where((l) => l.date != null)
+                                .fold<double>(
+                                  0,
+                                  (b, l) =>
+                                      b + l.quantity * (r.$2?.price ?? l.price),
+                                ),
+                      ),
+                    ),
+                  ]),
+                ),
+                _TaxCard(
+                  taxView(holdings, {
+                    for (final r in rows) r.$1.symbol: r.$2?.price,
+                  }, DateTime.now()),
                 ),
                 _SectorMix(
                   bySector: bySector,
@@ -103,6 +138,7 @@ class HoldingsScreen extends ConsumerWidget {
                     m: r.$2,
                     name: r.$3?.name,
                     weightPct: total > 0 ? valueOf(r) / total * 100 : 0,
+                    total: total,
                     verdict: verdicts[r.$1.symbol]!,
                     onEdit: () => _edit(context, ref, r.$1),
                   ),
@@ -129,12 +165,16 @@ class HoldingsScreen extends ConsumerWidget {
   };
 
   Future<void> _edit(BuildContext context, WidgetRef ref, Holding? h) async {
-    final result = await showDialog<Holding?>(
+    if (h != null) {
+      await showDialog<void>(context: context, builder: (_) => _EditDialog(h));
+      return;
+    }
+    final result = await showDialog<(String, Lot)?>(
       context: context,
-      builder: (_) => _HoldingDialog(initial: h),
+      builder: (_) => const _AddLotDialog(),
     );
     if (result != null) {
-      await ref.read(holdingsProvider.notifier).upsert(result);
+      await ref.read(holdingsProvider.notifier).addLot(result.$1, result.$2);
     }
   }
 }
@@ -205,9 +245,11 @@ class _Summary extends StatelessWidget {
     required this.total,
     required this.invested,
     required this.verdicts,
+    this.xirrPct,
   });
   final double total, invested;
   final List<HoldingVerdict> verdicts;
+  final double? xirrPct;
 
   @override
   Widget build(BuildContext context) {
@@ -234,6 +276,12 @@ class _Summary extends StatelessWidget {
                 fontWeight: FontWeight.w600,
               ),
             ),
+            Text(
+              xirrPct == null
+                  ? 'Add buy dates to see your yearly return (XIRR)'
+                  : 'Yearly return (XIRR): ${_pct(xirrPct!)}',
+              style: text.bodySmall,
+            ),
             const SizedBox(height: 10),
             Wrap(
               spacing: 8,
@@ -249,6 +297,60 @@ class _Summary extends StatelessWidget {
                       ],
                     ),
               ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _TaxCard extends StatelessWidget {
+  const _TaxCard(this.t);
+  final TaxView t;
+
+  @override
+  Widget build(BuildContext context) {
+    if (t.stcg == 0 &&
+        t.ltcg == 0 &&
+        t.lossesAvailable == 0 &&
+        t.tips.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    final text = Theme.of(context).textTheme;
+    Widget row(String a, String b) => Padding(
+      padding: const EdgeInsets.only(top: 3),
+      child: Row(
+        children: [
+          Expanded(child: Text(a, style: text.bodySmall)),
+          Text(b, style: text.bodyMedium),
+        ],
+      ),
+    );
+    return Card(
+      margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Tax if you sold everything today', style: text.titleMedium),
+            row('Short-term gains (held ≤ 1 year, 20%)', _rupees(t.stcg)),
+            row(
+              'Long-term gains (held > 1 year, 12.5% above ₹1.25 L)',
+              _rupees(t.ltcg),
+            ),
+            row('Losses you could book', _rupees(t.lossesAvailable)),
+            row('Estimated tax', _rupees(t.estTax)),
+            for (final tip in t.tips.take(4))
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text('💡 $tip', style: text.bodySmall),
+              ),
+            const SizedBox(height: 4),
+            Text(
+              'An estimate for listed shares, not tax advice.',
+              style: text.bodySmall,
             ),
           ],
         ),
@@ -346,13 +448,14 @@ class _HoldingTile extends StatelessWidget {
     required this.m,
     required this.name,
     required this.weightPct,
+    required this.total,
     required this.verdict,
     required this.onEdit,
   });
   final Holding holding;
   final StockMetrics? m;
   final String? name;
-  final double weightPct;
+  final double weightPct, total;
   final HoldingVerdict verdict;
   final VoidCallback onEdit;
 
@@ -406,6 +509,16 @@ class _HoldingTile extends StatelessWidget {
                     fontWeight: FontWeight.w600,
                   ),
                 ),
+              if (holding.targetPct != null &&
+                  (weightPct - holding.targetPct!).abs() >= 2)
+                Text(
+                  weightPct > holding.targetPct!
+                      ? 'Above your ${holding.targetPct!.toStringAsFixed(0)}% target: trim about '
+                            '${_rupees((weightPct - holding.targetPct!) / 100 * total)}'
+                      : 'Below your ${holding.targetPct!.toStringAsFixed(0)}% target: top up about '
+                            '${_rupees((holding.targetPct! - weightPct) / 100 * total)}',
+                  style: text.bodySmall?.copyWith(fontWeight: FontWeight.w600),
+                ),
               const SizedBox(height: 4),
               for (final r in verdict.reasons.take(3))
                 Padding(
@@ -420,22 +533,19 @@ class _HoldingTile extends StatelessWidget {
   }
 }
 
-class _HoldingDialog extends ConsumerStatefulWidget {
-  const _HoldingDialog({this.initial});
-  final Holding? initial;
+/// Add a purchase (a new holding, or another lot of one you already own).
+class _AddLotDialog extends ConsumerStatefulWidget {
+  const _AddLotDialog();
 
   @override
-  ConsumerState<_HoldingDialog> createState() => _HoldingDialogState();
+  ConsumerState<_AddLotDialog> createState() => _AddLotDialogState();
 }
 
-class _HoldingDialogState extends ConsumerState<_HoldingDialog> {
-  late String? _symbol = widget.initial?.symbol;
-  late final _qty = TextEditingController(
-    text: widget.initial == null ? '' : widget.initial!.quantity.toString(),
-  );
-  late final _price = TextEditingController(
-    text: widget.initial == null ? '' : widget.initial!.avgPrice.toString(),
-  );
+class _AddLotDialogState extends ConsumerState<_AddLotDialog> {
+  String? _symbol;
+  DateTime? _date;
+  final _qty = TextEditingController();
+  final _price = TextEditingController();
 
   @override
   void dispose() {
@@ -453,15 +563,11 @@ class _HoldingDialogState extends ConsumerState<_HoldingDialog> {
     final valid =
         _symbol != null && qty != null && qty > 0 && price != null && price > 0;
     return AlertDialog(
-      title: Text(
-        widget.initial == null
-            ? 'Add a holding'
-            : 'Edit ${widget.initial!.symbol}',
-      ),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (widget.initial == null)
+      title: const Text('Add a holding'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
             Autocomplete<CompanyLite>(
               displayStringForOption: (c) => '${c.name} (${c.symbol})',
               optionsBuilder: (v) {
@@ -482,44 +588,311 @@ class _HoldingDialogState extends ConsumerState<_HoldingDialog> {
                 decoration: const InputDecoration(labelText: 'Stock'),
               ),
             ),
-          TextField(
-            controller: _qty,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: const InputDecoration(labelText: 'Quantity'),
-            onChanged: (_) => setState(() {}),
-          ),
-          TextField(
-            controller: _price,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: const InputDecoration(
-              labelText: 'Average buy price (₹)',
+            TextField(
+              controller: _qty,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: const InputDecoration(labelText: 'Quantity'),
+              onChanged: (_) => setState(() {}),
             ),
-            onChanged: (_) => setState(() {}),
-          ),
-        ],
+            TextField(
+              controller: _price,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: const InputDecoration(
+                labelText: 'Average buy price (₹)',
+              ),
+              onChanged: (_) => setState(() {}),
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    _date == null
+                        ? 'Buy date (for returns & tax)'
+                        : 'Bought ${_date!.toIso8601String().substring(0, 10)}',
+                  ),
+                ),
+                TextButton(
+                  onPressed: () async {
+                    final d = await showDatePicker(
+                      context: context,
+                      firstDate: DateTime(2000),
+                      lastDate: DateTime.now(),
+                      initialDate: _date ?? DateTime.now(),
+                    );
+                    if (d != null) setState(() => _date = d);
+                  },
+                  child: const Text('Pick date'),
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
       actions: [
-        if (widget.initial != null)
-          TextButton(
-            onPressed: () async {
-              await ref
-                  .read(holdingsProvider.notifier)
-                  .remove(widget.initial!.symbol);
-              if (context.mounted) Navigator.pop(context);
-            },
-            child: const Text('Remove'),
-          ),
         TextButton(
           onPressed: () => Navigator.pop(context),
           child: const Text('Cancel'),
         ),
         FilledButton(
           onPressed: valid
-              ? () => Navigator.pop(context, Holding(_symbol!, qty, price))
+              ? () => Navigator.pop(context, (_symbol!, Lot(qty, price, _date)))
               : null,
           child: const Text('Save'),
         ),
       ],
     );
   }
+}
+
+/// Edit a holding: target %, its lots, or remove it.
+class _EditDialog extends ConsumerStatefulWidget {
+  const _EditDialog(this.holding);
+  final Holding holding;
+
+  @override
+  ConsumerState<_EditDialog> createState() => _EditDialogState();
+}
+
+class _EditDialogState extends ConsumerState<_EditDialog> {
+  late List<Lot> _lots = [...widget.holding.lots];
+  late final _target = TextEditingController(
+    text: widget.holding.targetPct?.toString() ?? '',
+  );
+
+  @override
+  void dispose() {
+    _target.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    return AlertDialog(
+      title: Text('Edit ${widget.holding.symbol}'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextField(
+              controller: _target,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: const InputDecoration(
+                labelText: 'Target % of portfolio (optional)',
+                helperText: 'Used to suggest trimming or topping up',
+              ),
+            ),
+            const SizedBox(height: 12),
+            Text('Purchases', style: text.labelLarge),
+            for (final (i, l) in _lots.indexed)
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '${l.quantity} @ ₹${l.price}${l.date != null ? ' on ${l.date!.toIso8601String().substring(0, 10)}' : ' (no date)'}',
+                      style: text.bodySmall,
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Remove this purchase',
+                    icon: const Icon(Icons.close, size: 18),
+                    onPressed: _lots.length > 1
+                        ? () => setState(() => _lots = [..._lots]..removeAt(i))
+                        : null,
+                  ),
+                ],
+              ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () async {
+            await ref
+                .read(holdingsProvider.notifier)
+                .remove(widget.holding.symbol);
+            if (context.mounted) Navigator.pop(context);
+          },
+          child: const Text('Remove holding'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () async {
+            final t = double.tryParse(_target.text.trim());
+            await ref
+                .read(holdingsProvider.notifier)
+                .upsert(
+                  widget.holding.copyWith(
+                    lots: _lots,
+                    targetPct: t,
+                    clearTarget: t == null,
+                  ),
+                );
+            if (context.mounted) Navigator.pop(context);
+          },
+          child: const Text('Save'),
+        ),
+      ],
+    );
+  }
+}
+
+/// Paste a holdings file exported from a broker (Zerodha, Groww, Upstox...).
+class _ImportDialog extends ConsumerStatefulWidget {
+  const _ImportDialog();
+
+  @override
+  ConsumerState<_ImportDialog> createState() => _ImportDialogState();
+}
+
+class _ImportDialogState extends ConsumerState<_ImportDialog> {
+  final _text = TextEditingController();
+  String? _result;
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Import from your broker'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Download your holdings as CSV from your broker (e.g. Zerodha '
+              'Console → Portfolio → Holdings → Download), open it, copy all '
+              'and paste here. Needs columns for the stock (symbol or name), '
+              'quantity and average price.',
+              style: TextStyle(fontSize: 12),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _text,
+              minLines: 5,
+              maxLines: 10,
+              decoration: const InputDecoration(
+                border: OutlineInputBorder(),
+                hintText: 'Paste CSV here',
+              ),
+            ),
+            if (_result != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(_result!, style: const TextStyle(fontSize: 12)),
+              ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Close'),
+        ),
+        FilledButton(
+          onPressed: () async {
+            final companies =
+                ref.read(companiesProvider).value ?? const <CompanyLite>[];
+            final (lots, skipped) = parseBrokerCsv(_text.text, companies);
+            for (final (sym, lot) in lots) {
+              await ref.read(holdingsProvider.notifier).addLot(sym, lot);
+            }
+            setState(
+              () => _result =
+                  'Imported ${lots.length} holding(s).${skipped.isEmpty ? '' : ' Not matched: ${skipped.take(8).join(', ')}'}',
+            );
+          },
+          child: const Text('Import'),
+        ),
+      ],
+    );
+  }
+}
+
+/// Parse a broker holdings CSV: returns (symbol, lot) pairs and unmatched rows.
+(List<(String, Lot)>, List<String>) parseBrokerCsv(
+  String csv,
+  List<CompanyLite> companies,
+) {
+  final lines = csv
+      .split(RegExp(r'\r?\n'))
+      .where((l) => l.trim().isNotEmpty)
+      .toList();
+  if (lines.length < 2) return (const [], const []);
+  List<String> cells(String l) => l
+      .split(RegExp(r',(?=(?:[^"]*"[^"]*")*[^"]*$)'))
+      .map((c) => c.replaceAll('"', '').trim())
+      .toList();
+  final head = cells(lines.first).map((h) => h.toLowerCase()).toList();
+  int col(List<String> keys) => head.indexWhere((h) => keys.any(h.contains));
+  final cSym = col([
+    'symbol',
+    'instrument',
+    'scrip',
+    'tradingsymbol',
+    'stock',
+    'name',
+    'company',
+  ]);
+  final cQty = col(['qty', 'quantity', 'shares']);
+  final cAvg = col([
+    'avg',
+    'average',
+    'buy price',
+    'cost price',
+    'purchase price',
+  ]);
+  if (cSym < 0 || cQty < 0 || cAvg < 0)
+    return (
+      const [],
+      ['Could not find stock / quantity / average price columns'],
+    );
+  final bySym = {for (final c in companies) c.symbol.toUpperCase(): c.symbol};
+  final out = <(String, Lot)>[];
+  final skipped = <String>[];
+  for (final l in lines.skip(1)) {
+    final c = cells(l);
+    if (c.length <= [cSym, cQty, cAvg].reduce(math.max)) continue;
+    final raw = c[cSym].replaceAll(RegExp(r'-(EQ|BE|BZ)$'), '').trim();
+    final qty = double.tryParse(c[cQty].replaceAll(',', ''));
+    final avg = double.tryParse(c[cAvg].replaceAll(',', ''));
+    if (raw.isEmpty || qty == null || qty <= 0 || avg == null || avg <= 0)
+      continue;
+    var sym = bySym[raw.toUpperCase()];
+    if (sym == null) {
+      final low = raw.toLowerCase();
+      final hit =
+          companies.where((x) => x.name.toLowerCase() == low).firstOrNull ??
+          companies
+              .where(
+                (x) =>
+                    x.name.toLowerCase().startsWith(low) ||
+                    low.startsWith(x.name.toLowerCase()),
+              )
+              .firstOrNull;
+      sym = hit?.symbol;
+    }
+    if (sym == null) {
+      skipped.add(raw);
+    } else {
+      out.add((sym, Lot(qty, avg)));
+    }
+  }
+  return (out, skipped);
 }

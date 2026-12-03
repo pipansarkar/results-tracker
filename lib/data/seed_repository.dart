@@ -1029,6 +1029,39 @@ class SeedRepository implements Repository {
   }
 
   @override
+  Future<MarketMood?> marketMood() async => const MarketMood(
+    mood: 62,
+    label: 'Greed',
+    regime: 'up',
+    above200: 58,
+    above50: 61,
+    nearHigh: 14,
+    advancing: 55,
+    m1: 2.1,
+    m6: 6.5,
+    tailwinds: 7,
+    headwinds: 3,
+    history: [('2026-11-28', 55), ('2026-12-01', 59), ('2026-12-02', 62)],
+  );
+
+  @override
+  Future<List<Superstar>> superstars() async => const [
+    Superstar(
+      'Ashish Kacholia',
+      last: '2026-11-20',
+      buys: [
+        StarDeal('TCS', 12.5, '2026-11-20', 2),
+        StarDeal('INFY', 4.0, '2026-10-02', 1),
+      ],
+    ),
+    Superstar(
+      'Vijay Kedia',
+      last: '2026-09-14',
+      sells: [StarDeal('WIPRO', -3.2, '2026-09-14', 1)],
+    ),
+  ];
+
+  @override
   Future<List<SectorInfo>> sectors() async => const [
     SectorInfo(
       name: 'Information Technology',

@@ -984,6 +984,16 @@ class _OutlookCard extends ConsumerWidget {
                   ? gainColor
                   : (m.credibility! < 40 ? lossColor : null),
             ),
+          if (o?.qaDirectness != null)
+            fact(
+              'Answers to analysts',
+              o!.qaDirectness! >= 70
+                  ? 'Direct'
+                  : (o.qaDirectness! < 40 ? 'Evasive' : 'Mixed'),
+              color: o.qaDirectness! >= 70
+                  ? gainColor
+                  : (o.qaDirectness! < 40 ? lossColor : null),
+            ),
           if (m.promiseKept != null)
             fact('Kept past promises', '${m.promiseKept!.round()}%'),
           if (o != null && o.positives.isNotEmpty) ...[

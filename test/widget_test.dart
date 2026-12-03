@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:results_tracker/app.dart';
+import 'package:results_tracker/features/holdings/holdings_screen.dart';
 import 'package:results_tracker/data/media_news.dart';
 import 'package:results_tracker/data/providers.dart';
 import 'package:results_tracker/data/seed_repository.dart';
@@ -309,7 +310,54 @@ void main() {
     expect(find.text('Tailwind'), findsOneWidget);
   });
 
-  testWidgets('My holdings: add a stock, see its signal and sector mix', (tester) async {
+  testWidgets('Market mood, well-known investors, holdings import', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+    await tester.scrollUntilVisible(
+      find.text('Market mood'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.textContaining('Greed'), findsWidgets);
+    // CSV import parsing (Zerodha-style export).
+    final companies = [
+      const CompanyLite(
+        symbol: 'TCS',
+        name: 'Tata Consultancy Services',
+        sector: 'IT',
+      ),
+      const CompanyLite(symbol: 'INFY', name: 'Infosys', sector: 'IT'),
+    ];
+    final (lots, skipped) = parseBrokerCsv(
+      'Instrument,Qty.,Avg. cost,LTP\nTCS,10,3500.5,4100\nINFY-EQ,5,1500,1600\nUNKNOWNCO,3,10,11',
+      companies,
+    );
+    expect(lots.map((l) => l.$1), ['TCS', 'INFY']);
+    expect(lots.first.$2.price, 3500.5);
+    expect(skipped, ['UNKNOWNCO']);
+    // XIRR: 10% a year for two years.
+    final r = xirr([(DateTime(2024, 1, 1), -100), (DateTime(2026, 1, 1), 121)]);
+    expect(r!.round(), 10);
+    // Tax: a long-term lot above the exemption and a short-term lot.
+    final t = taxView(
+      [
+        Holding('TCS', [
+          Lot(100, 2000, DateTime(2024, 1, 1)),
+          Lot(10, 3900, DateTime(2026, 10, 1)),
+        ]),
+      ],
+      {'TCS': 4000},
+      DateTime(2026, 12, 1),
+    );
+    expect(t.ltcg, 200000);
+    expect(t.stcg, 1000);
+    expect(t.estTax, closeTo(1000 * 0.2 + 75000 * 0.125, 0.01));
+  });
+
+  testWidgets('My holdings: add a stock, see its signal and sector mix', (
+    tester,
+  ) async {
     await pumpApp(tester);
     await tester.tap(find.text('Watchlist').last);
     await tester.pumpAndSettle();
@@ -323,7 +371,10 @@ void main() {
     await tester.tap(find.textContaining('HDFC Bank').last);
     await tester.pumpAndSettle();
     await tester.enterText(find.widgetWithText(TextField, 'Quantity'), '10');
-    await tester.enterText(find.widgetWithText(TextField, 'Average buy price (₹)'), '1500');
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Average buy price (₹)'),
+      '1500',
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();

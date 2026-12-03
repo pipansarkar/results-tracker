@@ -54,6 +54,12 @@ abstract class Repository {
   /// Sector Potential for every sector (one doc).
   Future<List<SectorInfo>> sectors();
 
+  /// Market mood: breadth and trend across all stocks (one doc).
+  Future<MarketMood?> marketMood();
+
+  /// Well-known investors' bulk / block deals (one doc).
+  Future<List<Superstar>> superstars();
+
   /// Saves a screen so the pipeline can alert on new qualifiers. Returns its id.
   Future<String?> saveScreen(
     String name,

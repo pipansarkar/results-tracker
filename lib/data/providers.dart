@@ -78,6 +78,14 @@ final seasonProvider = FutureProvider<Season?>(
   (ref) => ref.watch(repositoryProvider).season(),
 );
 
+final marketMoodProvider = FutureProvider<MarketMood?>(
+  (ref) => ref.watch(repositoryProvider).marketMood(),
+);
+
+final superstarsProvider = FutureProvider<List<Superstar>>(
+  (ref) => ref.watch(repositoryProvider).superstars(),
+);
+
 final sectorsProvider = FutureProvider<List<SectorInfo>>(
   (ref) => ref.watch(repositoryProvider).sectors(),
 );
@@ -259,6 +267,16 @@ class HoldingsNotifier extends Notifier<List<Holding>> {
   /// Add a new holding, or replace the one with the same symbol.
   Future<void> upsert(Holding h) async =>
       _save([...state.where((x) => x.symbol != h.symbol), h]);
+
+  /// Record a purchase: a new holding, or another lot of an existing one.
+  Future<void> addLot(String symbol, Lot lot) async {
+    final cur = state.where((x) => x.symbol == symbol).firstOrNull;
+    await upsert(
+      cur == null
+          ? Holding(symbol, [lot])
+          : cur.copyWith(lots: [...cur.lots, lot]),
+    );
+  }
 
   Future<void> remove(String symbol) async =>
       _save(state.where((x) => x.symbol != symbol).toList());
