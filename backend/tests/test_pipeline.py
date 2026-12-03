@@ -1281,7 +1281,15 @@ def test_guidance_repair_fixes_saved_multiples_for_every_company(tmp_path):
                                         "statement": "Outperform industry * 1.2x-1.5x"})
     st.set("companies/SJS/guidance/b", {"metric": "ebitda_margin", "low": 29, "high": 30, "target": "29–30%",
                                         "statement": "EBITDA margin 29%-30%", "status": "pending"})
+    st.set("companies/SJS/concalls/Q2FY27", {"guidanceDiff": [
+        {"label": "Revenue growth", "now": "1.2–1.5%", "direction": "new"},
+        {"label": "EBITDA margin", "now": "29–30%", "direction": "new"}]})
     p = run.Pipeline(st, None, None, {"SJS": {"name": "SJS"}, "OTHER": {"name": "Other"}}, 1)
+    p.state["gRepairFirst"] = ["SJS"]
+    p.process_guidance_repair(per_day=1)          # SJS is fixed first, even with room for one company
+    diffs = st.get("companies/SJS/concalls/Q2FY27")["guidanceDiff"]
+    assert diffs[0]["now"] == "1.2–1.5x" and diffs[1]["now"] == "29–30%"
+    p.state["gRepair"]["day"] = "x"               # next day: carry on with the rest
     p.process_guidance_repair()
     a, b = st.get("companies/SJS/guidance/a"), st.get("companies/SJS/guidance/b")
     assert a["unit"] == "x" and a["target"] == "1.2–1.5x" and a["status"] == "pending"

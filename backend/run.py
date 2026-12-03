@@ -1740,6 +1740,8 @@ class Pipeline:
                     r["ez"] = ez
                 r.update(pk.conviction(r) or {})
             self._signal_alerts(rows)
+            self.state["gRepairFirst"] = [r["s"] for r in rows
+                                          if any(r.get(k) is not None and r[k] <= 3 for k in ("gr", "gp"))]
             # 7. AI bull/bear write-ups: top candidates, refreshed monthly.
             import thesis as th
             cut = (self.today - timedelta(days=30)).isoformat()
@@ -1868,10 +1870,19 @@ class Pipeline:
         if st.get("day") != day:
             st.update(day=day, n=0)
         done = set(st["done"])
-        todo = [s for s in sorted(self.universe) if s not in done]
+        # Companies showing a guided growth of 3% or less are likely multiples
+        # mis-read as %: fix those first.
+        if "gRepairFirst" not in self.state:  # first run: find them in the saved screener (~6 reads)
+            sus = []
+            for _, doc in self.store.list("screener"):
+                sus += [r["s"] for r in doc.get("items", [])
+                        if any(r.get(k) is not None and r[k] <= 3 for k in ("gr", "gp"))]
+            self.state["gRepairFirst"] = sus
+        first = [s for s in self.state.get("gRepairFirst", []) if s in self.universe and s not in done]
+        todo = list(dict.fromkeys(first + [s for s in sorted(self.universe) if s not in done]))
         fixed = 0
         for sym in todo:
-            if st["n"] >= per_day:
+            if st["n"] >= per_day and sym not in first:  # likely-wrong ones: always fixed now
                 break
             st["n"] += 1
             items = self.store.list(f"companies/{sym}/guidance")
@@ -1887,6 +1898,18 @@ class Pipeline:
                     fixed += 1
             if changed:
                 self._update_call_info(sym, [it for _, it in items])
+                # The concall summaries keep their own "guidance changes" lines:
+                # rewrite the wrong "1.2–1.5%" strings to "1.2–1.5x" there too.
+                wrong = {}
+                for _, it in items:
+                    if gd.is_multiple(it):
+                        right = gd.format_target({**it, "unit": "x"})
+                        wrong[right[:-1] + "%"] = right
+                for cid, call in self.store.list(f"companies/{sym}/concalls"):
+                    diffs = call.get("guidanceDiff") or []
+                    new = [{**d, **{k: wrong.get(d.get(k), d.get(k)) for k in ("before", "now")}} for d in diffs]
+                    if new != diffs:
+                        self.store.set(f"companies/{sym}/concalls/{cid}", {"guidanceDiff": new}, merge=True)
             done.add(sym)
         st["done"] = sorted(done)
         if len(done) >= len(self.universe):
