@@ -1099,3 +1099,65 @@ def test_pipeline_stops_reading_at_its_daily_cap(tmp_path):
     p.state["quota"] = {"day": p.quota_day(), "reads": run.READ_HARD, "writes": 0}
     with pytest.raises(run.ReadCap):
         p.store.get("companies/A")
+
+
+def test_processed_keys_trim_oldest_first_and_survive_reload():
+    import run
+    p = run.Processed(["res:old-1", "res:old-2"])
+    for i in range(5):
+        p.add(f"res:new-{i}")
+    assert "res:new-4" in p and "res:old-1" in p
+    kept = p.dump(3)
+    q = run.Processed(kept)   # reload from saved fingerprints
+    assert "res:new-4" in q and "res:new-2" in q and "res:old-1" not in q
+    assert all(len(k) == 12 for k in kept)
+
+
+def test_deep_history_fills_quarters_missing_from_a_short_company_doc(tmp_path):
+    """A recent listing has < 12 quarters in companies/{sym}; history must not skip any."""
+    import run
+    from store import LocalStore
+
+    class FakeNse:
+        def financial_results(self, symbol=None, include_legacy=False):
+            return [{"symbol": symbol, "xbrl": f"https://x/{q}.xml", "consolidated": True,
+                     "quarterEnd": q, "filingDate": q} for q in
+                    ("30-Sep-2026", "30-Jun-2026", "31-Mar-2026", "31-Dec-2025", "30-Sep-2025")]
+
+        def download(self, url):
+            return url.encode()
+
+    st = LocalStore(tmp_path)
+    st.set("companies/NEW", {"quarters": [{"period": "Q2FY27", "endDate": "2026-09-30"},
+                                          {"period": "Q1FY27", "endDate": "2026-06-30"}]})
+    p = run.Pipeline(st, FakeNse(), None, {"NEW": {"name": "New", "mcap": 500}}, 1)
+    parsed = []
+
+    def fake_parse(raw):
+        from xbrl import Quarter
+        url = raw.decode()
+        parsed.append(url)
+        return []
+    run.parse_xbrl, orig = fake_parse, run.parse_xbrl
+    try:
+        p.process_deep_history(minutes=1)
+    finally:
+        run.parse_xbrl = orig
+    # The two quarters in the company doc are skipped, the three older ones fetched.
+    assert len(parsed) == 3
+
+
+def test_split_in_a_thinly_traded_stock_is_adjusted_across_no_trade_days():
+    from datetime import date
+    import prices as px
+    days = {}
+    d0 = ["2026-06-01", "2026-06-02", "2026-06-03", "2026-06-04", "2026-06-05"]
+    days[d0[0]] = {"ILLQ": [100.0, 1, 99.0]}
+    days[d0[1]] = {"OTHER": [10.0, 1, 10.0]}          # ILLQ didn't trade
+    days[d0[2]] = {"ILLQ": [51.0, 1, 50.0]}           # 1:2 split, prev close halved
+    days[d0[3]] = {"OTHER": [10.0, 1, 10.0]}
+    days[d0[4]] = {"ILLQ": [40.0, 1, 51.0]}           # a real 22% fall after a gap: not a split
+    ds, cl, _ = px.History(days).series("ILLQ")
+    assert round(cl[0], 1) == 50.0                    # split adjusted
+    assert cl[2] == 40.0 and round(cl[1], 1) == 51.0  # the fall is kept
+    assert px._clean_ratio(0.5) and px._clean_ratio(2 / 3) and not px._clean_ratio(0.78)

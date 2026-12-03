@@ -71,7 +71,8 @@ def unpack_state(doc: Optional[Dict]) -> Dict:
         return json.loads(zlib.decompress(base64.b64decode(doc["blob"])))
     return doc  # old format: plain fields
 SCHEMA = 5  # bump to re-parse all filings (5 = + BS/cash-flow detail, filing time, price reaction, shareholding)
-MAX_PROCESSED = 8000
+MAX_PROCESSED = 15000
+STATE_MAX_BYTES = 900_000  # Firestore's limit is 1 MiB per document
 
 CAL_PAST_DAYS = 60        # calendar keeps / back-fills this many past days
 CAL_FUTURE_DAYS = 45
@@ -168,7 +169,7 @@ class Pipeline:
             self.state["processed"] = [k for k in self.state.get("processed", []) if not k.startswith("tr:")]
             self.state["historyCursor"] = None
             self.state["trReset"] = 1
-        self.processed = set(self.state.get("processed", []))
+        self.processed = Processed(self.state.get("processed", []))
         self.queue: List[Dict] = []  # legacy; transcripts now live in transcripts/{sym}
         self.backfilled = set(self.state.get("backfilled", []))
         self.today = now_ist().date()
@@ -242,11 +243,20 @@ class Pipeline:
         u = self._usage()
         u["reads"], u["writes"] = r, w + 1
         self._base = (self.store.reads, self.store.writes + 1)
-        self.state["processed"] = list(self.processed)[-MAX_PROCESSED:]
+        self.state["processed"] = self.processed.dump(MAX_PROCESSED)
 
         self.state["backfilled"] = sorted(self.backfilled)
         self.state["lastRun"] = now_ist().isoformat()
         packed = pack_state(self.state)
+        if len(packed["blob"]) > STATE_MAX_BYTES:
+            # Never fail a save: drop the most expendable history first.
+            log.warning("state is %d KB; trimming old entries", len(packed["blob"]) // 1024)
+            snaps = self.state.get("gsHist", {})
+            for d in sorted(snaps)[:-2]:
+                del snaps[d]
+            self.state["processed"] = self.processed.dump(MAX_PROCESSED // 2)
+            self.state["newsSeen"] = {}
+            packed = pack_state(self.state)
         log.info("state saved: %d KB compressed", len(packed["blob"]) // 1024)
         self.store.set(STATE, packed)
 
@@ -470,9 +480,12 @@ class Pipeline:
                 break  # NSE trouble: stop, resume next run
             in_app = sym in self.universe
             h = self.store.get(f"history/{sym}") or {}
+            comp = (self.store.get(f"companies/{sym}") or {}) if in_app else {}
             have = {q["endDate"] for q in h.get("quarters", [])}
-            # The newest 12 quarters already sit in companies/{sym}.
-            for f in (filings[12:] if in_app else filings):
+            # Quarters already in companies/{sym} (usually the newest 12; fewer
+            # for recent listings, so don't assume 12).
+            have |= {q["endDate"] for q in comp.get("quarters", [])}
+            for f in filings:
                 qe = parse_nse_datetime(f.get("quarterEnd"))
                 if not qe or qe.date().isoformat() in have or _t.time() > deadline:
                     continue
@@ -501,7 +514,6 @@ class Pipeline:
             # Small yearly summary in the company doc, so daily checks see ~8
             # years (compounding, growth streaks) without reading history.
             if in_app:
-                comp = self.store.get(f"companies/{sym}") or {}
                 lr = metrics_long_run(_ml.all_quarters(comp, h))
                 if lr:
                     self.store.set(f"companies/{sym}", {"longRun": lr}, merge=True)
@@ -1478,7 +1490,8 @@ class Pipeline:
             c = companies.get(s) or {}
             if not key or not c.get("quarters"):
                 continue
-            f = ml.features_asof(ml.all_quarters(c, {}), c.get("holding") or [], w.series(key), t, s, flows_)
+            f = ml.features_asof(ml.all_quarters(c, {}), c.get("holding") or [], w.series(key), t, s, flows_,
+                                 long_run=c.get("longRun"))
             if f:
                 rows[s] = f
         ml.add_cross_section(rows, sector_of)
@@ -1490,7 +1503,7 @@ class Pipeline:
         t = self.today.isoformat()
         if not snaps or max(snaps) <= (self.today - timedelta(days=7)).isoformat():
             snaps[t] = {r["s"]: r["gs"] for r in rows if r.get("gs") is not None}
-        cutoff = (self.today - timedelta(days=100)).isoformat()
+        cutoff = (self.today - timedelta(days=45)).isoformat()
         for d in [d for d in snaps if d < cutoff]:
             del snaps[d]
         old = [d for d in snaps if d <= (self.today - timedelta(days=21)).isoformat()]
@@ -2548,6 +2561,40 @@ def _step(name, fn, *a, **k):
         if _quota_error(e):
             raise
         log.warning("%s skipped this run (NSE error, retried next run): %s", name, str(e)[:160])
+
+
+class Processed:
+    """Keys already handled (filings, deals, flags...), oldest first.
+
+    Stored as 12-character fingerprints so many fit in the state doc, and
+    trimmed from the oldest end (a plain set trimmed arbitrary entries, so
+    recent filings could be processed, and alerted, twice)."""
+
+    def __init__(self, items=()):
+        self._d: Dict[str, None] = {}
+        for k in items:
+            self._d[self._fp(k)] = None
+
+    @staticmethod
+    def _fp(key: str) -> str:
+        # Already a fingerprint (from a saved state) or a raw key.
+        if len(key) == 12 and ":" not in key:
+            return key
+        return hashlib.sha1(key.encode()).hexdigest()[:12]
+
+    def __contains__(self, key) -> bool:
+        return self._fp(key) in self._d
+
+    def add(self, key: str) -> None:
+        fp = self._fp(key)
+        self._d.pop(fp, None)
+        self._d[fp] = None  # most recent at the end
+
+    def __len__(self) -> int:
+        return len(self._d)
+
+    def dump(self, limit: int) -> List[str]:
+        return list(self._d)[-limit:]
 
 
 class ReadCap(Exception):

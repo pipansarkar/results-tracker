@@ -46,7 +46,7 @@ GATE = {"folds": 8, "ic": 0.03, "positive": 0.7, "beats_gs": 0.6}
 # name, monotonic direction (+1 may only help, -1 may only hurt, 0 free)
 FEATURES: List[Tuple[str, int]] = [
     ("rgt", 1), ("pgt", 1), ("rg", 0), ("pg", 0), ("cons", 1), ("ac", 0), ("pac", 0),
-    ("mt", 1), ("ol", 0), ("ag", -1), ("r3c", 1), ("p3c", 1),
+    ("mt", 1), ("ol", 0), ("ag", -1), ("r3y", 1), ("p3y", 1),
     ("ret", 1), ("de", 0), ("ebm", 0), ("npm", 0),
     ("ey", 1), ("bp", 1), ("pe_rel", 0), ("logmc", 0),
     ("m1", 0), ("m3", 0), ("m6", 0), ("m12", 0), ("hi52", 0), ("lo52", 0), ("vol", 0), ("logliq", 0),
@@ -72,6 +72,14 @@ def _filed(q: Dict) -> Optional[str]:
         return (date.fromisoformat(q["endDate"]) + timedelta(days=45)).isoformat()
     except (KeyError, ValueError):
         return None
+
+
+def _fy_end(fy: str) -> str:
+    """'FY24' -> '2024-05-31' (a year's figures are public ~2 months after March)."""
+    try:
+        return f"{2000 + int(fy[2:4])}-05-31"
+    except ValueError:
+        return "9999"
 
 
 def all_quarters(company: Dict, hist: Dict) -> List[Dict]:
@@ -139,7 +147,7 @@ def _holding_change(holding: List[Dict], t: str) -> Dict:
 
 
 def features_asof(quarters: List[Dict], holding: List[Dict], series, t: str,
-                  sym: Optional[str] = None, flows=None) -> Optional[Dict]:
+                  sym: Optional[str] = None, flows=None, long_run: Optional[List[Dict]] = None) -> Optional[Dict]:
     """Features for one stock as of t (YYYY-MM-DD), or None if it can't be priced."""
     ds, cl, val = series
     qs = _asof(quarters, t)
@@ -152,7 +160,6 @@ def features_asof(quarters: List[Dict], holding: List[Dict], series, t: str,
     g = growth.company_metrics(qs, None, m)
     f: Dict = {k: m.get(k) for k in ("rgt", "pgt", "rg", "pg", "ebm", "npm")}
     f.update({k: g.get(k) for k in ("ac", "mt", "ol", "ag", "sue", "eacc", "lb", "cyc")})
-    f["r3c"], f["p3c"] = g.get("r3"), g.get("p3")
     f["cons"] = g["cs"] / g["cn"] * 100 if g.get("cn") else None
     f["pac"] = m["pg"] - m["pgt"] if m.get("pg") is not None and m.get("pgt") is not None else None
     f["bank"] = m.get("bank")
@@ -177,8 +184,11 @@ def features_asof(quarters: List[Dict], holding: List[Dict], series, t: str,
     f.update(price_features(ds, cl, val, t))
     f.update(_holding_change(holding, t))
     held = [h for h in holding or [] if h.get("date") and h["date"][:10] <= t]
-    q = quality.checks(qs, held, None, None, date.fromisoformat(t))
-    f.update({k: q.get(k) for k in ("cc", "rdd", "idd", "dil3", "iroce", "gyrs", "inst", "pld")})
+    # long_run (yearly summary) is only for live scoring, where the company doc
+    # holds 12 quarters; training sees the full history, so both agree.
+    lr = [y for y in (long_run or []) if _fy_end(y["fy"]) <= t]
+    q = quality.checks(qs, held, None, None, date.fromisoformat(t), long_run=lr or None)
+    f.update({k: q.get(k) for k in ("cc", "rdd", "idd", "dil3", "iroce", "gyrs", "inst", "pld", "r3y", "p3y")})
     if flows is not None and sym:
         f.update(flows.signals(sym, t, m["mc"]))
     return f
@@ -205,7 +215,7 @@ def add_cross_section(rows: Dict[str, Dict], sector_of: Dict[str, str]) -> None:
 def growth_score(f: Dict) -> Optional[float]:
     """Rule-based Growth Score from the same as-of features (pillars with history)."""
     row = {k: f.get(k) for k in ("rgt", "pgt", "mt", "ac", "ag", "de", "bank", "sg", "sp", "ph", "ih", "pl")}
-    row.update(roce=f.get("ret"), r3=f.get("r3c"), p3=f.get("p3c"))
+    row.update(roce=f.get("ret"), r3=f.get("r3y"), p3=f.get("p3y"))
     if f.get("cons") is not None:
         row["cs"], row["cn"] = f["cons"] / 12.5, 8
     return growth.score(row).get("gs")

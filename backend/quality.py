@@ -116,6 +116,11 @@ def checks(quarters: List[Dict], holding: Optional[List[Dict]] = None,
         y0, y3 = years[0], years[3]
         if all(k in y for y in (y0, y3) for k in ("e", "c")) and y0["c"] - y3["c"] > 0:
             out["iroce"] = round((y0["e"] - y3["e"]) / (y0["c"] - y3["c"]) * 100, 1)
+    if len(years) >= 4:
+        y0, y3 = years[0], years[3]
+        for k, key in (("r", "r3y"), ("p", "p3y")):
+            if (y0.get(k) or 0) > 0 and (y3.get(k) or 0) > 0:
+                out[key] = round(((y0[k] / y3[k]) ** (1 / 3) - 1) * 100, 1)
     if len(years) >= 6:
         y0, y5 = years[0], years[5]
         for k, key in (("r", "r5"), ("p", "p5")):

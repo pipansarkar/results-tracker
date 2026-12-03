@@ -71,6 +71,17 @@ def unpack(doc: Optional[Dict]) -> Dict[str, Dict[str, list]]:
     return json.loads(zlib.decompress(base64.b64decode(doc["blob"])))
 
 
+# Price factors of real NSE splits (1:2, 1:4, 1:5, 1:10, 2:5), bonus issues
+# (1:1, 1:2, 1:3, 1:4, 1:5, 2:1, 3:1, 3:2, 1:10) and their reverse (consolidations).
+_CA_RATIOS = sorted({1 / 2, 1 / 4, 1 / 5, 1 / 10, 2 / 5, 2 / 3, 3 / 4, 4 / 5, 5 / 6, 1 / 3, 10 / 11}
+                    | {2.0, 4.0, 5.0, 10.0, 2.5})
+
+
+def _clean_ratio(r: float, tol: float = 0.015) -> bool:
+    """True if r matches a typical split / bonus / consolidation factor."""
+    return any(abs(r - x) <= tol * x for x in _CA_RATIOS)
+
+
 class History:
     """All stored days, with split/bonus-adjusted series per symbol."""
 
@@ -97,11 +108,12 @@ class History:
                 continue
             close, value, prev = row[0], row[1], row[2] if len(row) > 2 else 0
             f = 1.0
-            # Only compare with the directly preceding stored trading day:
-            # across a gap, NSE's previous close isn't our last close.
-            if last and prev > 0 and last_idx == idx - 1:
+            # NSE's previous close is the stock's own last traded close, so a
+            # mismatch means a split/bonus. Thinly traded stocks skip days: across
+            # such a gap, accept only clean split/bonus ratios (1:2, 1:5, 2:3...).
+            if last and prev > 0:
                 r = prev / last
-                if abs(r - 1) > ADJ_MIN:
+                if abs(r - 1) > ADJ_MIN and (last_idx == idx - 1 or _clean_ratio(r)):
                     f = r  # split / bonus on this day: scale earlier prices
             factors.append(f)
             ds.append(d)
