@@ -22,7 +22,7 @@ import 'features/search/search_screen.dart';
 import 'features/season/season_screen.dart';
 import 'features/settings/settings_screen.dart';
 import 'features/today/today_screen.dart';
-import 'features/watchlist/watchlist_screen.dart';
+import 'features/portfolio/portfolio_screen.dart';
 
 GoRouter buildRouter() => GoRouter(
   initialLocation: '/today',
@@ -55,7 +55,7 @@ GoRouter buildRouter() => GoRouter(
           routes: [
             GoRoute(
               path: '/watchlist',
-              builder: (_, _) => const WatchlistScreen(),
+              builder: (_, _) => const PortfolioScreen(),
             ),
           ],
         ),
@@ -141,9 +141,9 @@ class _Shell extends StatelessWidget {
           label: 'Screener',
         ),
         NavigationDestination(
-          icon: Icon(Icons.star_border),
-          selectedIcon: Icon(Icons.star),
-          label: 'Watchlist',
+          icon: Icon(Icons.account_balance_wallet_outlined),
+          selectedIcon: Icon(Icons.account_balance_wallet),
+          label: 'Portfolio',
         ),
         NavigationDestination(icon: Icon(Icons.more_horiz), label: 'More'),
       ],

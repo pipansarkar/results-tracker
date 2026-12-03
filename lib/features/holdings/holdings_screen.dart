@@ -1,5 +1,7 @@
+import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -759,11 +761,47 @@ class _ImportDialog extends ConsumerStatefulWidget {
 class _ImportDialogState extends ConsumerState<_ImportDialog> {
   final _text = TextEditingController();
   String? _result;
+  bool _busy = false;
 
   @override
   void dispose() {
     _text.dispose();
     super.dispose();
+  }
+
+  Future<void> _import(String csv) async {
+    final companies =
+        ref.read(companiesProvider).value ?? const <CompanyLite>[];
+    final (lots, skipped) = parseBrokerCsv(csv, companies);
+    for (final (sym, lot) in lots) {
+      await ref.read(holdingsProvider.notifier).addLot(sym, lot);
+    }
+    setState(
+      () => _result = lots.isEmpty
+          ? (skipped.isNotEmpty
+                ? skipped.first
+                : 'Nothing found to import. Is it a holdings CSV?')
+          : 'Imported ${lots.length} holding(s).'
+                '${skipped.isEmpty ? '' : ' Not matched: ${skipped.take(8).join(', ')}'}',
+    );
+  }
+
+  Future<void> _pickFile() async {
+    setState(() => _busy = true);
+    try {
+      final picked = await FilePicker.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: const ['csv', 'txt'],
+      );
+      if (picked.isNotEmpty) {
+        final bytes = await picked.first.readAsBytes();
+        await _import(utf8.decode(bytes, allowMalformed: true));
+      }
+    } catch (e) {
+      setState(() => _result = 'Could not read that file: $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   @override
@@ -773,20 +811,31 @@ class _ImportDialogState extends ConsumerState<_ImportDialog> {
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             const Text(
-              'Download your holdings as CSV from your broker (e.g. Zerodha '
-              'Console → Portfolio → Holdings → Download), open it, copy all '
-              'and paste here. Needs columns for the stock (symbol or name), '
-              'quantity and average price.',
+              'Download your holdings as a CSV file from your broker (Zerodha '
+              'Console → Portfolio → Holdings → Download → CSV; Groww, Upstox '
+              'and others have similar options), then choose it here. It needs '
+              'columns for the stock (symbol or name), quantity and average price.',
               style: TextStyle(fontSize: 12),
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 10),
+            FilledButton.icon(
+              onPressed: _busy ? null : _pickFile,
+              icon: const Icon(Icons.folder_open),
+              label: Text(_busy ? 'Reading…' : 'Choose CSV file'),
+            ),
+            const SizedBox(height: 10),
+            const Text(
+              'Or paste the file\'s contents:',
+              style: TextStyle(fontSize: 12),
+            ),
+            const SizedBox(height: 4),
             TextField(
               controller: _text,
-              minLines: 5,
-              maxLines: 10,
+              minLines: 3,
+              maxLines: 8,
               decoration: const InputDecoration(
                 border: OutlineInputBorder(),
                 hintText: 'Paste CSV here',
@@ -805,20 +854,9 @@ class _ImportDialogState extends ConsumerState<_ImportDialog> {
           onPressed: () => Navigator.pop(context),
           child: const Text('Close'),
         ),
-        FilledButton(
-          onPressed: () async {
-            final companies =
-                ref.read(companiesProvider).value ?? const <CompanyLite>[];
-            final (lots, skipped) = parseBrokerCsv(_text.text, companies);
-            for (final (sym, lot) in lots) {
-              await ref.read(holdingsProvider.notifier).addLot(sym, lot);
-            }
-            setState(
-              () => _result =
-                  'Imported ${lots.length} holding(s).${skipped.isEmpty ? '' : ' Not matched: ${skipped.take(8).join(', ')}'}',
-            );
-          },
-          child: const Text('Import'),
+        TextButton(
+          onPressed: () => _import(_text.text),
+          child: const Text('Import pasted text'),
         ),
       ],
     );

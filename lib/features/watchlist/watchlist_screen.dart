@@ -117,11 +117,6 @@ class _WatchlistScreenState extends ConsumerState<WatchlistScreen> {
               ),
             ),
           IconButton(
-            tooltip: 'My holdings',
-            icon: const Icon(Icons.account_balance_wallet_outlined),
-            onPressed: () => context.push('/holdings'),
-          ),
-          IconButton(
             tooltip: 'Add a stock',
             icon: const Icon(Icons.add),
             onPressed: () => context.push('/search'),

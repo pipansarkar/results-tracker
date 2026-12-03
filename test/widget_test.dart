@@ -265,7 +265,9 @@ void main() {
     expect(find.textContaining('Investor conference'), findsWidgets);
     expect(find.textContaining('Reported'), findsNothing);
 
-    await tester.tap(find.text('Watchlist').last);
+    await tester.tap(find.text('Portfolio').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(Tab, 'Watchlist'));
     await tester.pumpAndSettle();
     expect(find.text('Find a stock'), findsOneWidget);
   });
@@ -359,11 +361,16 @@ void main() {
     tester,
   ) async {
     await pumpApp(tester);
-    await tester.tap(find.text('Watchlist').last);
+    await tester.tap(find.text('Portfolio').last);
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('My holdings'));
+    await tester.tap(find.widgetWithText(Tab, 'Holdings'));
     await tester.pumpAndSettle();
     expect(find.text('My holdings'), findsOneWidget);
+    await tester.tap(find.byTooltip('Import from your broker'));
+    await tester.pumpAndSettle();
+    expect(find.text('Choose CSV file'), findsOneWidget);
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Add a holding').last);
     await tester.pumpAndSettle();
     await tester.enterText(find.widgetWithText(TextField, 'Stock'), 'HDFC');
@@ -378,7 +385,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
-    expect(find.text('Portfolio'), findsOneWidget);
+    expect(find.text('Portfolio'), findsWidgets);
     expect(find.text('Sector mix'), findsOneWidget);
     expect(
       find.textContaining(RegExp(r'^(Add more|Hold|Review|Consider exiting)$')),
@@ -499,7 +506,9 @@ void main() {
     await tester.pumpAndSettle();
 
     // Multiple watchlists: create a second list.
-    await tester.tap(find.text('Watchlist').last);
+    await tester.tap(find.text('Portfolio').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(Tab, 'Watchlist'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('New list'));
     await tester.pumpAndSettle();

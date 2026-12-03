@@ -478,7 +478,7 @@ class _QuickActions extends StatelessWidget {
       (
         Icons.account_balance_wallet_outlined,
         'Holdings',
-        () => context.push('/holdings'),
+        () => context.go('/watchlist'),
       ),
       (Icons.auto_awesome, 'Picks', () => context.push('/picks')),
       (Icons.pie_chart_outline, 'Sectors', () => context.push('/sectors')),
