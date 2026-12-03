@@ -429,6 +429,36 @@ void main() {
     );
   });
 
+  testWidgets('Explain this stock, earnings preview, daily briefing', (tester) async {
+    await pumpApp(tester);
+    await tester.tap(find.text('HDFC Bank'));
+    await tester.pumpAndSettle();
+    final tab = find.widgetWithText(Tab, 'Growth').first;
+    await tester.ensureVisible(tab);
+    await tester.tap(tab);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Explain this stock'));
+    await tester.pumpAndSettle();
+    expect(find.text('Why this score?'), findsOneWidget);
+    await tester.tap(find.text('Is it expensive?'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('P/E'), findsWidgets);
+    await tester.tap(find.text('What is management saying?'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Management confidence 78'), findsOneWidget);
+    // Add to watchlist so the briefing has something to follow.
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Add to watchlist').first);
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('Your briefing'), findsOneWidget);
+    await tester.tap(find.text('Your briefing'));
+    await tester.pumpAndSettle();
+    expect(find.text('Your briefing'), findsWidgets);
+  });
+
   testWidgets('Search bar finds a stock by name', (tester) async {
     await pumpApp(tester);
     await tester.tap(find.byType(SearchBar));

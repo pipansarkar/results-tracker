@@ -9,6 +9,7 @@ import '../../data/repository.dart';
 import '../../models/models.dart';
 import '../../widgets/common.dart';
 import '../../widgets/market_mood.dart';
+import '../briefing/briefing_screen.dart';
 
 enum _Filter { all, watchlist, profitUp, profitDown, movers }
 
@@ -101,6 +102,7 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
           children: [
             const SampleDataBanner(),
             const StockSearchBar(),
+            const BriefingCard(),
             _Hero(
               results: items.length,
               concalls: todayCalls.length,

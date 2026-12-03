@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'charts.dart';
+import 'insights.dart';
 
 import '../../core/format.dart';
 import '../../core/theme.dart';
@@ -105,8 +106,10 @@ class GrowthTab extends ConsumerWidget {
                   ],
                 ),
         ),
+        ExplainButton(symbol),
         _StatusCard(m, sector),
         _EntryCard(m),
+        EarningsPreviewCard(symbol),
         _ThesisCard(symbol),
         _OutlookCard(symbol, m),
         _HistoryCard(symbol),

@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Multibagger Picker Track Record</title>
+<meta name="description" content="Live track record and backtest of the Multibagger picker in the Quarterly Results & Concall Tracker app.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root { --bg:#f6f8fc; --card:#fff; --ink:#0f172a; --muted:#64748b; --line:#e2e8f0; --blue:#2f6bff; --gain:#16a34a; --loss:#dc2626; }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg:#0f1420; --card:#171e2d; --ink:#e5e9f2; --muted:#94a3b8; --line:#26304a; } }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.5 Inter, system-ui, sans-serif; }
+  .wrap { max-width:920px; margin:0 auto; padding:24px 16px 48px; }
+  header { background:linear-gradient(135deg,#2f6bff,#1631a8); color:#fff; border-radius:22px; padding:28px 24px; }
+  header h1 { margin:0 0 6px; font-size:26px; letter-spacing:-0.5px; }
+  header p { margin:0; opacity:.9; }
+  .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; margin-top:18px; }
+  .stat { background:rgba(255,255,255,.14); border-radius:14px; padding:12px 14px; }
+  .stat b { display:block; font-size:22px; }
+  .card { background:var(--card); border-radius:18px; padding:18px 18px 8px; margin-top:16px; box-shadow:0 1px 3px rgba(0,0,0,.05); overflow-x:auto; }
+  h2 { font-size:18px; margin:0 0 4px; }
+  .muted { color:var(--muted); font-size:13px; }
+  table { width:100%; border-collapse:collapse; margin:10px 0; font-size:14px; }
+  th, td { text-align:left; padding:8px 6px; border-bottom:1px solid var(--line); white-space:nowrap; }
+  th { color:var(--muted); font-weight:600; font-size:12px; }
+  .gain { color:var(--gain); font-weight:600; } .loss { color:var(--loss); font-weight:600; }
+  footer { margin-top:22px; color:var(--muted); font-size:12px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Multibagger Picker: track record</h1>
+    <p>Every monthly list is saved with its prices and tracked live against the median stock. Backtests use only data known at the time.</p>
+    <div class="stats" id="stats"></div>
+  </header>
+  <div class="card"><h2>Live track record</h2><div class="muted">Average return of each month's 20 picks since publication vs the median stock over the same days.</div><div id="track"></div></div>
+  <div class="card"><h2>Backtest: picks from past Decembers</h2><div class="muted">What the rules would have picked each December, using only information available then, and the return until now.</div><div id="backtest"></div></div>
+  <div class="card"><h2>This month's picks</h2><div class="muted" id="curdate"></div><div id="current"></div></div>
+  <footer id="foot">Information only, not investment advice. Past performance does not guarantee future returns. Backtests exclude companies that were later delisted.</footer>
+</div>
+<script>
+const pct = v => v == null ? '—' : `<span class="${v >= 0 ? 'gain' : 'loss'}">${v >= 0 ? '+' : ''}${Number(v).toFixed(1)}%</span>`;
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+fetch('proof.json').then(r => r.json()).then(d => {
+  const ml = d.ml || {};
+  const stats = [
+    ['Months tracked', (d.track || []).length],
+    ['Backtest years', (d.backtest || []).length],
+    ['ML model', ml.enabled ? `on (beats rules ${Math.round((ml.beatsGs || 0) * 100)}% of tests)` : 'testing'],
+    ['Market mood', d.market?.label ? `${d.market.label} (${d.market.mood})` : '—'],
+  ];
+  document.getElementById('stats').innerHTML = stats.map(([k, v]) => `<div class="stat"><b>${esc(v)}</b>${esc(k)}</div>`).join('');
+  const track = (d.track || []).slice().sort((a, b) => b.m.localeCompare(a.m));
+  document.getElementById('track').innerHTML = track.length ? `<table><tr><th>List</th><th>Picks avg</th><th>Median stock</th><th>Beat median</th><th>Doubled</th><th>Best</th></tr>${
+    track.map(m => `<tr><td>${esc(m.m)}${m.kind === 'blend' ? ' (rules+ML)' : ''}</td><td>${pct(m.avg)}</td><td>${pct(m.bench)}</td><td>${m.beat ?? '—'}/${m.n}</td><td>${m.doubled}/${m.n}</td><td>${esc(m.best?.s)} ${pct(m.best?.ret)}</td></tr>`).join('')}</table>`
+    : '<p class="muted">The first lists were published recently; results build up month by month.</p>';
+  const bt = d.backtest || [];
+  document.getElementById('backtest').innerHTML = bt.length ? `<table><tr><th>Picked</th><th>Picks avg</th><th>Median stock</th><th>2x+</th><th>3x+</th><th>Best</th></tr>${
+    bt.map(y => `<tr><td>Dec ${esc(y.start.slice(0, 4))}</td><td>${pct(y.avg)}</td><td>${pct(y.bench)}</td><td>${y.x2}/${y.n} <span class="muted">(normal ${Math.round(y.baseX2)}%)</span></td><td>${y.x3}/${y.n}</td><td>${(y.best || []).slice(0, 2).map(b => `${esc(b.s)} ${pct(b.ret)}`).join(', ')}</td></tr>`).join('')}</table>`
+    : '<p class="muted">The backtest runs weekly once enough history is loaded.</p>';
+  const cur = d.current || {};
+  document.getElementById('curdate').textContent = cur.date ? `Published ${cur.date}` : '';
+  document.getElementById('current').innerHTML = (cur.items || []).length ? `<table><tr><th>#</th><th>Company</th><th>Sector</th><th>Score</th></tr>${
+    cur.items.map((i, n) => `<tr><td>${n + 1}</td><td>${esc(i.name)} <span class="muted">${esc(i.s)}</span></td><td>${esc(i.sec)}</td><td>${i.mb ?? '—'}</td></tr>`).join('')}</table>` : '<p class="muted">No list yet.</p>';
+  document.getElementById('foot').insertAdjacentHTML('afterbegin', `Updated ${esc(d.updated)} UTC. `);
+}).catch(() => { document.getElementById('track').innerHTML = '<p class="muted">Could not load the data.</p>'; });
+</script>
+</body>
+</html>
