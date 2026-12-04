@@ -249,6 +249,9 @@ class Company {
   /// Weekly history: (date, Growth Score, Multibagger, confidence, price).
   final List<(String, double?, double?, double?, double?)> scoreHist;
 
+  /// What management is saying in recent news headlines.
+  final NewsView? news;
+
   const Company({
     required this.symbol,
     required this.name,
@@ -264,6 +267,7 @@ class Company {
     this.bear,
     this.watch,
     this.scoreHist = const [],
+    this.news,
   });
 
   QuarterResult? get latest => quarters.isEmpty ? null : quarters.first;
@@ -308,6 +312,7 @@ class Company {
       outlook: ManagementOutlook.fromMap(
         (m['callNumbers'] as Map?)?.cast<String, dynamic>(),
       ),
+      news: NewsView.fromMap((m['newsView'] as Map?)?.cast<String, dynamic>()),
       bull: (m['thesis'] as Map?)?['bull'] as String?,
       bear: (m['thesis'] as Map?)?['bear'] as String?,
       watch: (m['thesis'] as Map?)?['watch'] as String?,
@@ -320,6 +325,44 @@ class Company {
               e.length > 2 ? _d(e[2]) : null,
               e.length > 3 ? _d(e[3]) : null,
               e.length > 4 ? _d(e[4]) : null,
+            ),
+      ],
+    );
+  }
+}
+
+/// Management statements in recent news headlines (weekly, for stocks near
+/// the picker list). Headlines and links only.
+class NewsView {
+  final DateTime checked;
+  final int? tone; // 1 positive, 0 neutral, -1 negative
+  final List<String> said;
+  final double? guidedGrowth;
+  final List<({String title, String source, String url, DateTime date})> items;
+  const NewsView({
+    required this.checked,
+    this.tone,
+    this.said = const [],
+    this.guidedGrowth,
+    this.items = const [],
+  });
+
+  static NewsView? fromMap(Map<String, dynamic>? m) {
+    final d = DateTime.tryParse(m?['date'] as String? ?? '');
+    if (m == null || d == null) return null;
+    return NewsView(
+      checked: d,
+      tone: (m['tone'] as num?)?.toInt(),
+      said: [for (final s in (m['said'] as List? ?? const [])) s.toString()],
+      guidedGrowth: _d(m['gg']),
+      items: [
+        for (final i in (m['items'] as List? ?? const []))
+          if (i is Map && DateTime.tryParse(i['d'] as String? ?? '') != null)
+            (
+              title: i['t'] as String? ?? '',
+              source: i['src'] as String? ?? '',
+              url: i['url'] as String? ?? '',
+              date: DateTime.parse(i['d'] as String),
             ),
       ],
     );

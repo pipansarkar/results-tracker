@@ -112,6 +112,7 @@ class GrowthTab extends ConsumerWidget {
         EarningsPreviewCard(symbol),
         _ThesisCard(symbol),
         _OutlookCard(symbol, m),
+        NewsCard(symbol),
         _HistoryCard(symbol),
         _PeersCard(symbol, sector),
         if (m.multibagger != null) _MbCard(m),

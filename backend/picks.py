@@ -59,7 +59,19 @@ def management_part(r: Dict) -> Optional[int]:
         _band(g("promise"), 30, 90),     # kept past promises?
         _band(g("qad"), 30, 80),         # answered analysts directly?
         talk_vs_delivery(r),             # confident words backed by results?
+        news_part(r),                    # what management says in the news
     ])
+
+
+def news_part(r: Dict) -> Optional[int]:
+    """Management's statements in recent news headlines: a lighter signal than a
+    concall (short, sometimes spun), so it moves the score less."""
+    if r.get("nt") is None or (r.get("nd") or 0) > 45:
+        return None
+    base = {1: 80, 0: 55, -1: 15}[r["nt"]]
+    if r.get("ngg") is not None:
+        base = round((base + _band(r["ngg"], 10, 30)) / 2)
+    return base
 
 
 def talk_vs_delivery(r: Dict) -> Optional[float]:
@@ -251,7 +263,10 @@ def score(r: Dict, weights: Optional[Dict[str, float]] = None, history: bool = F
     w = weights or WEIGHTS
     p = parts(r)
     if not history and (p["mgmt"] is None or r.get("lc") is None or r["lc"] > MGMT_RECENT_DAYS):
-        p["mgmt"] = NO_MGMT_SCORE  # silence (or only an old view) about the future counts against it
+        # No recent call: silence counts against it; news headlines quoting
+        # management lift (or lower) that a little.
+        news = news_part(r)
+        p["mgmt"] = NO_MGMT_SCORE if news is None else round((NO_MGMT_SCORE + news) / 2)
     have = [(v, w.get(k, 0)) for k, v in p.items() if v is not None and w.get(k, 0) > 0]
     if not have:
         return {}

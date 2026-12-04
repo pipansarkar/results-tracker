@@ -1372,3 +1372,62 @@ def test_filed_management_interviews_are_read_like_documents():
     assert run._doc_kind("Updates", "Appointment of Mr Z as CFO") is None
     talk = {"kind": "interview", "date": "2026-11-20", "id": "Q2FY27-int-1120", "tone": "positive"}
     assert gd.call_info([talk], [])["id"] == "Q2FY27-int-1120"
+
+
+RSS_SAMPLE = """<rss><channel>
+<item><title>Lumax Auto Tech MD says targets 25% revenue growth in FY27 - Moneycontrol</title>
+<link>https://example.com/a</link><pubDate>Mon, 30 Nov 2026 08:00:00 GMT</pubDate><source>Moneycontrol</source></item>
+<item><title>Lumax Auto Tech shares jump 5% - ET Markets</title>
+<link>https://example.com/b</link><pubDate>Tue, 01 Dec 2026 08:00:00 GMT</pubDate><source>ET Markets</source></item>
+<item><title>Minda Corp CEO plans new plant - BS</title>
+<link>https://example.com/c</link><pubDate>Tue, 01 Dec 2026 08:00:00 GMT</pubDate><source>BS</source></item>
+<item><title>Lumax Auto Tech chairman expects strong demand - Old News</title>
+<link>https://example.com/d</link><pubDate>Mon, 01 Jun 2026 08:00:00 GMT</pubDate><source>Old News</source></item>
+</channel></rss>"""
+
+
+def test_news_headlines_quoting_management(tmp_path, monkeypatch):
+    from datetime import date
+    import headlines as hl
+    import picks as pk
+    import run
+    from store import LocalStore
+    today = date(2026, 12, 4)
+    items = hl.parse_rss(RSS_SAMPLE, today, "Lumax Auto Technologies Ltd")
+    # Management statement kept; price move, other company and stale item dropped.
+    assert [i["url"] for i in items] == ["https://example.com/a"]
+    assert items[0]["t"].endswith("FY27") and items[0]["src"] == "Moneycontrol"
+    assert hl.short_name("Lumax Auto Technologies Ltd") == "Lumax Auto Technologies"
+    # Score: lighter than a concall; no recent call -> blends with the silence score.
+    assert pk.news_part({"nt": 1, "nd": 5}) == 80 and pk.news_part({"nt": 1, "nd": 90}) is None
+    assert pk.news_part({"nt": -1, "nd": 5}) == 15
+    good = {**QUAL, "s": "G", "gs": 80, "mc": 2000, "rgt": 30, "pgt": 30, "rg": 20, "pg": 15, "lc": None}
+    quiet, upbeat = pk.score(good), pk.score({**good, "nt": 1, "nd": 5})
+    assert upbeat["mbx"][5] == 60 and quiet["mbx"][5] == pk.NO_MGMT_SCORE and upbeat["mb"] > quiet["mb"]
+    # Pipeline step: fetch, judge, store; refreshed weekly.
+    st = LocalStore(tmp_path)
+    p = run.Pipeline(st, None, None, {"LUMAXTECH": {"name": "Lumax Auto Technologies Ltd"}}, 1)
+    p.today = today
+    p.state["newsQueue"] = ["LUMAXTECH"]
+    monkeypatch.setattr(hl, "fetch", lambda name, d, s=None: hl.parse_rss(RSS_SAMPLE, d, name))
+    monkeypatch.setattr(hl, "read", lambda cs: {c["symbol"]: {"tone": 1, "said": ["Targets 25% growth"], "gg": 25}
+                                                 for c in cs})
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    p.process_news_views()
+    nv = st.get("companies/LUMAXTECH")["newsView"]
+    assert nv["tone"] == 1 and nv["gg"] == 25 and nv["items"][0]["src"] == "Moneycontrol"
+    calls = []
+    monkeypatch.setattr(hl, "fetch", lambda *a, **k: calls.append(1) or [])
+    p.process_news_views()
+    assert not calls                       # done this week
+
+
+def test_news_headlines_match_the_right_company():
+    import headlines as hl
+    assert not hl.name_matcher("MPS Limited").search("Rahul Gandhi targets MPs who backed the Bill")
+    assert hl.name_matcher("MPS Limited").search("MPS CEO says digital learning demand is strong")
+    assert not hl.name_matcher("Indian Hotels Company Ltd").search("Indian Railways plans new trains")
+    assert hl.name_matcher("Indian Hotels Company Ltd").search("Indian Hotels MD sees strong demand")
+    assert hl.name_matcher("Lumax Auto Technologies Ltd").search("Lumax Auto raises FY27 outlook")
+    assert not hl.parse_rss(RSS_SAMPLE.replace("Lumax Auto Tech MD", "Lumax Auto Tech shares jump; MD"),
+                            __import__("datetime").date(2026, 12, 4), "Lumax Auto Technologies Ltd")

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/format.dart';
 import '../../core/theme.dart';
@@ -421,4 +422,88 @@ List<String> explain(int q, StockMetrics m, Company? c) {
       }
   }
   return out;
+}
+
+// ------------------------------------------------------- in the news
+
+/// Management statements in recent news headlines (weekly, for stocks near
+/// the picker list). Headlines link to the original article.
+class NewsCard extends ConsumerWidget {
+  const NewsCard(this.symbol, {super.key});
+  final String symbol;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final n = ref.watch(companyProvider(symbol)).value?.news;
+    if (n == null || (n.items.isEmpty && n.said.isEmpty))
+      return const SizedBox.shrink();
+    final text = Theme.of(context).textTheme;
+    final (label, color) = switch (n.tone) {
+      1 => ('Upbeat', gainColor),
+      -1 => ('Cautious', lossColor),
+      _ => ('Mixed / no clear view', null),
+    };
+    return Card(
+      margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(child: Text('In the news', style: text.titleMedium)),
+                Text(label, style: text.labelLarge?.copyWith(color: color)),
+              ],
+            ),
+            if (n.said.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text('What management is saying', style: text.labelLarge),
+              for (final s in n.said)
+                Padding(
+                  padding: const EdgeInsets.only(top: 3),
+                  child: Text('• $s', style: text.bodyMedium),
+                ),
+            ],
+            if (n.guidedGrowth != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  'Growth target in the news: ${n.guidedGrowth!.toStringAsFixed(0)}% a year',
+                  style: text.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+                ),
+              ),
+            const SizedBox(height: 8),
+            for (final i in n.items)
+              InkWell(
+                onTap: i.url.isEmpty
+                    ? null
+                    : () => launchUrl(
+                        Uri.parse(i.url),
+                        mode: LaunchMode.externalApplication,
+                      ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 5),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(i.title, style: text.bodyMedium),
+                      Text(
+                        '${i.source} · ${dayFormat.format(i.date)}',
+                        style: text.bodySmall,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            Text(
+              'Headlines quoting management, read by AI. A lighter signal than a concall; '
+              'checked weekly.',
+              style: text.bodySmall,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

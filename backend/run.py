@@ -1662,6 +1662,15 @@ class Pipeline:
                     m["lc"] = (self.today - date.fromisoformat(ci["date"][:10])).days
                 except ValueError:
                     pass
+            nv = doc.get("newsView") or {}
+            if nv.get("date") and nv.get("tone") is not None:
+                try:
+                    m["nd"] = (self.today - date.fromisoformat(nv["date"][:10])).days
+                    m["nt"] = nv["tone"]
+                    if nv.get("gg") is not None:
+                        m["ngg"] = nv["gg"]
+                except ValueError:
+                    pass
             rows.append({"s": sym, **m})
             nums = doc.get("callNumbers") or {}
             if (ci or {}).get("date") and (not nums or nums.get("needsAi") or nums.get("v", 1) < 3
@@ -1750,6 +1759,12 @@ class Pipeline:
             self._signal_alerts(rows)
             self.state["gRepairFirst"] = [r["s"] for r in rows
                                           if any(r.get(k) is not None and r[k] <= 3 for k in ("gr", "gp"))]
+            # Weekly news check: stocks near the picker list, plus your
+            # holdings' and watchlists' usual suspects (growing, not cyclical).
+            near = [r for r in rows if (r.get("gs") or 0) >= 55 and pk.growing_now(r) and not r.get("cyl")
+                    and not r.get("cyc") and (r.get("mc") or 1e9) <= 20000]
+            near.sort(key=lambda r: (r.get("mb") is None, -(r.get("gs") or 0)))
+            self.state["newsQueue"] = [r["s"] for r in near[:150]]
             # 7. AI bull/bear write-ups: top candidates, refreshed monthly.
             import thesis as th
             cut = (self.today - timedelta(days=30)).isoformat()
@@ -1818,6 +1833,53 @@ class Pipeline:
             if sym not in q:
                 q.append(sym)  # rewrite "future potential" from the new call
         return info
+
+    def process_news_views(self, minutes: float = 3) -> None:
+        """Weekly: recent news headlines quoting management, for stocks near the
+        picker list (queued by the screener). Headlines and links only."""
+        import time as _t
+
+        import headlines as hl
+        import requests
+        from summarize import QuotaExceeded
+
+        done = self.state.setdefault("newsDone", {})
+        cutoff = (self.today - timedelta(days=hl.REFRESH_DAYS)).isoformat()
+        queue = [s for s in self.state.get("newsQueue", []) if s in self.universe and done.get(s, "") < cutoff]
+        if not queue:
+            return
+        deadline, n = _t.time() + minutes * 60, 0
+        session = requests.Session()
+        while queue and _t.time() < deadline:
+            batch, queue = queue[:hl.BATCH], queue[hl.BATCH:]
+            got = {}
+            for sym in batch:
+                try:
+                    got[sym] = hl.fetch(self.universe[sym]["name"], self.today, session)
+                except Exception as e:
+                    log.info("news %s: %s", sym, str(e)[:100])
+                    got[sym] = None
+                _t.sleep(1.5)  # gentle on the feed
+            ask = [{"symbol": s, "name": self.universe[s]["name"], "items": it} for s, it in got.items() if it]
+            judged = {}
+            if ask:
+                try:
+                    judged = hl.read(ask)
+                except QuotaExceeded as e:
+                    log.warning("news views paused (quota): %s", str(e)[:120])
+                    break
+                except Exception as e:
+                    log.warning("news views batch failed: %s", e)
+                    continue
+            for sym, items in got.items():
+                if items is None:
+                    continue
+                self.store.set(f"companies/{sym}", {"newsView": hl.view(items, judged.get(sym), self.today)},
+                               merge=True)
+                done[sym] = self.today.isoformat()
+                n += 1
+        self.state["newsDone"] = {s: d for s, d in done.items() if d >= (self.today - timedelta(days=60)).isoformat()}
+        log.info("news views: %d companies updated, %d still queued", n, len(queue))
 
     def process_call_numbers(self, minutes: float = 2) -> None:
         """Order book, capex, capacity and targets from each company's latest
@@ -2663,6 +2725,12 @@ def main() -> None:
                 pipe.process_call_numbers(min(float(os.environ.get("NUMBERS_MINUTES", "2")), left() - 18))
             except Exception as e:
                 log.warning("concall numbers failed: %s", e)
+            pipe.save_state()
+        if not symbols and pipe.budget_ok("news views"):
+            try:
+                pipe.process_news_views(min(float(os.environ.get("NEWS_MINUTES", "3")), left() - 18))
+            except Exception as e:
+                log.warning("news views failed: %s", e)
             pipe.save_state()
         if not symbols and pipe.budget_ok("guidance repair", read_limit=READ_SOFT - 6000):
             try:  # one-time: multiples like "1.5x industry growth" were stored as %

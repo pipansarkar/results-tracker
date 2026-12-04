@@ -363,6 +363,20 @@ void main() {
     expect(t.ltcg, 200000);
     expect(t.stcg, 1000);
     expect(t.estTax, closeTo(1000 * 0.2 + 75000 * 0.125, 0.01));
+    // News view: management statements from headlines.
+    final nv = NewsView.fromMap({
+      'date': '2026-12-04',
+      'tone': 1,
+      'said': ['Raises FY27 growth outlook to 20-25%'],
+      'gg': 22.5,
+      'items': [
+        {'t': 'Lumax Auto raises FY27 outlook', 'src': 'Autocar', 'url': 'https://x', 'd': '2026-11-05'},
+      ],
+    })!;
+    expect(nv.tone, 1);
+    expect(nv.items.single.source, 'Autocar');
+    expect(nv.guidedGrowth, 22.5);
+    expect(NewsView.fromMap(null), isNull);
     // Guidance multiples are shown as x, not %, and aren't marked met/missed.
     final g = GuidanceItem.fromMap({
       'statement': 'Revenue growth 1.2x-1.5x of the industry',
