@@ -112,8 +112,14 @@ def _cap_class(rank: int) -> str:
     return "large" if rank <= 100 else "mid" if rank <= 250 else "small" if rank <= 500 else "micro"
 
 
+DOC_KINDS = ("presentation", "press_release", "interview")
+_INTERVIEW = re.compile(r"\binterview\b|\bpodcast\b|media interaction|interaction with (the )?media|fireside chat")
+
+
 def _doc_kind(desc: str, text: str) -> Optional[str]:
     blob = f"{desc} {text}".lower()
+    if _INTERVIEW.search(blob):
+        return "interview"   # management on TV / in print / on a podcast, filed with NSE
     if "investor presentation" in blob:
         return "presentation"
     if desc.strip().lower() == "press release" or "press release" in (desc or "").lower():
@@ -1142,7 +1148,7 @@ class Pipeline:
                             self.notify.send(sym, f"⚠ {self.universe[sym]['name']}: {flag['label']}",
                                              " ".join(text.split())[:150] or desc, {"type": "flag"})
             self._special_filing(sym, a, desc, text, url, filed)
-            if ann.is_transcript(desc, text) and url.lower().endswith(".pdf"):
+            if ann.is_transcript(desc, text) and url.lower().endswith(".pdf") and _doc_kind(desc, text) != "interview":
                 self._new_transcripts.setdefault(sym, []).append({"url": url, "filed": filed.isoformat()})
             elif url.lower().endswith(".pdf") and (dk := _doc_kind(desc, text)):
                 self._new_transcripts.setdefault(sym, []).append(
@@ -2130,7 +2136,7 @@ class Pipeline:
                 continue
             filed = date.fromisoformat(f["filed"][:10])
             period = quarter_label(ann.latest_quarter_end_before(filed))
-            tag = "pres" if f["doc"] == "presentation" else "pr"
+            tag = {"presentation": "pres", "interview": "int"}.get(f["doc"], "pr")
             by_url[f["url"]] = {"id": f"{period}-{tag}-{filed.strftime('%m%d')}", "period": period,
                                 "kind": f["doc"], "url": f["url"], "filed": f["filed"][:10], "done": False}
         found = [f for f in found if not f.get("doc")]
@@ -2155,7 +2161,7 @@ class Pipeline:
         recent = (self.today - timedelta(days=NO_CALL_DAYS)).isoformat()
         n_docs = MAX_DOCS if any(c["filed"] >= recent for c in calls) else max(MAX_DOCS, DOC_FALLBACK)
         docs = []
-        for kind in ("presentation", "press_release"):
+        for kind in DOC_KINDS:
             docs += sorted((i for i in by_url.values() if i.get("kind") == kind),
                            key=lambda i: i["filed"], reverse=True)[:n_docs]
         items = sorted(calls + docs, key=lambda i: i["filed"], reverse=True)
@@ -2168,7 +2174,7 @@ class Pipeline:
         """What we summarise: each company's MAX_CALLS newest concalls, plus any
         presentation / press release kept for companies without a recent call."""
         calls = [i for i in items if i.get("kind", "earnings") in ("earnings", "analyst")]
-        docs = [i for i in items if i.get("kind") in ("presentation", "press_release")]
+        docs = [i for i in items if i.get("kind") in DOC_KINDS]
         if docs:
             newest = max(d["filed"] for d in docs)
             since = (date.fromisoformat(newest[:10]) - timedelta(days=NO_CALL_DAYS)).isoformat()
@@ -2198,7 +2204,7 @@ class Pipeline:
             filed = parse_nse_datetime(a.get("an_dt") or a.get("sort_date"))
             if not filed or not url.lower().endswith(".pdf"):
                 continue
-            if ann.is_transcript(desc, text):
+            if ann.is_transcript(desc, text) and _doc_kind(desc, text) != "interview":
                 found.append({"url": url, "filed": filed.date().isoformat()})
             elif (dk := _doc_kind(desc, text)):
                 found.append({"url": url, "filed": filed.date().isoformat(), "doc": dk})
@@ -2364,7 +2370,7 @@ class Pipeline:
                 continue
             company = self.store.get(f"companies/{sym}") or {}
             all_docs = [c for _, c in self.store.list(f"companies/{sym}/concalls") if c.get("v", 1) >= 2]
-            is_doc = kind in ("presentation", "press_release")
+            is_doc = kind in DOC_KINDS
             # Calls are compared with calls; documents with documents of the same kind.
             all_calls = [c for c in all_docs if (c.get("kind") == kind) if is_doc] if is_doc else \
                 [c for c in all_docs if c.get("kind", "earnings") in ("earnings", "analyst")]
@@ -2376,7 +2382,8 @@ class Pipeline:
                     raise ScannedPdf("transcript text too short (scanned PDF?)")
                 label = {"earnings": period, "analyst": f"{period} (analyst / investor call)",
                          "presentation": f"{period} investor presentation",
-                         "press_release": f"{period} press release"}.get(kind, period)
+                         "press_release": f"{period} press release",
+                         "interview": f"{period} management interview"}.get(kind, period)
                 result = summarise(text, name=self.universe[sym]["name"], symbol=sym, period=label,
                                    doc="call" if not is_doc else kind,
                                    previous=prev, lite=filed < self.today - timedelta(days=3))
@@ -2419,6 +2426,7 @@ class Pipeline:
                 "v": SUMMARY_VERSION, "id": cid, "kind": kind, "period": period,
                 "callType": ("investor_presentation" if kind == "presentation" else
                              "press_release" if kind == "press_release" else
+                             "media_interview" if kind == "interview" else
                              result.get("callType") or ("earnings_call" if kind == "earnings" else "analyst_meet")),
                 "date": call_date.isoformat(), "filed": item["filed"], "transcriptUrl": url,
                 "tone": result.get("tone", "neutral"), "toneChange": result.get("toneChange") or None,

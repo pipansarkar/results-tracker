@@ -1360,3 +1360,15 @@ def test_presentation_speaks_for_companies_without_concalls():
     assert {i["id"] for i in run.Pipeline._wanted(items)} == {"p", "c"}
     items[1]["filed"] = "2026-08-10"
     assert {i["id"] for i in run.Pipeline._wanted(items)} == {"c"}
+
+
+def test_filed_management_interviews_are_read_like_documents():
+    import guidance as gd
+    import run
+    assert run._doc_kind("Updates", "regarding 'Interview of Mr. X, Executive Chairman with NDTV Profit'") == "interview"
+    assert run._doc_kind("Updates", "Media Interaction of Mr. Y, Chairman and CEO with CNBC-TV18") == "interview"
+    assert run._doc_kind("Updates", "participation of its MD & CEO in a podcast") == "interview"
+    assert run._doc_kind("Investor Presentation", "Investor presentation Q2") == "presentation"
+    assert run._doc_kind("Updates", "Appointment of Mr Z as CFO") is None
+    talk = {"kind": "interview", "date": "2026-11-20", "id": "Q2FY27-int-1120", "tone": "positive"}
+    assert gd.call_info([talk], [])["id"] == "Q2FY27-int-1120"

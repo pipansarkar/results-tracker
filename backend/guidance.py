@@ -184,7 +184,7 @@ def call_info(concalls: List[Dict], items: List[Dict]) -> Dict:
     calls = [c for c in concalls if c.get("kind", "earnings") in ("earnings", "analyst") and c.get("date")]
     # Companies without recent calls: their latest presentation / press release
     # is management's latest word (only read when there is no recent call).
-    docs = [c for c in concalls if c.get("kind") in ("presentation", "press_release") and c.get("date")]
+    docs = [c for c in concalls if c.get("kind") in ("presentation", "press_release", "interview") and c.get("date")]
     out: Dict = {}
     if calls or docs:
         last_call = max(calls, key=lambda c: c["date"]) if calls else None

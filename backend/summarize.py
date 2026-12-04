@@ -419,6 +419,9 @@ DOC_NAMES = {
     "call": "earnings conference call / analyst or investor call transcript",
     "presentation": "investor presentation (slides; no Q&A, leave qa empty)",
     "press_release": "results press release (no Q&A, leave qa empty)",
+    "interview": ("management media interview (TV / print / podcast transcript): treat the executive's "
+                  "statements about demand, growth, margins and targets like call commentary; no analyst "
+                  "Q&A, leave qa empty"),
 }
 
 

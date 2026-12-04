@@ -534,10 +534,12 @@ class Concall {
         'earnings' => 'earnings_call',
         'presentation' => 'investor_presentation',
         'press_release' => 'press_release',
+        'interview' => 'media_interview',
         _ => 'analyst_meet',
       };
 
-  bool get isDocument => kind == 'presentation' || kind == 'press_release';
+  bool get isDocument =>
+      kind == 'presentation' || kind == 'press_release' || kind == 'interview';
 
   bool get isEarnings => _type == 'earnings_call';
 
@@ -550,6 +552,7 @@ class Concall {
     'agm' => 'AGM',
     'investor_presentation' => 'Presentation',
     'press_release' => 'Press release',
+    'media_interview' => 'Interview',
     _ => 'Company call',
   };
 
