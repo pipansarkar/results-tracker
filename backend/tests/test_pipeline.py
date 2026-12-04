@@ -1313,14 +1313,22 @@ def test_picker_wants_good_businesses_with_durable_growth_and_a_clear_outlook():
     assert pk.score({**good, "ebm": 5.3, "npm": 0.9, "roce": 12.8, "roe": 7.9}) == {}
     assert pk.score({**good, "npy": 0.4}) == {}                        # last year's margin ~0: base effect
     assert pk.score({**good, "roce": 9}) == {}                          # poor return on capital
-    assert pk.score({**good, "roce": 13, "iroce": 25})["mb"] > 0        # ...unless new capital earns well
+    assert pk.score({**good, "roce": 13})["mb"] > 0                     # 12%+ is enough
+    assert pk.score({**good, "roce": 11, "iroce": 25})["mb"] > 0        # ...or 10%+ if new capital earns well
     # One great quarter is not a trend; one-offs are not growth.
     assert pk.score({**good, "qs": [{"rg": 40, "pg": 300}] + [{"rg": 2, "pg": -10}] * 3}) == {}
     assert pk.score({**good, "oip": 45}) == {}                          # other income / one-off gains
     assert pk.score({**good, "spk": 60}) == {}                          # one quarter = most of the year
     # Must know where the company is going.
-    assert pk.score({**good, "lc": None}) == {}                         # no concall / analyst meet
-    assert pk.score({**good, "lc": 400}) == {}                          # last one too old
+    # No concall / presentation: only outstanding numbers get in, ranked lower.
+    ordinary = {**good, "rgt": 21, "pgt": 22}
+    assert pk.score({**ordinary, "lc": None}) == {}
+    assert pk.score({**ordinary, "lc": 400}) == {}                      # last word too old
+    silent = pk.score({**good, "lc": None})                             # 25%+ growth every quarter, ROCE 22
+    assert 0 < silent["mb"] < pk.score(good)["mb"] and silent["mbx"][5] == pk.NO_MGMT_SCORE
+    assert pk.score({**good, "lc": None, "pb12": -0.5}) == {}          # ...and promoters not selling
+    # No slow growers.
+    assert pk.score({**good, "rgt": 17}) == {} and pk.score({**good, "rg": 12}) == {}
     assert pk.score({**good, "gd": -1}) == {}                           # guidance cut
     # Lenders: return on equity and net margin.
     assert pk.score({**good, "sec": "Financial Services", "roce": None, "roe": 18, "npm": 15})["mb"] > 0
@@ -1335,3 +1343,20 @@ def test_picker_wants_good_businesses_with_durable_growth_and_a_clear_outlook():
         q.update(pbt=13.0, otherIncome=1.0, exceptional=0.0)
     m = metrics.compute(qs, None)
     assert m["oip"] == round(4 / 52 * 100, 1) and m["spk"] == 25.0 and m["npy"] == 10.0
+
+
+def test_presentation_speaks_for_companies_without_concalls():
+    import guidance as gd
+    import run
+    pres = {"kind": "presentation", "date": "2026-11-10", "id": "Q2FY27-pres-1110", "tone": "positive",
+            "guidanceDiff": [{"direction": "new"}]}
+    old_call = {"kind": "earnings", "date": "2025-11-01", "id": "Q2FY26", "tone": "cautious"}
+    new_call = {"kind": "earnings", "date": "2026-08-10", "id": "Q1FY27", "tone": "cautious"}
+    assert gd.call_info([old_call, pres], [])["id"] == "Q2FY27-pres-1110"   # no call for a year: slides speak
+    assert gd.call_info([new_call, pres], [])["id"] == "Q1FY27"             # a recent call wins
+    assert gd.call_info([pres], [])["tone"] == 1
+    items = [{"kind": "presentation", "filed": "2026-11-10", "period": "Q2FY27", "id": "p"},
+             {"kind": "earnings", "filed": "2025-11-01", "period": "Q2FY26", "id": "c"}]
+    assert {i["id"] for i in run.Pipeline._wanted(items)} == {"p", "c"}
+    items[1]["filed"] = "2026-08-10"
+    assert {i["id"] for i in run.Pipeline._wanted(items)} == {"c"}

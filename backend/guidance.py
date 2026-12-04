@@ -182,9 +182,16 @@ def call_info(concalls: List[Dict], items: List[Dict]) -> Dict:
      gRev, gPat, gMgn (guided % from the latest call), cred (met % if >= 2 checked)}.
     """
     calls = [c for c in concalls if c.get("kind", "earnings") in ("earnings", "analyst") and c.get("date")]
+    # Companies without recent calls: their latest presentation / press release
+    # is management's latest word (only read when there is no recent call).
+    docs = [c for c in concalls if c.get("kind") in ("presentation", "press_release") and c.get("date")]
     out: Dict = {}
-    if calls:
-        last = max(calls, key=lambda c: c["date"])
+    if calls or docs:
+        last_call = max(calls, key=lambda c: c["date"]) if calls else None
+        last_doc = max(docs, key=lambda c: c["date"]) if docs else None
+        use_doc = last_doc is not None and (last_call is None or (
+            date.fromisoformat(last_doc["date"][:10]) - date.fromisoformat(last_call["date"][:10])).days > 200)
+        last = last_doc if use_doc else last_call
         out["date"] = last["date"]
         out["id"] = last.get("id") or last.get("period")
         out["type"] = last.get("callType")

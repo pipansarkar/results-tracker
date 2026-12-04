@@ -297,14 +297,16 @@ List<String> explain(int q, StockMetrics m, Company? c) {
       if (m.multibagger != null) {
         out.add(
           'Multibagger Potential ${m.multibagger!.round()}/100: a good business (healthy margins and '
-          'return on capital), growing in at least 3 of the last 4 quarters without one-off gains, '
-          'with a recent concall that is not negative, no serious red flags, not cyclical.',
+          'return on capital), growing fast (20%+ a year, and in at least 3 of the last 4 quarters) '
+          'without one-off gains, with a recent concall or investor presentation that is not '
+          'negative, no serious red flags, not cyclical.',
         );
       } else {
         out.add(
           'It has no Multibagger Potential score because it does not pass all the picker\'s '
-          'checks: for example thin margins or low return on capital, growth that is not repeating '
-          'quarter after quarter, profit from one-offs, no recent concall, a red flag or a cyclical business.',
+          'checks: for example thin margins or low return on capital, growth below 20% or not '
+          'repeating quarter after quarter, profit from one-offs, no recent word from management, '
+          'a red flag or a cyclical business.',
         );
       }
       out.addAll(m.healthWhy.map((w) => '• $w'));

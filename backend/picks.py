@@ -33,7 +33,7 @@ MIN_W, MAX_W = 3, 45
 N_PICKS = 20
 ML_SHARE = 0.5  # once the ML model passes its test, half of the score
 # Bump when the picking rules change: the current month's list is then remade.
-RULES = "2026-12-04 v13 quality, durable growth, management required"
+RULES = "2026-12-04 v14 fast growth, ROCE 12, presentations when no concall"
 LESSON_DAYS = 180
 PART_LABELS = {"growth": "growth", "compound": "compounding", "smart": "smart-money buying",
                "undiscovered": "under-discovered", "price": "price strength", "mgmt": "management",
@@ -138,8 +138,8 @@ def is_cyclical(sector: str, industry: str) -> bool:
 
 # A multibagger has to be growing strongly *now*; nothing else (cheapness,
 # price trend, the ML model) may stand in for that.
-MIN_SALES_TTM, MIN_PROFIT_TTM = 15.0, 15.0     # % growth over the last 12 months
-MIN_SALES_QTR, MIN_PROFIT_QTR = 10.0, 0.0      # latest quarter vs a year ago
+MIN_SALES_TTM, MIN_PROFIT_TTM = 20.0, 20.0     # % growth over the last 12 months (no slow growers)
+MIN_SALES_QTR, MIN_PROFIT_QTR = 15.0, 10.0     # latest quarter vs a year ago
 MAX_MARGIN_DROP = 3.0                          # EBITDA margin points over a year
 HOLDING_WORDS = ("investment company", "investment holding", "holding company", "holdco")
 
@@ -154,9 +154,9 @@ def growing_now(r: Dict) -> bool:
 
 
 # Growth must repeat, and come from the business, not one-offs.
-MIN_GOOD_QTRS = 3          # of the last 4: sales +10% YoY and profit up YoY
+MIN_GOOD_QTRS = 3          # of the last 4: sales +15% and profit +10% YoY
 MAX_ONE_OFF_PCT = 30.0     # other income + one-off gains, % of pre-tax profit
-MAX_SPIKE_PCT = 40.0       # latest quarter's share of the year's profit
+MAX_SPIKE_PCT = 45.0       # latest quarter's share of the year's profit
 MIN_BASE_MARGIN = 2.0      # last year's net margin (lower: % growth is a base effect)
 
 
@@ -165,7 +165,7 @@ def durable_growth(r: Dict, history: bool = False) -> bool:
     qs = (g("qs") or [])[:4]
     if len(qs) == 4:
         sales_ok = sum(1 for q in qs if (q.get("rg") is not None and q["rg"] >= MIN_SALES_QTR))
-        profit_ok = sum(1 for q in qs if (q.get("pg") is not None and q["pg"] > 0))
+        profit_ok = sum(1 for q in qs if (q.get("pg") is not None and q["pg"] >= MIN_PROFIT_QTR))
     elif g("sq4") is not None and g("pq4") is not None:
         sales_ok, profit_ok = g("sq4"), g("pq4")
     elif history:  # older backtest snapshots don't have quarter detail
@@ -185,19 +185,37 @@ def quality_ok(r: Dict) -> bool:
     if g("bank") or (g("sec") or "") == "Financial Services":
         return (g("roe") or 0) >= 14 and (g("npm") or 0) >= 8
     roce = g("roce")
-    capital = ((roce >= 15 or (roce >= 12 and (g("iroce") or 0) >= 20)) if roce is not None
-               else (g("roe") or 0) >= 15)
+    capital = ((roce >= 12 or (roce >= 10 and (g("iroce") or 0) >= 20)) if roce is not None
+               else (g("roe") or 0) >= 12)
     return capital and (g("ebm") or 0) >= 8 and (g("npm") or 0) >= 4
 
 
-def forward_ok(r: Dict) -> bool:
-    """We must know where the company is going: a concall / analyst / investor
-    meet in the last ~6 months, not negative in tone, guidance not cut, and a
-    decent management score (confidence, guided growth, track record)."""
+MGMT_RECENT_DAYS = 200
+NO_MGMT_SCORE = 40         # management part for companies that say nothing
+
+
+def exceptional(r: Dict) -> bool:
+    """No concall, presentation or press release to tell us where the company
+    is going: only let it in if the numbers are outstanding on every count."""
     g = r.get
+    qs = (g("qs") or [])[:4]
+    ret = g("roe") if g("bank") or (g("sec") or "") == "Financial Services" else (g("roce") or g("roe"))
+    return (len(qs) == 4 and all((q.get("rg") is not None and q["rg"] >= MIN_SALES_QTR
+                                  and q.get("pg") is not None and q["pg"] >= MIN_PROFIT_QTR) for q in qs)
+            and (g("rgt") or 0) >= 25 and (g("pgt") or 0) >= 25 and (ret or 0) >= 20
+            and (g("pb12") is None or g("pb12") >= 0))
+
+
+def forward_ok(r: Dict) -> bool:
+    """We must know where the company is going: a concall / analyst meet (or,
+    for companies that hold none, an investor presentation / results press
+    release) in the last ~6 months, not negative, guidance not cut, and a
+    decent management score. Companies that say nothing need exceptional numbers."""
+    g = r.get
+    if g("lc") is None or g("lc") > MGMT_RECENT_DAYS:
+        return exceptional(r)
     m = management_part(r)
-    return (g("lc") is not None and g("lc") <= 200 and g("tn") in (0, 1) and g("gd") != -1
-            and m is not None and m >= 50)
+    return g("tn") in (0, 1) and g("gd") != -1 and m is not None and m >= 50
 
 
 def is_holding(industry: str) -> bool:
@@ -232,6 +250,8 @@ def score(r: Dict, weights: Optional[Dict[str, float]] = None, history: bool = F
         return {}
     w = weights or WEIGHTS
     p = parts(r)
+    if not history and (p["mgmt"] is None or r.get("lc") is None or r["lc"] > MGMT_RECENT_DAYS):
+        p["mgmt"] = NO_MGMT_SCORE  # silence (or only an old view) about the future counts against it
     have = [(v, w.get(k, 0)) for k, v in p.items() if v is not None and w.get(k, 0) > 0]
     if not have:
         return {}

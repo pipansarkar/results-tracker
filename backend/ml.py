@@ -167,8 +167,8 @@ def features_asof(quarters: List[Dict], holding: List[Dict], series, t: str,
     f.update({k: m.get(k) for k in ("oip", "spk", "npy")})
     q4 = (m.get("qs") or [])[:4]
     if len(q4) == 4:
-        f["sq4"] = sum(1 for x in q4 if (x.get("rg") or -1e9) >= 10)
-        f["pq4"] = sum(1 for x in q4 if (x.get("pg") or -1e9) > 0)
+        f["sq4"] = sum(1 for x in q4 if (x.get("rg") or -1e9) >= 15)
+        f["pq4"] = sum(1 for x in q4 if (x.get("pg") or -1e9) >= 10)
     f["ret"] = m.get("roe") if m.get("bank") else (m.get("roce") if m.get("roce") is not None else m.get("roe"))
     f["de"] = None if m.get("bank") else m.get("de")
     f["ey"] = 100 / m["pe"] if m.get("pe") else None

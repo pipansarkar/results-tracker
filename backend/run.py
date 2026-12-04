@@ -90,7 +90,9 @@ HISTORY_DAYS_PER_RUN = int(os.environ.get("HISTORY_DAYS_PER_RUN", "2"))
 # many past quarters of earnings calls to keep per company.
 TRANSCRIPT_DAYS = int(os.environ.get("TRANSCRIPT_DAYS", "400"))   # ~last 4 quarters
 MAX_CALLS = int(os.environ.get("MAX_CALLS", "4"))                   # latest concalls summarised per company
-MAX_DOCS = 0          # investor presentations / press releases are not summarised
+MAX_DOCS = 0          # investor presentations / press releases are not summarised...
+DOC_FALLBACK = 1      # ...except the latest of each for companies with no recent concall
+NO_CALL_DAYS = 200
 SUMMARY_VERSION = 3
 QA_VERSION = 1
 # Firestore free plan: 20k writes / 50k reads a day. Catch-up work stops at
@@ -2148,10 +2150,14 @@ class Pipeline:
                                 "filed": f["filed"][:10], "done": False}
         calls = sorted((i for i in by_url.values() if i.get("kind") in ("earnings", "analyst")),
                        key=lambda i: i["filed"], reverse=True)[:MAX_CALLS]
+        # No concall / analyst meet lately: the latest investor presentation and
+        # results press release are the only word from management, so read them.
+        recent = (self.today - timedelta(days=NO_CALL_DAYS)).isoformat()
+        n_docs = MAX_DOCS if any(c["filed"] >= recent for c in calls) else max(MAX_DOCS, DOC_FALLBACK)
         docs = []
         for kind in ("presentation", "press_release"):
             docs += sorted((i for i in by_url.values() if i.get("kind") == kind),
-                           key=lambda i: i["filed"], reverse=True)[:MAX_DOCS]
+                           key=lambda i: i["filed"], reverse=True)[:n_docs]
         items = sorted(calls + docs, key=lambda i: i["filed"], reverse=True)
         if items != doc.get("items"):
             self.store.set(path, {"symbol": sym, "items": items})
@@ -2159,9 +2165,16 @@ class Pipeline:
 
     @staticmethod
     def _wanted(items: List[Dict]) -> List[Dict]:
-        """The calls we summarise: each company's MAX_CALLS newest concalls."""
+        """What we summarise: each company's MAX_CALLS newest concalls, plus any
+        presentation / press release kept for companies without a recent call."""
         calls = [i for i in items if i.get("kind", "earnings") in ("earnings", "analyst")]
-        return sorted(calls, key=lambda i: i["filed"], reverse=True)[:MAX_CALLS]
+        docs = [i for i in items if i.get("kind") in ("presentation", "press_release")]
+        if docs:
+            newest = max(d["filed"] for d in docs)
+            since = (date.fromisoformat(newest[:10]) - timedelta(days=NO_CALL_DAYS)).isoformat()
+            if any(c["filed"] >= since for c in calls):
+                docs = []  # a recent concall says more than slides
+        return sorted(calls, key=lambda i: i["filed"], reverse=True)[:MAX_CALLS] + docs
 
     def _set_pending(self, sym: str, items: List[Dict]) -> None:
         pend = self.state.setdefault("trPending", {})
@@ -2393,8 +2406,6 @@ class Pipeline:
                         call_date = cd
             except ValueError:
                 pass
-            if is_doc:
-                result["guidanceItems"] = []
             for g in result.get("guidanceItems", []):
                 g.update(madeIn=period, callId=cid, target=gd.format_target(g))
                 if gd.is_multiple(g):

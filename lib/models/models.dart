@@ -1642,8 +1642,9 @@ final List<MetricDef> _growthDefs = [
         '0-100 shortlist score led by what management says about the future '
         '(guidance, confidence, track record, order book) plus growth, '
         'compounding, smart money and sector. Only for good businesses (return on '
-        'capital 15%+, healthy margins) growing in at least 3 of the last 4 '
-        'quarters without one-off gains, with a recent concall or analyst meet. Not advice.',
+        'capital 12%+, healthy margins) growing fast (sales and profit 20%+ a year, '
+        'and in at least 3 of the last 4 quarters) without one-off gains, with a recent '
+        'concall, analyst meet or investor presentation. Not advice.',
   ),
   MetricDef(
     'p2x',
