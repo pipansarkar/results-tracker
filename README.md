@@ -86,6 +86,10 @@ Google may use free-tier Gemini inputs to improve its models. That's fine here, 
 - **NSE may block cloud IPs** (GitHub runners are in the US). If the Action logs show HTTP 403,
   run the same `run.py` on a free **Oracle Cloud Always Free** VM in the Mumbai region, or on any
   always-on PC, with a cron entry. Nothing else changes.
+  Scripts for that are in `deploy/oracle/`: `setup.sh` (installs everything and a systemd
+  schedule in India time) and `run.sh` (one run: update code, run the tests, run the pipeline,
+  logs in `~/pipeline-logs/`). Keys stay on the VM in `~/.config/results-tracker/`. Only one
+  place may run the pipeline: turn off the GitHub schedule when the VM takes over.
 - Bank, NBFC and insurer XBRL uses different line items. Revenue and EBITDA fall back to interest
   earned and operating profit. Check these companies before trusting the figures.
 - Scanned-image transcripts are skipped (no OCR in the free stack).
