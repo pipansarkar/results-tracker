@@ -163,6 +163,12 @@ def features_asof(quarters: List[Dict], holding: List[Dict], series, t: str,
     f["cons"] = g["cs"] / g["cn"] * 100 if g.get("cn") else None
     f["pac"] = m["pg"] - m["pgt"] if m.get("pg") is not None and m.get("pgt") is not None else None
     f["bank"] = m.get("bank")
+    # For the picker's durability checks in backtests (not model features).
+    f.update({k: m.get(k) for k in ("oip", "spk", "npy")})
+    q4 = (m.get("qs") or [])[:4]
+    if len(q4) == 4:
+        f["sq4"] = sum(1 for x in q4 if (x.get("rg") or -1e9) >= 10)
+        f["pq4"] = sum(1 for x in q4 if (x.get("pg") or -1e9) > 0)
     f["ret"] = m.get("roe") if m.get("bank") else (m.get("roce") if m.get("roce") is not None else m.get("roe"))
     f["de"] = None if m.get("bank") else m.get("de")
     f["ey"] = 100 / m["pe"] if m.get("pe") else None

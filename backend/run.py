@@ -1560,7 +1560,7 @@ class Pipeline:
             if items:
                 kind = "blend" if any(r.get("mbr") is not None for r in rows) else "rules"
                 self.store.set(f"picks/{month}", {"date": self.today.isoformat(), "kind": kind, "items": items})
-            ml_items = pk.choose(rows, "ml")
+            ml_items = pk.choose([r for r in rows if r.get("mb") is not None], "ml")
             if ml_items and (self.state.get("mlEval") or {}).get("enabled"):
                 self.store.set(f"picks/{month}-ml", {"date": self.today.isoformat(), "kind": "ml", "items": ml_items})
             self.state["picksMonth"] = month

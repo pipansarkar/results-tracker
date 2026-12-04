@@ -1639,10 +1639,11 @@ final List<MetricDef> _growthDefs = [
     (m) => m.multibagger,
     'score',
     help:
-        'Rules-based 0-100 shortlist score: Growth Score, compounding engine, '
-        'smart-money buying, how under-discovered it is, price strength and '
-        'management track record. Only for stocks passing safety checks '
-        '(no serious red flags, ≤ ₹20,000 Cr, tradable). Not advice.',
+        '0-100 shortlist score led by what management says about the future '
+        '(guidance, confidence, track record, order book) plus growth, '
+        'compounding, smart money and sector. Only for good businesses (return on '
+        'capital 15%+, healthy margins) growing in at least 3 of the last 4 '
+        'quarters without one-off gains, with a recent concall or analyst meet. Not advice.',
   ),
   MetricDef(
     'p2x',

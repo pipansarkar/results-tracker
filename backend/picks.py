@@ -24,16 +24,16 @@ from typing import Dict, List, Optional
 from growth import _avg, _band
 
 PARTS = ("growth", "compound", "smart", "undiscovered", "price", "mgmt", "sector", "visibility", "surprise")
-# Concall / analyst / investor-meet signals (management 14 + visibility 6) are
-# 20% of the score: forward-looking but self-reported, and not yet testable on
-# history. The weight can rise once a year of calls lets the weekly check test it.
-WEIGHTS = {"growth": 28, "compound": 13, "smart": 10, "undiscovered": 3, "price": 9, "mgmt": 14, "sector": 11,
-           "visibility": 6, "surprise": 6}
+# Where the company is going matters more than where it has been: a recent
+# concall / analyst / investor meet is required (see forward_ok) and its
+# signals (management 18 + visibility 7) are a quarter of the score.
+WEIGHTS = {"growth": 25, "compound": 14, "smart": 9, "undiscovered": 3, "price": 8, "mgmt": 18, "sector": 9,
+           "visibility": 7, "surprise": 7}
 MIN_W, MAX_W = 3, 45
 N_PICKS = 20
 ML_SHARE = 0.5  # once the ML model passes its test, half of the score
 # Bump when the picking rules change: the current month's list is then remade.
-RULES = "2026-12-03 v12 guidance multiples fixed"
+RULES = "2026-12-04 v13 quality, durable growth, management required"
 LESSON_DAYS = 180
 PART_LABELS = {"growth": "growth", "compound": "compounding", "smart": "smart-money buying",
                "undiscovered": "under-discovered", "price": "price strength", "mgmt": "management",
@@ -88,7 +88,10 @@ def parts(r: Dict) -> Dict[str, Optional[int]]:
     if g("ib12") is not None:
         smart_bits.append(_band(g("ib12"), -2, 3))
     return {
-        "growth": g("gs"),
+        # Profit jumping >100% on modest sales growth is mostly a recovery or
+        # one-off, not growth that repeats: cap its credit.
+        "growth": (min(g("gs"), 70) if g("gs") is not None and (g("pg") or 0) > 100 and (g("rg") or 0) < 40
+                   else g("gs")),
         "compound": _avg([_band(g("iroce"), 10, 35), _band(g("gyrs"), 1, 6), _band(g("cc"), 0.5, 1.0),
                           _band(g("r5"), 5, 25)]),
         "smart": _avg(smart_bits),
@@ -150,15 +153,65 @@ def growing_now(r: Dict) -> bool:
             and (g("mt") is None or g("mt") > -MAX_MARGIN_DROP))
 
 
+# Growth must repeat, and come from the business, not one-offs.
+MIN_GOOD_QTRS = 3          # of the last 4: sales +10% YoY and profit up YoY
+MAX_ONE_OFF_PCT = 30.0     # other income + one-off gains, % of pre-tax profit
+MAX_SPIKE_PCT = 40.0       # latest quarter's share of the year's profit
+MIN_BASE_MARGIN = 2.0      # last year's net margin (lower: % growth is a base effect)
+
+
+def durable_growth(r: Dict, history: bool = False) -> bool:
+    g = r.get
+    qs = (g("qs") or [])[:4]
+    if len(qs) == 4:
+        sales_ok = sum(1 for q in qs if (q.get("rg") is not None and q["rg"] >= MIN_SALES_QTR))
+        profit_ok = sum(1 for q in qs if (q.get("pg") is not None and q["pg"] > 0))
+    elif g("sq4") is not None and g("pq4") is not None:
+        sales_ok, profit_ok = g("sq4"), g("pq4")
+    elif history:  # older backtest snapshots don't have quarter detail
+        sales_ok = profit_ok = MIN_GOOD_QTRS
+    else:
+        return False
+    return (sales_ok >= MIN_GOOD_QTRS and profit_ok >= MIN_GOOD_QTRS
+            and (g("oip") is None or g("oip") <= MAX_ONE_OFF_PCT)
+            and (g("spk") is None or g("spk") <= MAX_SPIKE_PCT)
+            and (g("npy") is None or g("npy") >= MIN_BASE_MARGIN))
+
+
+def quality_ok(r: Dict) -> bool:
+    """A good business: earns well on its capital with healthy margins.
+    Lenders are judged on return on equity and net margin."""
+    g = r.get
+    if g("bank") or (g("sec") or "") == "Financial Services":
+        return (g("roe") or 0) >= 14 and (g("npm") or 0) >= 8
+    roce = g("roce")
+    capital = ((roce >= 15 or (roce >= 12 and (g("iroce") or 0) >= 20)) if roce is not None
+               else (g("roe") or 0) >= 15)
+    return capital and (g("ebm") or 0) >= 8 and (g("npm") or 0) >= 4
+
+
+def forward_ok(r: Dict) -> bool:
+    """We must know where the company is going: a concall / analyst / investor
+    meet in the last ~6 months, not negative in tone, guidance not cut, and a
+    decent management score (confidence, guided growth, track record)."""
+    g = r.get
+    m = management_part(r)
+    return (g("lc") is not None and g("lc") <= 200 and g("tn") in (0, 1) and g("gd") != -1
+            and m is not None and m >= 50)
+
+
 def is_holding(industry: str) -> bool:
     ind = (industry or "").lower()
     return any(w in ind for w in HOLDING_WORDS)
 
 
-def eligible(r: Dict) -> bool:
+def eligible(r: Dict, history: bool = False) -> bool:
+    """history: a past snapshot for the backtest, where concall data can't be
+    reconstructed, so the management requirement is skipped (all else applies)."""
     g = r.get
     return (g("gs") is not None and g("gs") >= 55 and (g("evf") or 0) == 0 and (g("rf") or 0) <= 1
-            and growing_now(r) and not is_holding(g("ind") or "") and not management_negative(r)
+            and growing_now(r) and durable_growth(r, history) and quality_ok(r) and (history or forward_ok(r))
+            and not is_holding(g("ind") or "") and not management_negative(r)
             and not g("cyc") and not g("cyl") and g("secl") != "Headwind"
             and g("mc") is not None and g("mc") <= 20000 and (g("liq") is None or g("liq") >= 0.3))
 
@@ -173,9 +226,9 @@ def regime_weights(weights: Dict[str, float], regime: Optional[str]) -> Dict[str
     return w
 
 
-def score(r: Dict, weights: Optional[Dict[str, float]] = None) -> Dict:
+def score(r: Dict, weights: Optional[Dict[str, float]] = None, history: bool = False) -> Dict:
     """{'mb': 0-100, 'mbx': [parts in PARTS order]} for eligible stocks, else {}."""
-    if not eligible(r):
+    if not eligible(r, history):
         return {}
     w = weights or WEIGHTS
     p = parts(r)
@@ -365,7 +418,9 @@ def backtest(snaps: Dict[str, Dict], price_of, sector_of: Dict[str, str], indust
                  "m6": f.get("m6"), "m12": f.get("m12"), "hi52": f.get("hi52"), "mt": f.get("mt"),
                  "sec": sector_of.get(s, ""), "ind": industry_of.get(s, "")}
             r.update({k: f.get(k) for k in ("iroce", "gyrs", "cc", "pb12", "inst6", "star12", "ib12", "inst",
-                                             "sue", "eacc", "lb", "cyc")})
+                                             "sue", "eacc", "lb", "cyc", "ebm", "npm", "bank", "oip", "spk",
+                                             "npy", "sq4", "pq4")})
+            r["roce" if not f.get("bank") else "roe"] = f.get("ret")
             rs6 = f["m6"] - med6 if med6 is not None and f.get("m6") is not None else None
             r["gx"] = growth.pillars({"hi52": f.get("hi52"), "rs6": rs6})
             flags = [f.get("cc") is not None and f["cc"] < 0.5, (f.get("rdd") or 0) > 30, (f.get("idd") or 0) > 45,
@@ -379,7 +434,7 @@ def backtest(snaps: Dict[str, Dict], price_of, sector_of: Dict[str, str], indust
             x = by_sec.get(r["sec"])
             if x:
                 r["secs"], r["secl"] = x["score"], x["label"]
-            r.update(score(r))
+            r.update(score(r, history=True))
         chosen = choose(rows)
         rets = {}
         for it in chosen:

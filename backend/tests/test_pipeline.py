@@ -17,6 +17,12 @@ FIX = Path(__file__).parent / "fixtures"
 
 # ------------------------------------------------------------------- xbrl
 
+
+# A good business, growing every quarter, with a recent upbeat concall:
+# the picker's quality / durable-growth / management checks all pass.
+QUAL = {"roce": 22, "ebm": 15, "npm": 9, "lc": 30, "tn": 1, "gd": 0, "conf": 75,
+        "qs": [{"rg": 20, "pg": 15}] * 4, "oip": 5, "spk": 26, "npy": 8}
+
 def test_parse_xbrl_picks_quarter_contexts_and_converts_to_crore():
     qs = parse_xbrl((FIX / "sample_results.xml").read_bytes())
     assert [q.period for q in qs] == ["Q2FY27", "Q2FY26"]
@@ -919,7 +925,7 @@ def test_flows_signals_and_party_kinds():
 def test_multibagger_score_gates_and_track_record():
     from datetime import date
     import picks as pk
-    good = {"s": "A", "gs": 80, "gx": [80, 70, None, None, 60, None, 70, None], "mc": 2000, "liq": 2, "rgt": 25, "pgt": 30, "rg": 20, "pg": 15, 
+    good = {**QUAL, "s": "A", "gs": 80, "gx": [80, 70, None, None, 60, None, 70, None], "mc": 2000, "liq": 2, "rgt": 25, "pgt": 30, "rg": 20, "pg": 15, 
             "iroce": 30, "gyrs": 5, "cc": 1.0, "pb12": 0.3, "inst": 4, "calls12": 1, "promise": 90}
     assert 60 < pk.score(good)["mb"] <= 100
     assert pk.score({**good, "evf": 1}) == {}       # auditor exit etc.
@@ -1009,7 +1015,7 @@ def test_cyclical_businesses_are_not_picked():
     assert not pk.is_cyclical("Services", "Price comparison platform")
     assert not pk.is_cyclical("Information Technology", "IT Services")
     assert pk.score({"s": "A", "gs": 80, "mc": 1000, "cyl": 1, "rgt": 25, "pgt": 30, "rg": 20, "pg": 15, }) == {}
-    assert pk.score({"s": "B", "gs": 80, "mc": 1000, "rgt": 25, "pgt": 30, "rg": 20, "pg": 15, })["mb"] > 0
+    assert pk.score({**QUAL, "s": "B", "gs": 80, "mc": 1000, "rgt": 25, "pgt": 30, "rg": 20, "pg": 15, })["mb"] > 0
 
 
 def test_surprise_and_visibility_parts():
@@ -1027,7 +1033,7 @@ def test_surprise_and_visibility_parts():
     assert v["ob"] == 3.0 and v["obg"] == 50.0 and v["ce"] == 40
     p = pk.parts({"gs": 70, **s, **v})
     assert p["surprise"] >= 70 and p["visibility"] >= 80
-    assert len(pk.score({"s": "A", "gs": 70, "mc": 1000, "rgt": 25, "pgt": 30, "rg": 20, "pg": 15, **s, **v})["mbx"]) == len(pk.PARTS)
+    assert len(pk.score({**QUAL, "s": "A", "gs": 70, "mc": 1000, "rgt": 25, "pgt": 30, "rg": 20, "pg": 15, **s, **v})["mbx"]) == len(pk.PARTS)
 
 
 def test_picks_are_diversified_across_sectors_and_industries():
@@ -1076,7 +1082,7 @@ def test_picker_backtest_uses_only_past_data_and_counts_multibaggers():
             "rgt": 30 if good else -5, "pgt": 35 if good else -10, "mt": 2 if good else -2, "cons": 100 if good else 25,
             "ret": 25 if good else 5, "de": 0.2, "mc": 1500, "m6": 20 if good else -10, "m12": 40, "hi52": -5,
             "rg": 25 if good else -5, "pg": 30 if good else -10,
-            "iroce": 30 if good else 5, "gyrs": 4, "sg": 15, "sp": 20}
+            "iroce": 30 if good else 5, "gyrs": 4, "sg": 15, "sp": 20, "ebm": 15, "npm": 8}
         prices[(f"S{i}", "2021-12-31")] = 100
         prices[(f"S{i}", "now")] = 300 if good else 90
     sector_of = {f"S{i}": f"Sector{i % 10}" for i in range(60)}
@@ -1166,7 +1172,7 @@ def test_split_in_a_thinly_traded_stock_is_adjusted_across_no_trade_days():
 
 def test_picks_require_strong_growth_now_and_skip_holding_companies():
     import picks as pk
-    good = {"s": "G", "gs": 80, "mc": 2000, "rgt": 25, "pgt": 30, "rg": 20, "pg": 15, "mt": 0.5,
+    good = {**QUAL, "s": "G", "gs": 80, "mc": 2000, "rgt": 25, "pgt": 30, "rg": 20, "pg": 15, "mt": 0.5,
             "ind": "Auto Components"}
     assert pk.score(good)["mb"] > 0
     assert pk.score({**good, "pg": -86}) == {}                 # latest-quarter profit collapse (CEAT case)
@@ -1182,7 +1188,7 @@ def test_management_outlook_drives_the_score_and_can_veto_a_pick():
     m = growth.management({"confidence": 85, "demand": "strong", "marginOutlook": "expanding",
                            "guidedGrowthNextYearPct": 25})
     assert m == {"conf": 85, "dem": 1, "mgo": 1, "gny": 25.0}
-    base = {"s": "A", "gs": 75, "mc": 2000, "rgt": 25, "pgt": 30, "rg": 20, "pg": 15, "ind": "Pharma"}
+    base = {**QUAL, "s": "A", "gs": 75, "mc": 2000, "rgt": 25, "pgt": 30, "rg": 20, "pg": 15, "ind": "Pharma"}
     upbeat = pk.parts({**base, **m, "gd": 1, "tn": 1, "cr": 85})["mgmt"]
     gloomy = pk.parts({**base, "conf": 45, "dem": 0, "gd": 0, "tn": 0, "cr": 40})["mgmt"]
     assert upbeat >= 90 and gloomy < 50
@@ -1296,3 +1302,36 @@ def test_guidance_repair_fixes_saved_multiples_for_every_company(tmp_path):
     assert b["target"] == "29–30%"                       # real percentages untouched
     assert (st.get("companies/SJS").get("callInfo") or {}).get("gRev") is None   # no fake 1.35% guided growth
     assert p.state["gRepair"]["finished"]
+
+
+def test_picker_wants_good_businesses_with_durable_growth_and_a_clear_outlook():
+    import metrics
+    import picks as pk
+    good = {**QUAL, "s": "G", "gs": 80, "mc": 2000, "rgt": 25, "pgt": 30, "rg": 20, "pg": 15, "liq": 2}
+    assert pk.score(good)["mb"] > 0
+    # Landmark Cars case: thin-margin business, profit "growth" from a tiny base.
+    assert pk.score({**good, "ebm": 5.3, "npm": 0.9, "roce": 12.8, "roe": 7.9}) == {}
+    assert pk.score({**good, "npy": 0.4}) == {}                        # last year's margin ~0: base effect
+    assert pk.score({**good, "roce": 9}) == {}                          # poor return on capital
+    assert pk.score({**good, "roce": 13, "iroce": 25})["mb"] > 0        # ...unless new capital earns well
+    # One great quarter is not a trend; one-offs are not growth.
+    assert pk.score({**good, "qs": [{"rg": 40, "pg": 300}] + [{"rg": 2, "pg": -10}] * 3}) == {}
+    assert pk.score({**good, "oip": 45}) == {}                          # other income / one-off gains
+    assert pk.score({**good, "spk": 60}) == {}                          # one quarter = most of the year
+    # Must know where the company is going.
+    assert pk.score({**good, "lc": None}) == {}                         # no concall / analyst meet
+    assert pk.score({**good, "lc": 400}) == {}                          # last one too old
+    assert pk.score({**good, "gd": -1}) == {}                           # guidance cut
+    # Lenders: return on equity and net margin.
+    assert pk.score({**good, "sec": "Financial Services", "roce": None, "roe": 18, "npm": 15})["mb"] > 0
+    assert pk.score({**good, "sec": "Financial Services", "roce": None, "roe": 9, "npm": 15}) == {}
+    # Huge profit jump on modest sales growth gets limited growth credit.
+    assert pk.parts({**good, "gs": 95, "pg": 570, "rg": 25})["growth"] == 70
+    # Backtests can't see old concalls: everything else still applies.
+    assert pk.score({**good, "lc": None}, history=True)["mb"] > 0
+    # Metrics: one-off share, latest-quarter spike, year-ago margin.
+    qs = _qs(100, 0.0, n=8)
+    for q in qs:
+        q.update(pbt=13.0, otherIncome=1.0, exceptional=0.0)
+    m = metrics.compute(qs, None)
+    assert m["oip"] == round(4 / 52 * 100, 1) and m["spk"] == 25.0 and m["npy"] == 10.0

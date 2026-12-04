@@ -93,6 +93,16 @@ def compute(quarters: List[Dict], price: Optional[float],
         "bank": bank or None,
     }
     m["qs"] = quarter_stats(quarters) or None
+    # Is the profit real and repeatable? Share of pre-tax profit from other
+    # income and one-off gains; latest quarter's share of the year's profit;
+    # last year's net margin (a tiny base makes any % growth look huge).
+    oi, exc = _ttm(quarters, "otherIncome", 0), _ttm(quarters, "exceptional", 0)
+    if pbt and pbt > 0 and oi is not None:
+        m["oip"] = _r((oi + max(exc or 0, 0)) / pbt * 100, 1)
+    if pat and pat > 0 and q0.get("pat") is not None:
+        m["spk"] = _r(q0["pat"] / pat * 100, 1)
+    if rev_prev and pat_prev is not None:
+        m["npy"] = _r(pat_prev / rev_prev * 100, 1)
     m["fy"] = year_stats(quarters) or None
     if not bank:
         cap_employed = (equity or 0) + (debt or 0)
