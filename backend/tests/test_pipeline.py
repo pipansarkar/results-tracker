@@ -1491,3 +1491,13 @@ def test_promise_vs_delivery_streak_checklist_and_thesis_breaks():
     assert h["hs"] == "weakening" and h["hsw"][0] == "Management cut its guidance"
     assert any("behind guidance" in w for w in h["hsw"])
     assert not pk.thesis_breaks(good)
+
+
+def test_screener_does_not_shadow_the_price_history():
+    """Regression: market-mood code reused `hist`, so the picks step received a
+    dict instead of the price history and failed every rebuild."""
+    import inspect
+    import run
+    src = inspect.getsource(run.Pipeline.process_screener)
+    import re
+    assert not re.search(r"(?<![\w])hist = self\.state", src) and "mood_hist" in src

@@ -1745,12 +1745,12 @@ class Pipeline:
             by_sec = {x["name"]: x for x in secs}
             mood = sx.market_mood(rows, secs)
             if mood:
-                hist = self.state.setdefault("moodHist", {})
-                hist[t] = mood["mood"]
-                for d in sorted(hist)[:-60]:
-                    del hist[d]
+                mood_hist = self.state.setdefault("moodHist", {})  # not `hist` (price history)
+                mood_hist[t] = mood["mood"]
+                for d in sorted(mood_hist)[:-60]:
+                    del mood_hist[d]
                 self.store.set("meta/market", {"date": t, **mood,
-                                               "history": [[d, hist[d]] for d in sorted(hist)]})
+                                               "history": [[d, mood_hist[d]] for d in sorted(mood_hist)]})
             weights = pk.regime_weights(self.state.get("mbWeights") or pk.WEIGHTS, (mood or {}).get("regime"))
             for r in rows:
                 sec = by_sec.get(sector_of.get(r["s"]) or "")
