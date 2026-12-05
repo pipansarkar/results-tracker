@@ -533,10 +533,14 @@ def part_ics(snaps, labels, sector_of: Dict[str, str]) -> Dict[str, float]:
         by_sec = {x["name"]: x["score"] for x in sx.compute(rows, sector_of)}
         for r in rows:
             r["secs"] = by_sec.get(sector_of.get(r["s"]) or "")
+        # Judge each part among stocks the picker could pick (growing fast now):
+        # across all stocks, "growth" looks useless only because the gate
+        # already demands it, and the tuner would wrongly shrink it.
+        cand = [r for r in rows if pk.growing_now(r)]
         for name in pk.PARTS:
-            pairs = [(pk.parts(r)[name], lab[r["s"]][0]) for r in rows if r["s"] in lab]
+            pairs = [(pk.parts(r)[name], lab[r["s"]][0]) for r in cand if r["s"] in lab]
             pairs = [p for p in pairs if p[0] is not None]
-            if len(pairs) >= 100:
+            if len(pairs) >= 50:
                 acc.setdefault(name, []).append(spearman([a for a, _ in pairs], [b for _, b in pairs]))
     return {k: round(sum(v) / len(v), 4) for k, v in acc.items() if len(v) >= 6}
 

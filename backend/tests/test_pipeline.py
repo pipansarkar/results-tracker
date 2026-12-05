@@ -1538,3 +1538,14 @@ def test_macro_features_use_sector_sensitivity_without_lookahead():
     assert all(n in ml.NAMES for n in mc.FEATURES)
     ics = ml.feature_ics({months[0]: {}}, {}, mc.FEATURES)
     assert ics == {n: None for n in mc.FEATURES}
+
+
+def test_weight_tuning_keeps_growth_and_management_floors():
+    import picks as pk
+    drifted = {"growth": 8.8, "compound": 7.9, "smart": 16.7, "undiscovered": 5.9, "price": 15.7, "mgmt": 16.1,
+               "sector": 17.3, "visibility": 6.3, "surprise": 5.4}
+    ics = {"smart": 0.06, "price": 0.05, "sector": 0.06, "surprise": 0.01, "growth": 0.004, "compound": 0.02,
+           "undiscovered": 0.02}
+    w = pk.tune(drifted, ics)
+    assert w["growth"] >= pk.FLOORS["growth"] and w["mgmt"] >= pk.FLOORS["mgmt"]
+    assert abs(sum(w.values()) - 100) < 0.5

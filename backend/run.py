@@ -1649,7 +1649,7 @@ class Pipeline:
             return _median(rets) if len(rets) > 100 else None
 
         summary = pk.track(docs, price_on, bench_since, self.today, now={r["s"]: r for r in rows})
-        summary["weights"] = self.state.get("mbWeights") or pk.WEIGHTS
+        summary["weights"] = pk.with_floors(self.state.get("mbWeights") or pk.WEIGHTS)
         self.store.set("picks/summary", summary)
         log.info("picks: %d months tracked", len(summary["months"]))
 
@@ -1772,7 +1772,8 @@ class Pipeline:
                     del mood_hist[d]
                 self.store.set("meta/market", {"date": t, **mood,
                                                "history": [[d, mood_hist[d]] for d in sorted(mood_hist)]})
-            weights = pk.regime_weights(self.state.get("mbWeights") or pk.WEIGHTS, (mood or {}).get("regime"))
+            weights = pk.regime_weights(pk.with_floors(self.state.get("mbWeights") or pk.WEIGHTS),
+                                        (mood or {}).get("regime"))
             for r in rows:
                 sec = by_sec.get(sector_of.get(r["s"]) or "")
                 if sec:

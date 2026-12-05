@@ -30,6 +30,8 @@ PARTS = ("growth", "compound", "smart", "undiscovered", "price", "mgmt", "sector
 WEIGHTS = {"growth": 25, "compound": 14, "smart": 9, "undiscovered": 3, "price": 8, "mgmt": 18, "sector": 9,
            "visibility": 7, "surprise": 7}
 MIN_W, MAX_W = 3, 45
+# Never tuned below these: past growth and what management says are the core of the picker.
+FLOORS = {"growth": 18.0, "mgmt": 18.0}
 N_PICKS = 20
 ML_SHARE = 0.5  # once the ML model passes its test, half of the score
 # Bump when the picking rules change: the current month's list is then remade.
@@ -558,8 +560,20 @@ def tune(prior: Dict[str, float], ics: Dict[str, float], step: float = 0.3) -> D
             continue
         want = target[k] / tot * 100
         out[k] = min(MAX_W, max(MIN_W, (1 - step) * prior.get(k, 0) + step * want))
-    s = sum(out.values())
-    return {k: round(v / s * 100, 1) for k, v in out.items()}
+    return with_floors(out)
+
+
+def with_floors(weights: Dict[str, float]) -> Dict[str, float]:
+    """Normalise to 100 and hold the floors; other parts share the rest in proportion."""
+    s = sum(weights.get(k, 0) for k in PARTS) or 1
+    out = {k: weights.get(k, 0) / s * 100 for k in PARTS}
+    low = {k: f for k, f in FLOORS.items() if out.get(k, 0) < f}
+    if low:
+        rest = {k: v for k, v in out.items() if k not in low}
+        room = 100 - sum(low.values())
+        tot = sum(rest.values()) or 1
+        out = {**{k: v / tot * room for k, v in rest.items()}, **low}
+    return {k: round(out[k], 1) for k in PARTS}
 
 
 def backtest(snaps: Dict[str, Dict], price_of, sector_of: Dict[str, str], industry_of: Dict[str, str],
