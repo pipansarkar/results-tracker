@@ -112,6 +112,23 @@ def checks(quarters: List[Dict], holding: Optional[List[Dict]] = None,
             break
     if len(years) >= 2:
         out["gyrs"] = streak
+    # Cyclical by the numbers (not just the industry name): years profit fell,
+    # and the deepest fall of EBIT margin from an earlier peak (points).
+    out["yrs"] = len(years)
+    recent = years[:7]
+    if len(recent) >= 3:
+        out["pdy"] = sum(1 for a, b in zip(recent, recent[1:])
+                         if a.get("p") is not None and b.get("p") is not None and a["p"] < b["p"])
+        margins = [y["e"] / y["r"] * 100 for y in reversed(recent) if y.get("e") is not None and (y.get("r") or 0) > 0]
+        peak, dd, rel = None, 0.0, 0.0
+        for m in margins:  # oldest -> newest
+            peak = m if peak is None else max(peak, m)
+            dd = max(dd, peak - m)
+            if peak > 0:
+                rel = max(rel, (peak - m) / peak * 100)
+        if len(margins) >= 3:
+            out["mdd"] = round(dd, 1)        # points
+            out["mddr"] = round(rel, 1)      # % of the peak margin
     if not bank and len(years) >= 4:
         y0, y3 = years[0], years[3]
         if all(k in y for y in (y0, y3) for k in ("e", "c")) and y0["c"] - y3["c"] > 0:

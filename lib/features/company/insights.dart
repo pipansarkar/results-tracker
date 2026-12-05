@@ -306,8 +306,8 @@ List<String> explain(int q, StockMetrics m, Company? c) {
         out.add(
           'It has no Multibagger Potential score because it does not pass all the picker\'s '
           'checks: for example thin margins or low return on capital, growth below 20% or not '
-          'repeating quarter after quarter, profit from one-offs, no recent word from management, '
-          'a red flag or a cyclical business.',
+          'repeating quarter after quarter, profit from one-offs, too short a track record, profits '
+          'or margins that rise and fall with a cycle, no recent word from management, or a red flag.',
         );
       }
       out.addAll(m.healthWhy.map((w) => '• $w'));

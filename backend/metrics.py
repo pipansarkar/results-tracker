@@ -93,6 +93,15 @@ def compute(quarters: List[Dict], price: Optional[float],
         "bank": bank or None,
     }
     m["qs"] = quarter_stats(quarters) or None
+    # Quarter-level record for companies with a short history on NSE: how many
+    # quarters in a row (newest first) sales grew 10%+ year on year.
+    streak, stats = 0, quarter_stats(quarters, n=8)
+    for s in stats:
+        if s.get("rg") is None or s["rg"] < 10:
+            break
+        streak += 1
+    m["qrec"] = streak
+    m["qyy"] = sum(1 for s in stats if s.get("rg") is not None)  # quarters with a year-ago figure
     # Is the profit real and repeatable? Share of pre-tax profit from other
     # income and one-off gains; latest quarter's share of the year's profit;
     # last year's net margin (a tiny base makes any % growth look huge).

@@ -33,7 +33,7 @@ MIN_W, MAX_W = 3, 45
 N_PICKS = 20
 ML_SHARE = 0.5  # once the ML model passes its test, half of the score
 # Bump when the picking rules change: the current month's list is then remade.
-RULES = "2026-12-04 v14 fast growth, ROCE 12, presentations when no concall"
+RULES = "2026-12-05 v16 cyclical by numbers, proven record, new listings"
 LESSON_DAYS = 180
 PART_LABELS = {"growth": "growth", "compound": "compounding", "smart": "smart-money buying",
                "undiscovered": "under-discovered", "price": "price strength", "mgmt": "management",
@@ -136,6 +136,8 @@ CYCLICAL_WORDS = (
     "fertili", "paper", "pulp", "caustic", "chlor", "soda ash", "pvc", "methanol", "commodity",
     # other capacity-cycle businesses
     "ferro", "shipping",
+    # wood panels and soft commodities
+    "plywood", "laminate", "timber", "mdf", "particle board", "veneer", "cocoa", "zinc",
 )
 
 
@@ -230,6 +232,51 @@ def forward_ok(r: Dict) -> bool:
     return g("tn") in (0, 1) and g("gd") != -1 and m is not None and m >= 50
 
 
+def cyclical_by_numbers(r: Dict) -> bool:
+    """Profits that rise and fall with a cycle, whatever the industry name:
+    profit fell in 3+ of the last 6 years, or EBIT margin lost 6+ points and
+    over a third of its peak (Century Ply 15.9% -> 7.7%; not Tips 78% -> 60%),
+    or both milder (2 profit falls and a quarter of the peak margin lost)."""
+    pdy, mdd = r.get("pdy") or 0, r.get("mdd") or 0
+    rel = r.get("mddr") if r.get("mddr") is not None else (100 if mdd >= 8 else 0)
+    return pdy >= 3 or (mdd >= 6 and rel >= 35) or (pdy >= 2 and mdd >= 4 and rel >= 25)
+
+
+MIN_YEARS = 3              # full years of results we hold
+MIN_SALES_3Y = 12.0        # % a year over 3 years, when we have them
+MIN_QTR_STREAK = 5         # short NSE history: quarters in a row of 10%+ sales growth
+
+
+def proven_record(r: Dict, history: bool = False) -> bool:
+    """Not a one-year wonder: 3+ full years of results with sales up in each of
+    the last 2 years (and 12%+ a year over 3 years when known); or, for
+    companies only recently on NSE's main board, 5+ quarters in a row of 10%+
+    sales growth."""
+    g = r.get
+    if g("yrs") is None and g("qrec") is None:
+        return history  # backtest snapshots don't carry it
+    if (g("yrs") or 0) >= MIN_YEARS:
+        return (g("gyrs") or 0) >= 2 and (g("r3y") is None or g("r3y") >= MIN_SALES_3Y)
+    return (g("qrec") or 0) >= MIN_QTR_STREAK or new_listing(r)
+
+
+NEW_LISTING_PENALTY = 5
+
+
+def new_listing(r: Dict) -> bool:
+    """A recent IPO with too few quarters on NSE for the usual record: every
+    quarter since listing must have grown 10%+ (3 at least), return on capital
+    15%+, and management must have spoken recently (a concall / presentation,
+    not just good numbers)."""
+    g = r.get
+    n = g("qyy") or 0
+    if (g("yrs") or 0) >= MIN_YEARS or n >= MIN_QTR_STREAK or n < 3:
+        return False
+    ret = g("roe") if g("bank") or (g("sec") or "") == "Financial Services" else (g("roce") or g("roe"))
+    return ((g("qrec") or 0) >= n and (ret or 0) >= 15
+            and g("lc") is not None and g("lc") <= MGMT_RECENT_DAYS)
+
+
 def is_holding(industry: str) -> bool:
     ind = (industry or "").lower()
     return any(w in ind for w in HOLDING_WORDS)
@@ -241,9 +288,10 @@ def eligible(r: Dict, history: bool = False) -> bool:
     g = r.get
     return (g("gs") is not None and g("gs") >= 55 and (g("evf") or 0) == 0 and (g("rf") or 0) <= 1
             and growing_now(r) and durable_growth(r, history) and quality_ok(r) and (history or forward_ok(r))
+            and not cyclical_by_numbers(r) and proven_record(r, history)
             and not is_holding(g("ind") or "") and not management_negative(r)
             and not g("cyc") and not g("cyl") and g("secl") != "Headwind"
-            and g("mc") is not None and g("mc") <= 20000 and (g("liq") is None or g("liq") >= 0.3))
+            and g("mc") is not None and g("mc") <= 20000 and (g("liq") is None or g("liq") >= 1.0))
 
 
 def regime_weights(weights: Dict[str, float], regime: Optional[str]) -> Dict[str, float]:
@@ -270,7 +318,11 @@ def score(r: Dict, weights: Optional[Dict[str, float]] = None, history: bool = F
     have = [(v, w.get(k, 0)) for k, v in p.items() if v is not None and w.get(k, 0) > 0]
     if not have:
         return {}
-    return {"mb": round(sum(v * x for v, x in have) / sum(x for _, x in have)), "mbx": [p[k] for k in PARTS]}
+    mb = round(sum(v * x for v, x in have) / sum(x for _, x in have))
+    out = {"mb": mb, "mbx": [p[k] for k in PARTS]}
+    if not history and new_listing(r):
+        out.update(mb=max(0, mb - NEW_LISTING_PENALTY), nl=1)  # shorter record: rank a little lower
+    return out
 
 
 def health(r: Dict) -> Dict:
@@ -325,7 +377,7 @@ def choose(rows: List[Dict], key: str = "mb", n: int = N_PICKS,
     """Best first, but diversified: at most `max_sector` per sector and
     `max_industry` per industry, so one theme can't dominate the list."""
     ranked = sorted((r for r in rows if r.get(key) is not None), key=lambda r: -r[key])
-    keep = ("p", "gs", "mc", "pe", "mbx", "secl", "rfl", "pgt", "rgt", "sec", "ind")
+    keep = ("p", "gs", "mc", "pe", "mbx", "secl", "rfl", "pgt", "rgt", "sec", "ind", "nl")
     per_sec: Dict[str, int] = {}
     per_ind: Dict[str, int] = {}
     out = []

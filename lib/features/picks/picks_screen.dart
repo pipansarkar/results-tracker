@@ -206,6 +206,7 @@ class _PickTile extends ConsumerWidget {
         ? (now / pick.price! - 1) * 100
         : null;
     final bits = [
+      if (pick.newListing) 'New listing (short record)',
       if (pick.sector != null && pick.sector!.isNotEmpty) pick.sector!,
       if (pick.marketCap != null) crore(pick.marketCap!),
       if (m?.revCagr != null) 'Sales ${_pct(m!.revCagr)}/yr',

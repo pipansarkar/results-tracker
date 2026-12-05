@@ -2452,6 +2452,9 @@ class Pick {
   final String symbol;
   final double? price, score, growthScore, marketCap;
   final String? sector;
+
+  /// Recently listed: judged on every quarter since listing, ranked a bit lower.
+  final bool newListing;
   const Pick(
     this.symbol, {
     this.price,
@@ -2459,6 +2462,7 @@ class Pick {
     this.growthScore,
     this.marketCap,
     this.sector,
+    this.newListing = false,
   });
 
   factory Pick.fromMap(Map<String, dynamic> m) => Pick(
@@ -2468,6 +2472,7 @@ class Pick {
     growthScore: _d(m['gs']),
     marketCap: _d(m['mc']),
     sector: m['sec'] as String?,
+    newListing: m['nl'] == 1,
   );
 }
 

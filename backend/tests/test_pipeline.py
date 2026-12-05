@@ -21,7 +21,8 @@ FIX = Path(__file__).parent / "fixtures"
 # A good business, growing every quarter, with a recent upbeat concall:
 # the picker's quality / durable-growth / management checks all pass.
 QUAL = {"roce": 22, "ebm": 15, "npm": 9, "lc": 30, "tn": 1, "gd": 0, "conf": 75,
-        "qs": [{"rg": 20, "pg": 15}] * 4, "oip": 5, "spk": 26, "npy": 8}
+        "qs": [{"rg": 20, "pg": 15}] * 4, "oip": 5, "spk": 26, "npy": 8,
+        "yrs": 6, "gyrs": 4, "r3y": 20, "pdy": 0, "mdd": 1, "qrec": 8, "liq": 5}
 
 def test_parse_xbrl_picks_quarter_contexts_and_converts_to_crore():
     qs = parse_xbrl((FIX / "sample_results.xml").read_bytes())
@@ -1431,3 +1432,34 @@ def test_news_headlines_match_the_right_company():
     assert hl.name_matcher("Lumax Auto Technologies Ltd").search("Lumax Auto raises FY27 outlook")
     assert not hl.parse_rss(RSS_SAMPLE.replace("Lumax Auto Tech MD", "Lumax Auto Tech shares jump; MD"),
                             __import__("datetime").date(2026, 12, 4), "Lumax Auto Technologies Ltd")
+
+
+def test_cyclicals_by_their_numbers_and_one_year_wonders_are_not_picked():
+    import picks as pk
+    good = {**QUAL, "s": "G", "gs": 80, "mc": 2000, "rgt": 30, "pgt": 30, "rg": 20, "pg": 15}
+    assert pk.score(good)["mb"] > 0
+    assert pk.score({**good, "pdy": 4, "mdd": 22, "mddr": 75}) == {}   # IOL Chemicals: profit fell 4 of 7 years
+    assert pk.score({**good, "pdy": 1, "mdd": 8.2, "mddr": 52}) == {}  # Century Ply: half its margin gone
+    assert pk.score({**good, "pdy": 2, "mdd": 6, "mddr": 30}) == {}
+    assert pk.score({**good, "pdy": 0, "mdd": 17.3, "mddr": 22})["mb"] > 0  # Tips: 78% -> 60% is no cycle
+    assert pk.score({**good, "pdy": 1, "mdd": 3, "mddr": 20})["mb"] > 0     # a normal dip is fine
+    assert pk.score({**good, "yrs": 6, "gyrs": 1}) == {}        # sales fell last year
+    assert pk.score({**good, "r3y": 8}) == {}                   # slow over 3 years
+    # Short NSE history (moved from SME): judged on quarters.
+    assert pk.score({**good, "yrs": 1, "gyrs": 0, "r3y": None, "qrec": 5})["mb"] > 0   # Vintage Coffee
+    assert pk.score({**good, "yrs": 1, "gyrs": 0, "r3y": None, "qrec": 2}) == {}
+    assert pk.score({**good, "liq": 0.5}) == {}                 # hard to trade
+    assert pk.is_cyclical("Consumer Durables", "Plywood and laminates")
+    assert not pk.is_cyclical("Fast Moving Consumer Goods", "Coffee Processing")
+
+
+def test_recent_listings_qualify_on_every_quarter_since_listing():
+    import picks as pk
+    ipo = {**QUAL, "s": "IPO", "gs": 80, "mc": 3000, "rgt": 30, "pgt": 30, "rg": 20, "pg": 15,
+           "yrs": 1, "gyrs": 0, "r3y": None, "qyy": 4, "qrec": 4, "roce": 22}
+    s = pk.score(ipo)
+    assert s["nl"] == 1 and s["mb"] == pk.score({**ipo, "qyy": 9, "qrec": 9})["mb"] - pk.NEW_LISTING_PENALTY
+    assert pk.score({**ipo, "qrec": 3}) == {}       # one quarter since listing didn't grow
+    assert pk.score({**ipo, "roce": 13}) == {}      # new listings need 15%+
+    assert pk.score({**ipo, "lc": None}) == {}      # and a word from management
+    assert pk.score({**ipo, "qyy": 2, "qrec": 2}) == {}   # too new to judge
