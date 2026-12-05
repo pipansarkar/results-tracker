@@ -48,6 +48,19 @@ class PicksScreen extends ConsumerWidget {
               ),
             for (final (i, p) in b.current.indexed)
               _PickTile(rank: i + 1, pick: p, name: names[p.symbol]),
+            if (b.newListings.isNotEmpty) ...[
+              const _SectionTitle('New listings'),
+              const Padding(
+                padding: EdgeInsets.fromLTRB(20, 0, 20, 6),
+                child: Text(
+                  'Recent IPOs that pass every check: growing in every quarter since '
+                  'listing, return on capital 15%+, and a recent concall. Shorter '
+                  'track record, so more risk.',
+                ),
+              ),
+              for (final (i, p) in b.newListings.indexed)
+                _PickTile(rank: i + 1, pick: p, name: names[p.symbol]),
+            ],
             for (final m in b.history.where(
               (m) => m.winners.isNotEmpty || m.losers.isNotEmpty,
             ))

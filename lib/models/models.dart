@@ -2578,6 +2578,9 @@ class BacktestYear {
 class PicksBoard {
   final String? date;
   final List<Pick> current;
+
+  /// Recent IPOs passing every check (outside the main list's sector limit).
+  final List<Pick> newListings;
   final List<PickMonth> history;
 
   /// Current weights of the score's parts (learned weekly from what worked).
@@ -2588,6 +2591,7 @@ class PicksBoard {
   const PicksBoard({
     this.date,
     this.current = const [],
+    this.newListings = const [],
     this.history = const [],
     this.weights = const {},
     this.backtest = const [],

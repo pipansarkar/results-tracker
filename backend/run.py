@@ -1567,7 +1567,12 @@ class Pipeline:
             items = pk.choose(rows, "mb")
             if items:
                 kind = "blend" if any(r.get("mbr") is not None for r in rows) else "rules"
-                self.store.set(f"picks/{month}", {"date": self.today.isoformat(), "kind": kind, "items": items})
+                # Recent IPOs that pass every check, shown on their own (the main
+                # list's sector limit would otherwise hide them).
+                fresh = pk.choose([r for r in rows if r.get("nl") and r.get("mb") is not None], "mb",
+                                  n=5, max_sector=5, max_industry=2)
+                self.store.set(f"picks/{month}", {"date": self.today.isoformat(), "kind": kind, "items": items,
+                                                  "newListings": fresh})
             ml_items = pk.choose([r for r in rows if r.get("mb") is not None], "ml")
             if ml_items and (self.state.get("mlEval") or {}).get("enabled"):
                 self.store.set(f"picks/{month}-ml", {"date": self.today.isoformat(), "kind": "ml", "items": ml_items})
