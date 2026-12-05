@@ -1463,3 +1463,12 @@ def test_recent_listings_qualify_on_every_quarter_since_listing():
     assert pk.score({**ipo, "roce": 13}) == {}      # new listings need 15%+
     assert pk.score({**ipo, "lc": None}) == {}      # and a word from management
     assert pk.score({**ipo, "qyy": 2, "qrec": 2}) == {}   # too new to judge
+
+
+def test_new_listings_join_the_main_list_outside_the_sector_limit():
+    import picks as pk
+    rows = [{"s": f"H{i}", "mb": 90 - i, "sec": "Healthcare", "ind": f"I{i}"} for i in range(3)]
+    rows += [{"s": f"N{i}", "mb": 70 - i, "sec": "Healthcare", "ind": f"J{i}", "nl": 1} for i in range(5)]
+    top = [x["s"] for x in pk.choose(rows)]
+    assert top == ["H0", "H1", "N0", "N1", "N2"]   # 2 regular per sector + up to 3 new listings
+    assert pk.choose(rows)[2]["nl"] == 1

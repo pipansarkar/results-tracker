@@ -33,7 +33,7 @@ MIN_W, MAX_W = 3, 45
 N_PICKS = 20
 ML_SHARE = 0.5  # once the ML model passes its test, half of the score
 # Bump when the picking rules change: the current month's list is then remade.
-RULES = "2026-12-05 v17 new listings section"
+RULES = "2026-12-05 v18 new listings in the main list"
 LESSON_DAYS = 180
 PART_LABELS = {"growth": "growth", "compound": "compounding", "smart": "smart-money buying",
                "undiscovered": "under-discovered", "price": "price strength", "mgmt": "management",
@@ -370,6 +370,7 @@ def health(r: Dict) -> Dict:
 
 MAX_PER_SECTOR = 2
 MAX_PER_INDUSTRY = 2
+MAX_NEW_LISTINGS = 3  # recent IPOs: outside the sector limit, but at most 3
 
 
 def choose(rows: List[Dict], key: str = "mb", n: int = N_PICKS,
@@ -380,14 +381,18 @@ def choose(rows: List[Dict], key: str = "mb", n: int = N_PICKS,
     keep = ("p", "gs", "mc", "pe", "mbx", "secl", "rfl", "pgt", "rgt", "sec", "ind", "nl")
     per_sec: Dict[str, int] = {}
     per_ind: Dict[str, int] = {}
-    out = []
+    out, fresh = [], 0
     for r in ranked:
         sec, ind = (r.get("sec") or "").strip(), (r.get("ind") or "").strip().lower()
-        if sec and per_sec.get(sec, 0) >= max_sector:
+        new = bool(r.get("nl"))
+        if new and fresh >= MAX_NEW_LISTINGS:
+            continue
+        if sec and not new and per_sec.get(sec, 0) >= max_sector:
             continue
         if ind and per_ind.get(ind, 0) >= max_industry:
             continue
-        if sec:
+        fresh += new
+        if sec and not new:
             per_sec[sec] = per_sec.get(sec, 0) + 1
         if ind:
             per_ind[ind] = per_ind.get(ind, 0) + 1

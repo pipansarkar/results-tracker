@@ -178,10 +178,6 @@ class FirestoreRepository implements Repository {
         for (final e in (doc?['items'] as List? ?? []))
           Pick.fromMap(Map<String, dynamic>.from(e as Map)),
       ],
-      newListings: [
-        for (final e in (doc?['newListings'] as List? ?? []))
-          Pick.fromMap(Map<String, dynamic>.from(e as Map)),
-      ],
       history: history,
     );
   }
