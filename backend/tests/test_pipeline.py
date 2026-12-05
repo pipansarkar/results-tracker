@@ -1501,3 +1501,32 @@ def test_screener_does_not_shadow_the_price_history():
     src = inspect.getsource(run.Pipeline.process_screener)
     import re
     assert not re.search(r"(?<![\w])hist = self\.state", src) and "mood_hist" in src
+
+
+def test_macro_features_use_sector_sensitivity_without_lookahead():
+    import macro as mc
+    import ml
+    csv_txt = "observation_date,X\n2026-01-01,100\n2026-01-02,.\n2026-07-01,130\n"
+    ds, vs = mc.parse_csv(csv_txt)
+    assert ds == ["2026-01-01", "2026-07-01"] and vs == [100.0, 130.0]
+    # Monthly crude: up 5% in even months, down 5% in odd months.
+    months = [f"{2020 + i // 12}-{i % 12 + 1:02d}-28" for i in range(48)]
+    crude, val = [], 100.0
+    for i, m in enumerate(months):
+        val *= 1.05 if i % 2 == 0 else 0.95
+        crude.append((m, val))
+    mac = mc.Macro({"crude": ([m for m, _ in crude], [v for _, v in crude]),
+                    "inr": ([], []), "us10": ([], []), "in10": ([], [])})
+    sector_of = {f"O{i}": "Oil" for i in range(6)} | {f"P{i}": "Paints" for i in range(6)}
+    snaps = {}
+    for i, m in enumerate(months):
+        up = i % 2 == 0
+        snaps[m] = {s: {"m1": (8 if up else -8) if s.startswith("O") else (-4 if up else 4), "m6": 0, "sm6": 0}
+                    for s in sector_of}
+    betas = mc.add_to_snapshots(snaps, sector_of, mac)
+    assert betas["Oil"]["crude"] > 0 > betas["Paints"]["crude"]     # oil gains, paints lose when crude rises
+    early = snaps[months[5]]["O0"]["xcrude"]
+    assert early is None                                              # too little history yet: no look-ahead
+    assert all(n in ml.NAMES for n in mc.FEATURES)
+    ics = ml.feature_ics({months[0]: {}}, {}, mc.FEATURES)
+    assert ics == {n: None for n in mc.FEATURES}

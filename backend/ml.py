@@ -56,6 +56,8 @@ FEATURES: List[Tuple[str, int]] = [
     ("cc", 1), ("rdd", 0), ("idd", 0), ("dil3", -1), ("iroce", 1), ("gyrs", 1), ("inst", 0), ("pld", -1),
     ("pb12", 0), ("ib12", 0), ("inst6", 0), ("star12", 0),
     ("sue", 1), ("eacc", 0),
+    # macro / global: sector sensitivity x the last 6 months' move (macro.py)
+    ("xcrude", 0), ("xinr", 0), ("xus10", 0), ("xin10", 0), ("srel", 0),
 ]
 DOUBLE_WEEKS = 104
 GATE_2X = {"folds": 6, "lift": 1.5, "beats_base": 0.8}
@@ -537,3 +539,18 @@ def part_ics(snaps, labels, sector_of: Dict[str, str]) -> Dict[str, float]:
             if len(pairs) >= 100:
                 acc.setdefault(name, []).append(spearman([a for a, _ in pairs], [b for _, b in pairs]))
     return {k: round(sum(v) / len(v), 4) for k, v in acc.items() if len(v) >= 6}
+
+
+def feature_ics(snaps, labels, names) -> Dict[str, Optional[float]]:
+    """Average monthly rank correlation of each feature with the next 12 months'
+    return rank: does it help pick winners? (transparency for new features)"""
+    out = {}
+    for n in names:
+        ics = []
+        for t, lab in labels.items():
+            rows = snaps.get(t) or {}
+            pairs = [(rows[s][n], lab[s][0]) for s in lab if s in rows and rows[s].get(n) is not None]
+            if len(pairs) >= 100:
+                ics.append(spearman([a for a, _ in pairs], [b for _, b in pairs]))
+        out[n] = round(sum(ics) / len(ics), 3) if len(ics) >= 6 else None
+    return out

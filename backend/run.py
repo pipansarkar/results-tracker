@@ -1415,6 +1415,13 @@ class Pipeline:
         import flows as fl
         flows_ = fl.Flows.load(self.store)
         snaps, labels = ml.build(stocks, w, sector_of, self.today, flows=flows_)
+        import macro as mc
+        try:  # macro / global conditions (free FRED data); the model works without them
+            mac = mc.Macro.fetch()
+        except Exception as e:
+            log.warning("macro data unavailable: %s", e)
+            mac = None
+        betas = mc.add_to_snapshots(snaps, sector_of, mac)
         wf = ml.walk_forward(snaps, labels)
         ev = ml.gate(wf)
         ev["x2"] = ml.gate_2x(ml.walk_forward_2x(snaps, labels))
@@ -1426,7 +1433,8 @@ class Pipeline:
         except Exception as e:
             log.warning("weight tuning failed: %s", e)
         ev.update(date=self.today.isoformat(), months=len(snaps), labelled=len(labels),
-                  rows=sum(len(v) for v in snaps.values()), weeks=len(w.weeks))
+                  rows=sum(len(v) for v in snaps.values()), weeks=len(w.weeks),
+                  macro=mc.summary(mac, self.today.isoformat()), macroIc=ml.feature_ics(snaps, labels, mc.FEATURES))
         try:  # "what if the picker had run each December?" (published on the Picks screen)
             import picks as pk
             from bisect import bisect_right as _br
@@ -1454,19 +1462,22 @@ class Pipeline:
         ens = ml.final_model(snaps, labels, doubles=ev["x2"]["enabled"]) if ev["enabled"] else None
         self.ML_CACHE.parent.mkdir(exist_ok=True)
         with open(self.ML_CACHE, "wb") as fh:
-            pickle.dump({"date": self.today.isoformat(), "eval": ev, "model": ens}, fh)
+            pickle.dump({"date": self.today.isoformat(), "eval": ev, "model": ens, "betas": betas,
+                         "features": ml.NAMES}, fh)
         log.info("ML check: %s", ev)
         self.store.set("meta/ml", ev)  # transparency: how the model tested
-        return {"eval": ev, "model": ens}
+        return {"eval": ev, "model": ens, "betas": betas, "features": ml.NAMES}
 
     def process_ml_training(self) -> None:
         """Weekly ML retrain + out-of-sample check, as its own step so it gets
         time and quota (not squeezed in at the end of a run)."""
         import pickle
+        import ml
         try:
             with open(self.ML_CACHE, "rb") as fh:
-                if pickle.load(fh)["date"] > (self.today - timedelta(days=7)).isoformat():
-                    return  # trained this week
+                c = pickle.load(fh)
+            if c["date"] > (self.today - timedelta(days=7)).isoformat() and c.get("features") == ml.NAMES:
+                return  # trained this week, on the current features
         except Exception:
             pass
         want = set(self.universe) | set(self.state.get("mlExtra", []))
@@ -1497,9 +1508,12 @@ class Pipeline:
                 cache = pickle.load(fh)
         except Exception:
             cache = None
-        stale = not cache or cache["date"] <= (self.today - timedelta(days=7)).isoformat()
+        stale = (not cache or cache["date"] <= (self.today - timedelta(days=7)).isoformat()
+                 or cache.get("features") != ml.NAMES)  # new features: the old model can't score them
         if stale and getattr(self, "ml_train_ok", False):
             cache = self._ml_train(companies, sector_of)
+        if cache and cache.get("features", ml.NAMES) != ml.NAMES:
+            return {}  # old model, new features: wait for retraining
         if not cache:
             return {}
         self.state["mlEval"] = cache["eval"]
@@ -1520,6 +1534,13 @@ class Pipeline:
             if f:
                 rows[s] = f
         ml.add_cross_section(rows, sector_of)
+        import macro as mc
+        try:
+            mac = mc.Macro.fetch()
+        except Exception as e:
+            log.warning("macro data unavailable: %s", e)
+            mac = None
+        mc.apply(rows, sector_of, cache.get("betas") or {}, mac, t)
         return ml.predict(cache["model"], rows)
 
     _HS_RANK = {"strong": 0, "improving": 0, "steady": 1, "weakening": 2, "redflag": 3, "broken": 4}
