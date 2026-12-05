@@ -346,8 +346,8 @@ const pickerChecks = <String, (String, String)>{
     'Thin margins or low return on capital',
   ),
   'mgmt': (
-    'Management upbeat and recent',
-    'No recent upbeat word from management',
+    'Management not negative',
+    'Management cautious, cut guidance or sounds weak',
   ),
   'cyclical': ('Not cyclical', 'Profits rise and fall with a cycle'),
   'record': ('Proven track record', 'Too short or uneven a track record'),
@@ -1755,8 +1755,9 @@ final List<MetricDef> _growthDefs = [
         '(guidance, confidence, track record, order book) plus growth, '
         'compounding, smart money and sector. Only for good businesses (return on '
         'capital 12%+, healthy margins) growing fast (sales and profit 20%+ a year, '
-        'and in at least 3 of the last 4 quarters) without one-off gains, with a recent '
-        'concall, analyst meet or investor presentation. Not advice.',
+        'and in at least 3 of the last 4 quarters) without one-off gains. Silence from '
+        'management ranks lower; a negative view excludes. Recent IPOs are judged on '
+        'their quarters since listing. Not advice.',
   ),
   MetricDef(
     'p2x',

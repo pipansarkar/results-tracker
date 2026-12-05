@@ -33,7 +33,7 @@ MIN_W, MAX_W = 3, 45
 N_PICKS = 20
 ML_SHARE = 0.5  # once the ML model passes its test, half of the score
 # Bump when the picking rules change: the current month's list is then remade.
-RULES = "2026-12-05 v20 no cap on new listings"
+RULES = "2026-12-05 v21 3 per sector, keep silent and new listings, fairer quality and flags"
 LESSON_DAYS = 180
 PART_LABELS = {"growth": "growth", "compound": "compounding", "smart": "smart-money buying",
                "undiscovered": "under-discovered", "price": "price strength", "mgmt": "management",
@@ -162,8 +162,10 @@ HOLDING_WORDS = ("investment company", "investment holding", "holding company", 
 
 def growing_now(r: Dict) -> bool:
     g = r.get
-    return (g("rgt") is not None and g("rgt") >= MIN_SALES_TTM
-            and g("pgt") is not None and g("pgt") >= MIN_PROFIT_TTM
+    rgt = g("rgt") if g("rgt") is not None else (g("rg") if is_new(r) else None)
+    pgt = g("pgt") if g("pgt") is not None else (g("pg") if is_new(r) else None)
+    return (rgt is not None and rgt >= MIN_SALES_TTM
+            and pgt is not None and pgt >= MIN_PROFIT_TTM
             and g("rg") is not None and g("rg") >= MIN_SALES_QTR
             and g("pg") is not None and g("pg") >= MIN_PROFIT_QTR
             and (g("mt") is None or g("mt") > -MAX_MARGIN_DROP))
@@ -179,7 +181,12 @@ MIN_BASE_MARGIN = 2.0      # last year's net margin (lower: % growth is a base e
 def durable_growth(r: Dict, history: bool = False) -> bool:
     g = r.get
     qs = (g("qs") or [])[:4]
-    if len(qs) == 4:
+    have = [q for q in qs if q.get("rg") is not None and q.get("pg") is not None]
+    if is_new(r) and len(have) < 4:
+        # Recently listed: every quarter we can compare must have grown (none yet: too new to judge).
+        sales_ok = profit_ok = MIN_GOOD_QTRS if all(
+            q["rg"] >= MIN_SALES_QTR and q["pg"] >= MIN_PROFIT_QTR for q in have) else 0
+    elif len(qs) == 4:
         sales_ok = sum(1 for q in qs if (q.get("rg") is not None and q["rg"] >= MIN_SALES_QTR))
         profit_ok = sum(1 for q in qs if (q.get("pg") is not None and q["pg"] >= MIN_PROFIT_QTR))
     elif g("sq4") is not None and g("pq4") is not None:
@@ -201,7 +208,10 @@ def quality_ok(r: Dict) -> bool:
     if g("bank") or (g("sec") or "") == "Financial Services":
         return (g("roe") or 0) >= 14 and (g("npm") or 0) >= 8
     roce = g("roce")
-    capital = ((roce >= 12 or (roce >= 10 and (g("iroce") or 0) >= 20)) if roce is not None
+    # 10% is enough when new capital earns well, or when fresh money was just
+    # raised (shares up 15%+) and margins are strong: it isn't invested yet (Yatharth).
+    fresh_money = (g("dil3") or 0) >= 15 and (g("ebm") or 0) >= 15
+    capital = ((roce >= 12 or (roce >= 10 and ((g("iroce") or 0) >= 20 or fresh_money))) if roce is not None
                else (g("roe") or 0) >= 12)
     return capital and (g("ebm") or 0) >= 8 and (g("npm") or 0) >= 4
 
@@ -229,7 +239,7 @@ def forward_ok(r: Dict) -> bool:
     decent management score. Companies that say nothing need exceptional numbers."""
     g = r.get
     if g("lc") is None or g("lc") > MGMT_RECENT_DAYS:
-        return exceptional(r)
+        return True  # no recent word: kept, but its management part counts as below average
     m = management_part(r)
     return g("tn") in (0, 1) and g("gd") != -1 and m is not None and m >= 50
 
@@ -259,24 +269,23 @@ def proven_record(r: Dict, history: bool = False) -> bool:
         return history  # backtest snapshots don't carry it
     if (g("yrs") or 0) >= MIN_YEARS:
         return (g("gyrs") or 0) >= 2 and (g("r3y") is None or g("r3y") >= MIN_SALES_3Y)
-    return (g("qrec") or 0) >= MIN_QTR_STREAK or new_listing(r)
+    return (g("qrec") or 0) >= MIN_QTR_STREAK or is_new(r)
 
 
 NEW_LISTING_PENALTY = 5
 
 
-def new_listing(r: Dict) -> bool:
-    """A recent IPO with too few quarters on NSE for the usual record: every
-    quarter since listing must have grown 10%+ (3 at least), return on capital
-    15%+, and management must have spoken recently (a concall / presentation,
-    not just good numbers)."""
+def is_new(r: Dict) -> bool:
+    """Recently listed: too few quarters on NSE for the usual track record."""
     g = r.get
-    n = g("qyy") or 0
-    if (g("yrs") or 0) >= MIN_YEARS or n >= MIN_QTR_STREAK or n < 3:
+    if g("yrs") is None and g("qyy") is None:
         return False
-    ret = g("roe") if g("bank") or (g("sec") or "") == "Financial Services" else (g("roce") or g("roe"))
-    return ((g("qrec") or 0) >= n and (ret or 0) >= 15
-            and g("lc") is not None and g("lc") <= MGMT_RECENT_DAYS)
+    return (g("yrs") or 0) < MIN_YEARS and (g("qyy") or 0) < MIN_QTR_STREAK
+
+
+def new_listing(r: Dict) -> bool:
+    """A recent IPO: kept, judged on the quarters since listing, ranked a bit lower."""
+    return is_new(r)
 
 
 def is_holding(industry: str) -> bool:
@@ -284,11 +293,21 @@ def is_holding(industry: str) -> bool:
     return any(w in ind for w in HOLDING_WORDS)
 
 
+def red_flags(r: Dict) -> int:
+    """Red-flag count, ignoring cash conversion for lenders (a growing loan book
+    always uses cash, so 'poor cash conversion' is no warning for them)."""
+    rf = r.get("rf") or 0
+    lender = r.get("bank") or (r.get("sec") or "") == "Financial Services"
+    if lender and "cash" in (r.get("rfl") or "").split(","):
+        rf -= 1
+    return max(rf, 0)
+
+
 def eligible(r: Dict, history: bool = False) -> bool:
     """history: a past snapshot for the backtest, where concall data can't be
     reconstructed, so the management requirement is skipped (all else applies)."""
     g = r.get
-    return (g("gs") is not None and g("gs") >= 55 and (g("evf") or 0) == 0 and (g("rf") or 0) <= 1
+    return (g("gs") is not None and g("gs") >= 55 and (g("evf") or 0) == 0 and red_flags(r) <= 1
             and growing_now(r) and durable_growth(r, history) and quality_ok(r) and (history or forward_ok(r))
             and not cyclical_by_numbers(r) and proven_record(r, history)
             and not is_holding(g("ind") or "") and not management_negative(r)
@@ -309,7 +328,7 @@ def checklist(r: Dict) -> Dict[str, bool]:
         "mgmt": forward_ok(r) and not management_negative(r),
         "cyclical": not (g("cyc") or g("cyl") or cyclical_by_numbers(r)),
         "record": proven_record(r),
-        "safety": (g("evf") or 0) == 0 and (g("rf") or 0) <= 1 and not is_holding(g("ind") or "")
+        "safety": (g("evf") or 0) == 0 and red_flags(r) <= 1 and not is_holding(g("ind") or "")
                   and g("secl") != "Headwind",
         "size": g("mc") is not None and g("mc") <= 20000 and (g("liq") is None or g("liq") >= 1.0),
     }
@@ -418,7 +437,7 @@ def health(r: Dict) -> Dict:
     return {"hs": status, "hsw": why[:3]}
 
 
-MAX_PER_SECTOR = 2
+MAX_PER_SECTOR = 3
 MAX_PER_INDUSTRY = 2
 MAX_NEW_LISTINGS = None  # recent IPOs: outside the sector limit, no cap (industry limit still applies)
 

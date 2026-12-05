@@ -1042,9 +1042,10 @@ def test_picks_are_diversified_across_sectors_and_industries():
     rows = [{"s": f"AUTO{i}", "mb": 90 - i, "sec": "Auto", "ind": "Auto Components"} for i in range(10)]
     rows += [{"s": f"CHEM{i}", "mb": 80 - i, "sec": "Chemicals", "ind": f"Chem {i % 2}"} for i in range(10)]
     rows += [{"s": f"IT{i}", "mb": 60 - i, "sec": "IT", "ind": f"Software {i}"} for i in range(10)]
-    out = pk.choose(rows, n=6)
+    out = pk.choose(rows, n=8)
     secs = [r["sec"] for r in out]
-    assert secs.count("Auto") == 2 and secs.count("Chemicals") == 2 and secs.count("IT") == 2
+    # 3 per sector, 2 per industry (all Auto stocks share one industry)
+    assert secs.count("Auto") == 2 and secs.count("Chemicals") == 3 and secs.count("IT") == 3
     assert out[0]["s"] == "AUTO0"  # still best-first
 
 
@@ -1320,14 +1321,17 @@ def test_picker_wants_good_businesses_with_durable_growth_and_a_clear_outlook():
     assert pk.score({**good, "qs": [{"rg": 40, "pg": 300}] + [{"rg": 2, "pg": -10}] * 3}) == {}
     assert pk.score({**good, "oip": 45}) == {}                          # other income / one-off gains
     assert pk.score({**good, "spk": 60}) == {}                          # one quarter = most of the year
-    # Must know where the company is going.
-    # No concall / presentation: only outstanding numbers get in, ranked lower.
-    ordinary = {**good, "rgt": 21, "pgt": 22}
-    assert pk.score({**ordinary, "lc": None}) == {}
-    assert pk.score({**ordinary, "lc": 400}) == {}                      # last word too old
-    silent = pk.score({**good, "lc": None})                             # 25%+ growth every quarter, ROCE 22
+    # No recent word from management: kept, but ranked lower. A negative word excludes.
+    silent = pk.score({**good, "lc": None})
     assert 0 < silent["mb"] < pk.score(good)["mb"] and silent["mbx"][5] == pk.NO_MGMT_SCORE
-    assert pk.score({**good, "lc": None, "pb12": -0.5}) == {}          # ...and promoters not selling
+    assert pk.score({**good, "lc": 400})["mbx"][5] == pk.NO_MGMT_SCORE  # an old view counts as none
+    # Fresh money raised, not yet invested (Yatharth): ROCE 10%+ is enough with strong margins.
+    assert pk.score({**good, "roce": 11, "dil3": 25, "ebm": 23})["mb"] > 0
+    assert pk.score({**good, "roce": 11, "dil3": 2, "ebm": 23}) == {}
+    # Lenders: "poor cash conversion" is not a warning (loan growth uses cash).
+    lender = {**good, "sec": "Financial Services", "roce": None, "roe": 18, "npm": 15}
+    assert pk.score({**lender, "rf": 2, "rfl": "cash,dilution"})["mb"] > 0
+    assert pk.score({**good, "rf": 2, "rfl": "cash,dilution"}) == {}
     # No slow growers.
     assert pk.score({**good, "rgt": 17}) == {} and pk.score({**good, "rg": 12}) == {}
     assert pk.score({**good, "gd": -1}) == {}                           # guidance cut
@@ -1447,7 +1451,7 @@ def test_cyclicals_by_their_numbers_and_one_year_wonders_are_not_picked():
     assert pk.score({**good, "r3y": 8}) == {}                   # slow over 3 years
     # Short NSE history (moved from SME): judged on quarters.
     assert pk.score({**good, "yrs": 1, "gyrs": 0, "r3y": None, "qrec": 5})["mb"] > 0   # Vintage Coffee
-    assert pk.score({**good, "yrs": 1, "gyrs": 0, "r3y": None, "qrec": 2}) == {}
+    assert pk.score({**good, "yrs": 1, "gyrs": 0, "r3y": None, "qrec": 2, "qyy": 8}) == {}
     assert pk.score({**good, "liq": 0.5}) == {}                 # hard to trade
     assert pk.is_cyclical("Consumer Durables", "Plywood and laminates")
     assert not pk.is_cyclical("Fast Moving Consumer Goods", "Coffee Processing")
@@ -1459,10 +1463,14 @@ def test_recent_listings_qualify_on_every_quarter_since_listing():
            "yrs": 1, "gyrs": 0, "r3y": None, "qyy": 4, "qrec": 4, "roce": 22}
     s = pk.score(ipo)
     assert s["nl"] == 1 and s["mb"] == pk.score({**ipo, "qyy": 9, "qrec": 9})["mb"] - pk.NEW_LISTING_PENALTY
-    assert pk.score({**ipo, "qrec": 3}) == {}       # one quarter since listing didn't grow
-    assert pk.score({**ipo, "roce": 13}) == {}      # new listings need 15%+
-    assert pk.score({**ipo, "lc": None}) == {}      # and a word from management
-    assert pk.score({**ipo, "qyy": 2, "qrec": 2}) == {}   # too new to judge
+    # Never removed for a short record: judged on the quarters since listing.
+    weak = [{"rg": 20, "pg": 15}, {"rg": 5, "pg": -3}, {}, {}]
+    assert pk.score({**ipo, "qs": weak}) == {}                                   # a quarter shrank
+    assert pk.score({**ipo, "qs": [{"rg": 30, "pg": 25}, {}, {}, {}], "qyy": 1})["nl"] == 1
+    assert pk.score({**ipo, "roce": 13})["mb"] > 0                             # normal 12% bar
+    assert pk.score({**ipo, "lc": None})["mb"] > 0                             # silence: ranked lower
+    assert pk.score({**ipo, "rgt": None, "pgt": None, "pg": 25})["mb"] > 0      # no 12-month figures yet: latest quarter
+    assert pk.score({**ipo, "rgt": None, "pgt": None, "pg": 15}) == {}          # ...must still grow 20%+
 
 
 def test_new_listings_join_the_main_list_outside_the_sector_limit():
@@ -1470,8 +1478,8 @@ def test_new_listings_join_the_main_list_outside_the_sector_limit():
     rows = [{"s": f"H{i}", "mb": 90 - i, "sec": "Healthcare", "ind": f"I{i}"} for i in range(3)]
     rows += [{"s": f"N{i}", "mb": 70 - i, "sec": "Healthcare", "ind": f"J{i}", "nl": 1} for i in range(5)]
     top = [x["s"] for x in pk.choose(rows)]
-    assert top == ["H0", "H1", "N0", "N1", "N2", "N3", "N4"]   # 2 regular per sector + every new listing
-    assert pk.choose(rows)[2]["nl"] == 1
+    assert top == ["H0", "H1", "H2", "N0", "N1", "N2", "N3", "N4"]   # 3 per sector + every new listing
+    assert pk.choose(rows)[3]["nl"] == 1
 
 
 def test_promise_vs_delivery_streak_checklist_and_thesis_breaks():
