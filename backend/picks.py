@@ -201,19 +201,28 @@ def durable_growth(r: Dict, history: bool = False) -> bool:
             and (g("npy") is None or g("npy") >= MIN_BASE_MARGIN))
 
 
-def quality_ok(r: Dict) -> bool:
+# Quality bars (also varied by tools/ablation.py to test them on history).
+MIN_ROCE, MIN_ROCE_FLEX = 12.0, 10.0   # flex: new capital earns well / fresh money not yet invested
+MIN_ROE_LENDER, MIN_NPM_LENDER = 14.0, 8.0
+MIN_EBM, MIN_NPM = 8.0, 4.0
+
+
+def quality_ok(r: Dict, history: bool = False) -> bool:
     """A good business: earns well on its capital with healthy margins.
-    Lenders are judged on return on equity and net margin."""
+    Lenders are judged on return on equity and net margin. history: older
+    filings often lack the balance sheet, so an unknown return isn't a fail."""
     g = r.get
+    if history and g("roce") is None and g("roe") is None:
+        return (g("ebm") is None or g("ebm") >= MIN_EBM) and (g("npm") is None or g("npm") >= MIN_NPM)
     if g("bank") or (g("sec") or "") == "Financial Services":
-        return (g("roe") or 0) >= 14 and (g("npm") or 0) >= 8
+        return (g("roe") or 0) >= MIN_ROE_LENDER and (g("npm") or 0) >= MIN_NPM_LENDER
     roce = g("roce")
-    # 10% is enough when new capital earns well, or when fresh money was just
-    # raised (shares up 15%+) and margins are strong: it isn't invested yet (Yatharth).
+    # Flex bar when new capital earns well, or when fresh money was just raised
+    # (shares up 15%+) and margins are strong: it isn't invested yet (Yatharth).
     fresh_money = (g("dil3") or 0) >= 15 and (g("ebm") or 0) >= 15
-    capital = ((roce >= 12 or (roce >= 10 and ((g("iroce") or 0) >= 20 or fresh_money))) if roce is not None
-               else (g("roe") or 0) >= 12)
-    return capital and (g("ebm") or 0) >= 8 and (g("npm") or 0) >= 4
+    capital = ((roce >= MIN_ROCE or (roce >= MIN_ROCE_FLEX and ((g("iroce") or 0) >= 20 or fresh_money)))
+               if roce is not None else (g("roe") or 0) >= MIN_ROCE)
+    return capital and (g("ebm") or 0) >= MIN_EBM and (g("npm") or 0) >= MIN_NPM
 
 
 MGMT_RECENT_DAYS = 200
@@ -308,7 +317,7 @@ def eligible(r: Dict, history: bool = False) -> bool:
     reconstructed, so the management requirement is skipped (all else applies)."""
     g = r.get
     return (g("gs") is not None and g("gs") >= 55 and (g("evf") or 0) == 0 and red_flags(r) <= 1
-            and growing_now(r) and durable_growth(r, history) and quality_ok(r) and (history or forward_ok(r))
+            and growing_now(r) and durable_growth(r, history) and quality_ok(r, history) and (history or forward_ok(r))
             and not cyclical_by_numbers(r) and proven_record(r, history)
             and not is_holding(g("ind") or "") and not management_negative(r)
             and not g("cyc") and not g("cyl") and g("secl") != "Headwind"
