@@ -125,6 +125,7 @@ class HoldingsScreen extends ConsumerWidget {
                   ]),
                 ),
                 _HealthCard(rows: rows, valueOf: valueOf, total: total),
+                _QualityCard(rows: rows, valueOf: valueOf, total: total),
                 _TaxCard(
                   taxView(holdings, {
                     for (final r in rows) r.$1.symbol: r.$2?.price,
@@ -682,6 +683,8 @@ class _HoldingTile extends StatelessWidget {
                   padding: const EdgeInsets.only(top: 2),
                   child: Text('• $r', style: text.bodySmall),
                 ),
+              if (m != null) ..._insights(context, m!, weightPct),
+              _CallDigest(holding.symbol),
               if (swap != null)
                 Padding(
                   padding: const EdgeInsets.only(top: 4),
@@ -1175,4 +1178,235 @@ class _ImportDialogState extends ConsumerState<_ImportDialog> {
     }
   }
   return (out, skipped);
+}
+
+/// Per holding: would the picker buy it today, is management delivering what
+/// it guided, and is the position sized for its conviction.
+List<Widget> _insights(BuildContext context, StockMetrics m, double weightPct) {
+  final text = Theme.of(context).textTheme;
+  final out = <Widget>[];
+  Widget line(String s, {Color? color, bool bold = false}) => Padding(
+    padding: const EdgeInsets.only(top: 3),
+    child: Text(
+      s,
+      style: text.bodySmall?.copyWith(
+        color: color,
+        fontWeight: bold ? FontWeight.w600 : null,
+      ),
+    ),
+  );
+  if (m.failedChecks.isEmpty && m.growthScore != null) {
+    out.add(
+      line(
+        '✓ Passes every picker check: the picker would buy it today',
+        color: gainColor,
+        bold: true,
+      ),
+    );
+  } else if (m.failedChecks.isNotEmpty) {
+    out.add(
+      line(
+        'Picker checks failed: ${m.failedChecks.map((c) => pickerChecks[c]?.$2 ?? c).join('; ')}',
+        color: m.failedChecks.length >= 3 ? lossColor : null,
+      ),
+    );
+  }
+  if (m.deliveryGap != null &&
+      m.guidedRevGrowth != null &&
+      m.revGrowth != null) {
+    final gap = m.deliveryGap!;
+    final verdict = gap >= 3
+        ? 'ahead of'
+        : (gap <= -3 ? 'behind' : 'in line with');
+    out.add(
+      line(
+        'Promise vs delivery: sales ${m.revGrowth! >= 0 ? '+' : ''}${m.revGrowth!.toStringAsFixed(0)}% '
+        'vs ${m.guidedRevGrowth!.toStringAsFixed(0)}% guided ($verdict guidance)',
+        color: gap >= 3 ? gainColor : (gap <= -3 ? lossColor : null),
+      ),
+    );
+  }
+  if ((m.guidanceRaises ?? 0) >= 2) {
+    out.add(
+      line(
+        'Raised guidance ${m.guidanceRaises!.round()} calls in a row',
+        color: gainColor,
+      ),
+    );
+  }
+  final size = RegExp(r'(\d+)\D+(\d+)').firstMatch(m.sizeHint ?? '');
+  if (size != null) {
+    final lo = double.parse(size[1]!), hi = double.parse(size[2]!);
+    if (weightPct > hi + 2) {
+      out.add(
+        line(
+          'Size guide ${lo.round()}–${hi.round()}% for its conviction: you hold ${weightPct.toStringAsFixed(1)}%, '
+          'more than its risk suggests',
+          bold: true,
+        ),
+      );
+    } else if (weightPct < lo - 1 && m.failedChecks.isEmpty) {
+      out.add(
+        line(
+          'Size guide ${lo.round()}–${hi.round()}%: room to add if you still like it',
+        ),
+      );
+    }
+  }
+  return out;
+}
+
+/// What changed in the latest concall, in a few lines.
+class _CallDigest extends ConsumerWidget {
+  const _CallDigest(this.symbol);
+  final String symbol;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final calls =
+        ref.watch(concallsProvider(symbol)).value ?? const <Concall>[];
+    final last = calls
+        .where((c) => !c.isDocument && c.changes != null)
+        .firstOrNull;
+    if (last == null ||
+        last.date == null ||
+        DateTime.now().difference(last.date!).inDays > 120) {
+      return const SizedBox.shrink();
+    }
+    final text = Theme.of(context).textTheme;
+    final ch = last.changes!;
+    final bits = [
+      ...last.guidanceDiff
+          .where((g) => g.direction != 'reiterated')
+          .take(2)
+          .map(
+            (g) =>
+                '${g.label} ${g.direction}${g.now != null ? ' to ${g.now}' : ''}',
+          ),
+      ...ch.newTopics.take(1).map((t) => 'New: $t'),
+      if (ch.toneShift != null && ch.toneShift!.isNotEmpty)
+        'Tone: ${ch.toneShift}',
+    ];
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Latest call (${last.period}): what changed',
+            style: text.labelMedium,
+          ),
+          Text(
+            ch.summary,
+            style: text.bodySmall,
+            maxLines: 3,
+            overflow: TextOverflow.ellipsis,
+          ),
+          for (final b in bits.take(3)) Text('• $b', style: text.bodySmall),
+        ],
+      ),
+    );
+  }
+}
+
+/// Portfolio quality: value-weighted return on capital, sales growth and
+/// management score, and how much money sits in stocks the picker would not buy.
+class _QualityCard extends StatelessWidget {
+  const _QualityCard({
+    required this.rows,
+    required this.valueOf,
+    required this.total,
+  });
+  final List<(Holding, StockMetrics?, CompanyLite?)> rows;
+  final double Function((Holding, StockMetrics?, CompanyLite?)) valueOf;
+  final double total;
+
+  @override
+  Widget build(BuildContext context) {
+    if (total <= 0) return const SizedBox.shrink();
+    final text = Theme.of(context).textTheme;
+    double? weighted(double? Function(StockMetrics) f) {
+      var w = 0.0, sum = 0.0;
+      for (final r in rows) {
+        final v = r.$2 == null ? null : f(r.$2!);
+        if (v == null) continue;
+        w += valueOf(r);
+        sum += v * valueOf(r);
+      }
+      return w > 0 ? sum / w : null;
+    }
+
+    final roce = weighted((m) => m.roce ?? m.roe);
+    final growth = weighted((m) => m.revGrowthTtm);
+    final mgmt = weighted((m) => m.managementScore);
+    final failing = rows
+        .where((r) => (r.$2?.failedChecks.length ?? 0) >= 2)
+        .fold<double>(0, (a, r) => a + valueOf(r));
+    final passing = rows
+        .where(
+          (r) =>
+              r.$2 != null &&
+              r.$2!.failedChecks.isEmpty &&
+              r.$2!.growthScore != null,
+        )
+        .length;
+    Widget fact(String a, String b, {Color? color}) => Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Row(
+        children: [
+          Expanded(child: Text(a, style: text.bodySmall)),
+          Text(
+            b,
+            style: text.bodyMedium?.copyWith(
+              fontWeight: FontWeight.w600,
+              color: color,
+            ),
+          ),
+        ],
+      ),
+    );
+    final failPct = failing / total * 100;
+    return Card(
+      margin: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Portfolio quality', style: text.titleMedium),
+            if (roce != null)
+              fact(
+                'Return on capital (weighted)',
+                '${roce.toStringAsFixed(0)}%',
+                color: roce >= 15 ? gainColor : (roce < 10 ? lossColor : null),
+              ),
+            if (growth != null)
+              fact(
+                'Sales growth, 12 months (weighted)',
+                '${growth.toStringAsFixed(0)}%',
+                color: growth >= 20
+                    ? gainColor
+                    : (growth < 8 ? lossColor : null),
+              ),
+            if (mgmt != null)
+              fact(
+                'Management score (weighted)',
+                '${mgmt.toStringAsFixed(0)}/100',
+              ),
+            fact(
+              'Holdings the picker would buy today',
+              '$passing of ${rows.length}',
+            ),
+            fact(
+              'Money in stocks failing 2+ checks',
+              '${failPct.toStringAsFixed(0)}%',
+              color: failPct >= 40
+                  ? lossColor
+                  : (failPct <= 15 ? gainColor : null),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

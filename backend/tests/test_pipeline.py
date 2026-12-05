@@ -1472,3 +1472,22 @@ def test_new_listings_join_the_main_list_outside_the_sector_limit():
     top = [x["s"] for x in pk.choose(rows)]
     assert top == ["H0", "H1", "N0", "N1", "N2"]   # 2 regular per sector + up to 3 new listings
     assert pk.choose(rows)[2]["nl"] == 1
+
+
+def test_promise_vs_delivery_streak_checklist_and_thesis_breaks():
+    import guidance as gd
+    import picks as pk
+    calls = [{"kind": "earnings", "date": f"2026-{m:02d}-10", "id": f"c{m}", "tone": "positive",
+              "guidanceDiff": [{"direction": d}]} for m, d in ((2, "new"), (5, "raised"), (8, "raised"), (11, "raised"))]
+    assert gd.call_info(calls, [])["gUp"] == 3
+    calls[-1]["guidanceDiff"] = [{"direction": "cut"}]
+    assert gd.call_info(calls, [])["gUp"] == 0
+    good = {**QUAL, "s": "G", "gs": 80, "mc": 2000, "rgt": 30, "pgt": 30, "rg": 20, "pg": 15}
+    assert pk.management_part({**good, "gup": 3, "gdel": 5}) > pk.management_part({**good, "gup": 0, "gdel": -10})
+    assert pk.failed_checks(good) == ""
+    assert pk.failed_checks({**good, "roce": 5}) == "quality"
+    assert set(pk.failed_checks({**good, "pdy": 4, "mc": 50000}).split(",")) == {"cyclical", "size"}
+    h = pk.health({**good, "gd": -1, "gdel": -12, "rg": 8, "gr": 20, "pb12": -3})
+    assert h["hs"] == "weakening" and h["hsw"][0] == "Management cut its guidance"
+    assert any("behind guidance" in w for w in h["hsw"])
+    assert not pk.thesis_breaks(good)

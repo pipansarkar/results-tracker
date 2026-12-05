@@ -65,7 +65,8 @@ List<BriefItem> buildBriefing(
         f.symbol,
         '${n(f.symbol)}: ${f.period} results out',
         'Revenue ${f.revenueYoY == null ? '—' : '${f.revenueYoY! >= 0 ? '+' : ''}${f.revenueYoY!.toStringAsFixed(1)}%'} · '
-            'profit ${f.patYoY == null ? '—' : '${f.patYoY! >= 0 ? '+' : ''}${f.patYoY!.toStringAsFixed(1)}%'} vs a year ago',
+            'profit ${f.patYoY == null ? '—' : '${f.patYoY! >= 0 ? '+' : ''}${f.patYoY!.toStringAsFixed(1)}%'} vs a year ago'
+            '${f.vsGuidance != null ? ' · ${f.vsGuidance}' : ''}',
         Icons.receipt_long,
         (f.patYoY ?? 0) >= 0 ? gainColor : lossColor,
       ),

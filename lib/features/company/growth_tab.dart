@@ -108,6 +108,7 @@ class GrowthTab extends ConsumerWidget {
         ),
         ExplainButton(symbol),
         _StatusCard(m, sector),
+        PickerChecksCard(m),
         _EntryCard(m),
         EarningsPreviewCard(symbol),
         _ThesisCard(symbol),
@@ -935,8 +936,8 @@ class _OutlookCard extends ConsumerWidget {
         children: [
           Text(
             'From the latest concall / analyst meet'
-            '${o?.period != null ? ' (${o!.period})' : ''}. Counts for 28% of '
-            'the Multibagger score.',
+            '${o?.period != null ? ' (${o!.period})' : ''}. With the order book and '
+            'expansion plans it is about a quarter of the Multibagger score.',
             style: text.bodySmall,
           ),
           if (conf != null)
@@ -956,6 +957,26 @@ class _OutlookCard extends ConsumerWidget {
               'Guidance vs previous call',
               metricValue(m.guidanceDir, 'dir'),
               color: good(m.guidanceDir! == 0 ? null : m.guidanceDir! > 0),
+            ),
+          if ((m.guidanceRaises ?? 0) >= 1)
+            fact(
+              'Raised guidance',
+              '${m.guidanceRaises!.round()} call${m.guidanceRaises! >= 2 ? 's' : ''} in a row',
+              color: gainColor,
+            ),
+          if (m.deliveryGap != null &&
+              m.guidedRevGrowth != null &&
+              m.revGrowth != null)
+            fact(
+              'Promise vs delivery (latest quarter)',
+              'sales ${m.revGrowth! >= 0 ? '+' : ''}${m.revGrowth!.toStringAsFixed(0)}% vs '
+                  '${m.guidedRevGrowth!.toStringAsFixed(0)}% guided',
+              color: good(m.deliveryGap!.abs() < 3 ? null : m.deliveryGap! > 0),
+            ),
+          if (m.forwardPe != null)
+            fact(
+              'P/E on guided earnings next year',
+              m.forwardPe!.toStringAsFixed(0),
             ),
           if (o?.demand != null)
             fact(

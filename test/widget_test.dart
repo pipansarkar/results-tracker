@@ -363,6 +363,20 @@ void main() {
     expect(t.ltcg, 200000);
     expect(t.stcg, 1000);
     expect(t.estTax, closeTo(1000 * 0.2 + 75000 * 0.125, 0.01));
+    // Results vs guidance; picker checklist; promise vs delivery fields.
+    final fi = FeedItem.fromMap({
+      'symbol': 'X',
+      'period': 'Q2FY27',
+      'vsGuidance': {'guided': 20, 'gap': -6.0, 'label': 'behind'},
+      'story': ['Record revenue'],
+    });
+    expect(fi.vsGuidance, 'Behind 20% guidance');
+    expect(fi.story.first, 'Behind 20% guidance');
+    final sm = StockMetrics.fromMap({'s': 'X', 'pcf': 'quality,record', 'gup': 3, 'gdel': -4.5, 'fpe': 22.0});
+    expect(sm.failedChecks, ['quality', 'record']);
+    expect(sm.guidanceRaises, 3);
+    expect(sm.forwardPe, 22.0);
+    expect(StockMetrics.fromMap({'s': 'Y'}).failedChecks, isEmpty);
     // News view: management statements from headlines.
     final nv = NewsView.fromMap({
       'date': '2026-12-04',
@@ -449,7 +463,14 @@ void main() {
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
     expect(find.text('Portfolio'), findsWidgets);
+    expect(find.text('Portfolio quality'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Sector mix'), 200, scrollable: find.byType(Scrollable).last);
     expect(find.text('Sector mix'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.textContaining(RegExp(r'^(Add more|Hold|Review|Consider exiting)$')).first,
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
     expect(
       find.textContaining(RegExp(r'^(Add more|Hold|Review|Consider exiting)$')),
       findsWidgets,

@@ -331,6 +331,33 @@ class Company {
   }
 }
 
+/// Picker checks, in order, with a plain label for pass / fail.
+const pickerChecks = <String, (String, String)>{
+  'growth': (
+    'Growing fast now (20%+ a year)',
+    'Growth below 20% a year or slowing',
+  ),
+  'lasting': (
+    'Growth repeats, not one-offs',
+    'One-off quarter, other income or a low base',
+  ),
+  'quality': (
+    'Good business (returns, margins)',
+    'Thin margins or low return on capital',
+  ),
+  'mgmt': (
+    'Management upbeat and recent',
+    'No recent upbeat word from management',
+  ),
+  'cyclical': ('Not cyclical', 'Profits rise and fall with a cycle'),
+  'record': ('Proven track record', 'Too short or uneven a track record'),
+  'safety': (
+    'No serious red flags',
+    'Red flags, holding company or sector headwind',
+  ),
+  'size': ('Room to grow and tradable', 'Too big or too thinly traded'),
+};
+
 /// Management statements in recent news headlines (weekly, for stocks near
 /// the picker list). Headlines and links only.
 class NewsView {
@@ -807,6 +834,9 @@ class FeedItem {
   /// Badges like "Record revenue", "Margin up 140 bps".
   final List<String> story;
 
+  /// Results vs management's guided sales growth, e.g. "Ahead of 20% guidance".
+  final String? vsGuidance;
+
   const FeedItem({
     required this.symbol,
     required this.name,
@@ -818,6 +848,7 @@ class FeedItem {
     this.announcedAt,
     this.reaction,
     this.story = const [],
+    this.vsGuidance,
   });
 
   factory FeedItem.fromMap(Map<String, dynamic> m) => FeedItem(
@@ -829,11 +860,25 @@ class FeedItem {
     revenueYoY: _d(m['revenueYoY']),
     patYoY: _d(m['patYoY']),
     reaction: _d(m['reaction']),
-    story: _strings(m['story']),
+    story: [
+      if (_vsGuidance(m['vsGuidance']) case final v?) v,
+      ..._strings(m['story']),
+    ],
+    vsGuidance: _vsGuidance(m['vsGuidance']),
     announcedAt: m['announcedAt'] == null
         ? null
         : DateTime.tryParse(m['announcedAt'] as String),
   );
+}
+
+String? _vsGuidance(Object? v) {
+  if (v is! Map || v['guided'] == null) return null;
+  final label = switch (v['label']) {
+    'ahead of' => 'Ahead of',
+    'behind' => 'Behind',
+    _ => 'In line with',
+  };
+  return '$label ${(v['guided'] as num).toStringAsFixed(0)}% guidance';
 }
 
 /// A company announcement filed on NSE, or a media headline.
@@ -1056,6 +1101,14 @@ class StockMetrics {
   final String? entryZone, conviction, sizeHint, picksSince;
   final double? above200, sectorPe, picksMonths;
 
+  /// Calls in a row that raised guidance; latest quarter's sales growth minus
+  /// the growth management guided (points); P/E on next year's guided
+  /// earnings; management score 0-100 (recent call only).
+  final double? guidanceRaises, deliveryGap, forwardPe, managementScore;
+
+  /// Picker checks this stock fails (empty: the picker would buy it today).
+  final List<String> failedChecks;
+
   /// Growth Score 0-100 and its six pillars (momentum, quality, outlook,
   /// track record, sector, ownership); a pillar is null without data.
   final double? growthScore;
@@ -1226,6 +1279,11 @@ class StockMetrics {
     this.orderBookGrowth,
     this.entryZone,
     this.conviction,
+    this.guidanceRaises,
+    this.deliveryGap,
+    this.forwardPe,
+    this.managementScore,
+    this.failedChecks = const [],
     this.sizeHint,
     this.picksSince,
     this.above200,
@@ -1352,6 +1410,14 @@ class StockMetrics {
       orderBookGrowth: _d(m['obg']),
       entryZone: m['ez'] as String?,
       conviction: m['cv'] as String?,
+      guidanceRaises: _d(m['gup']),
+      deliveryGap: _d(m['gdel']),
+      forwardPe: _d(m['fpe']),
+      managementScore: _d(m['mgp']),
+      failedChecks: [
+        for (final c in ((m['pcf'] as String?) ?? '').split(','))
+          if (c.isNotEmpty) c,
+      ],
       sizeHint: m['size'] as String?,
       picksSince: m['pkf'] as String?,
       above200: _d(m['ext200']),
@@ -1959,6 +2025,17 @@ final List<MetricDef> _growthDefs = [
         'Total-asset growth minus EBITDA growth over a year. Well above 0 '
         'means money is being spent faster than it earns: a warning sign '
         'in studies of multibagger stocks.',
+  ),
+  MetricDef(
+    'fpe',
+    'Forward P/E (guided)',
+    'Fwd P/E',
+    (m) => m.forwardPe,
+    'x',
+    higherIsBetter: false,
+    help:
+        'Price ÷ next year\'s earnings if the company delivers the growth management guided. '
+        'Lets a fast grower on a high P/E look as cheap or dear as it really is.',
   ),
   MetricDef(
     'fpeg',

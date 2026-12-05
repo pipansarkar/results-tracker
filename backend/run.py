@@ -577,7 +577,8 @@ class Pipeline:
         recent = filed is not None and filed.date() >= self.today - timedelta(days=1)
         if not (announce and recent and (is_new or upgraded) and latest["period"] == filed_q.period):
             return
-        self._add_to_feed(sym, info["name"], latest, rev_yoy, pat_yoy, filed)
+        vsg = self._vs_guidance(sym, rev_yoy)
+        self._add_to_feed(sym, info["name"], latest, rev_yoy, pat_yoy, filed, vsg)
         if not is_new:
             return  # already pushed for the standalone filing
         body = f"Revenue ₹{latest.get('revenue') or 0:,.0f} Cr"
@@ -587,7 +588,22 @@ class Pipeline:
             body += f", profit ₹{latest['pat']:,.0f} Cr"
             if pat_yoy is not None:
                 body += f" ({pat_yoy:+.1f}%)"
+        if vsg:
+            body += f" · {vsg['label']} management's {vsg['guided']:.0f}% guidance"
         self.notify.send(sym, f"{info['name']} {latest['period']} results out", body, {"type": "results"})
+
+    def _vs_guidance(self, sym: str, rev_yoy: Optional[float]) -> Optional[Dict]:
+        """Results day: sales growth vs the growth management guided (not just
+        vs the past trend). {guided, gap, label} or None."""
+        if rev_yoy is None:
+            return None
+        ci = (self.store.get(f"companies/{sym}") or {}).get("callInfo") or {}
+        guided = ci.get("gRev")
+        if guided is None:
+            return None
+        gap = rev_yoy - guided
+        label = "ahead of" if gap >= 3 else "behind" if gap <= -3 else "in line with"
+        return {"guided": guided, "gap": round(gap, 1), "label": label}
 
     @staticmethod
     def story(quarters: List[Dict]) -> List[str]:
@@ -617,7 +633,7 @@ class Pipeline:
                 out.append("Swung to loss")
         return out[:3]
 
-    def _add_to_feed(self, sym, name, q, rev_yoy, pat_yoy, filed: datetime) -> None:
+    def _add_to_feed(self, sym, name, q, rev_yoy, pat_yoy, filed: datetime, vsg: Optional[Dict] = None) -> None:
         today_id = self.today.isoformat()
         feed = self.store.get("feed/today") or {}
         if feed.get("date") != today_id:
@@ -628,6 +644,7 @@ class Pipeline:
             "revenue": q.get("revenue"), "pat": q.get("pat"),
             "revenueYoY": rev_yoy, "patYoY": pat_yoy,
             "announcedAt": filed.isoformat(),
+            **({"vsGuidance": vsg} if vsg else {}),
             "story": self.story((self.store.get(f"companies/{sym}") or {}).get("quarters", [])),
         })
         self.store.set("feed/today", feed)
@@ -1654,7 +1671,7 @@ class Pipeline:
                     log.warning("callInfo %s failed: %s", sym, e)
             for src, key in (("gRev", "gr"), ("gPat", "gp"), ("gMgn", "gm"), ("gDir", "gd"),
                              ("tone", "tn"), ("cred", "cr"), ("promise", "promise"),
-                             ("toneTrend", "toneTrend"), ("calls12", "calls12")):
+                             ("toneTrend", "toneTrend"), ("calls12", "calls12"), ("gUp", "gup")):
                 if (ci or {}).get(src) is not None:
                     m[key] = ci[src]
             if (ci or {}).get("date"):
@@ -1662,6 +1679,13 @@ class Pipeline:
                     m["lc"] = (self.today - date.fromisoformat(ci["date"][:10])).days
                 except ValueError:
                     pass
+            # Promise vs delivery: latest quarter's sales growth minus the growth
+            # management guided; forward P/E on the growth it guided.
+            if m.get("rg") is not None and m.get("gr") is not None:
+                m["gdel"] = round(m["rg"] - m["gr"], 1)
+            guided_g = next((x for x in (m.get("gp"), m.get("gr")) if x is not None), None)
+            if m.get("pe") and guided_g is not None and guided_g > -50:
+                m["fpe"] = round(m["pe"] / (1 + guided_g / 100), 1)
             nv = doc.get("newsView") or {}
             if nv.get("date") and nv.get("tone") is not None:
                 try:
@@ -1742,6 +1766,11 @@ class Pipeline:
                     r["mbr"] = r["mb"]
                     r["mb"] = round(pk.ML_SHARE * r["ml"] + (1 - pk.ML_SHARE) * r["mb"])
                 r.update(pk.health(r))
+                # Would the picker buy it today? (failed checks) and the management score.
+                r["pcf"] = pk.failed_checks(r)
+                mg = pk.management_part(r)
+                if mg is not None and r.get("lc") is not None and r["lc"] <= pk.MGMT_RECENT_DAYS:
+                    r["mgp"] = round(mg)
             sec_pe: Dict[str, List[float]] = {}
             for r in rows:
                 if r.get("pe") and r.get("sec"):
@@ -1825,7 +1854,7 @@ class Pipeline:
         # Merge-writes keep nested keys that are no longer produced (e.g. a
         # wrong guided-growth value): write every known key, None if absent.
         full = {k: None for k in ("date", "id", "type", "tone", "gDir", "gRev", "gPat", "gMgn", "cred",
-                                  "calls12", "promise", "toneTrend")}
+                                  "calls12", "promise", "toneTrend", "gUp")}
         full.update(info)
         self.store.set(f"companies/{sym}", {"callInfo": full}, merge=True)
         if info.get("date") and self.state.setdefault("profiled", {}).get(sym) != info["date"]:

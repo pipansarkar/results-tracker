@@ -33,7 +33,7 @@ MIN_W, MAX_W = 3, 45
 N_PICKS = 20
 ML_SHARE = 0.5  # once the ML model passes its test, half of the score
 # Bump when the picking rules change: the current month's list is then remade.
-RULES = "2026-12-05 v18 new listings in the main list"
+RULES = "2026-12-05 v19 promise vs delivery, guidance streak, checklist"
 LESSON_DAYS = 180
 PART_LABELS = {"growth": "growth", "compound": "compounding", "smart": "smart-money buying",
                "undiscovered": "under-discovered", "price": "price strength", "mgmt": "management",
@@ -60,6 +60,8 @@ def management_part(r: Dict) -> Optional[int]:
         _band(g("qad"), 30, 80),         # answered analysts directly?
         talk_vs_delivery(r),             # confident words backed by results?
         news_part(r),                    # what management says in the news
+        _band(g("gup"), 0, 3),           # raised guidance call after call?
+        _band(g("gdel"), -10, 5),        # delivering what it guided this quarter?
     ])
 
 
@@ -294,6 +296,30 @@ def eligible(r: Dict, history: bool = False) -> bool:
             and g("mc") is not None and g("mc") <= 20000 and (g("liq") is None or g("liq") >= 1.0))
 
 
+CHECKS = ("growth", "lasting", "quality", "mgmt", "cyclical", "record", "safety", "size")
+
+
+def checklist(r: Dict) -> Dict[str, bool]:
+    """Would the picker buy it today? Each check, pass (True) or fail."""
+    g = r.get
+    return {
+        "growth": growing_now(r),
+        "lasting": durable_growth(r),
+        "quality": quality_ok(r),
+        "mgmt": forward_ok(r) and not management_negative(r),
+        "cyclical": not (g("cyc") or g("cyl") or cyclical_by_numbers(r)),
+        "record": proven_record(r),
+        "safety": (g("evf") or 0) == 0 and (g("rf") or 0) <= 1 and not is_holding(g("ind") or "")
+                  and g("secl") != "Headwind",
+        "size": g("mc") is not None and g("mc") <= 20000 and (g("liq") is None or g("liq") >= 1.0),
+    }
+
+
+def failed_checks(r: Dict) -> str:
+    """Comma-separated names of the checks a stock fails ('' if it passes all)."""
+    return ",".join(k for k, ok in checklist(r).items() if not ok)
+
+
 def regime_weights(weights: Dict[str, float], regime: Optional[str]) -> Dict[str, float]:
     """In a falling market momentum tends to crash: lean on quality instead."""
     if regime != "down":
@@ -322,6 +348,26 @@ def score(r: Dict, weights: Optional[Dict[str, float]] = None, history: bool = F
     out = {"mb": mb, "mbx": [p[k] for k in PARTS]}
     if not history and new_listing(r):
         out.update(mb=max(0, mb - NEW_LISTING_PENALTY), nl=1)  # shorter record: rank a little lower
+    return out
+
+
+def thesis_breaks(r: Dict) -> List[str]:
+    """Signs the story is weakening, for stocks you hold or watch."""
+    g = r.get
+    out = []
+    if g("gd") == -1:
+        out.append("Management cut its guidance")
+    if g("tn") == -1:
+        out.append("Management turned cautious in the latest call")
+    if g("gdel") is not None and g("gdel") <= -10:
+        out.append(f"Well behind guidance: sales {g('rg'):+.0f}% vs {g('gr'):.0f}% guided")
+    if g("pb12") is not None and g("pb12") <= -2:
+        out.append(f"Promoters sold {abs(g('pb12')):.1f}% of the company in a year")
+    if (g("pld") or 0) >= 2:
+        out.append("Promoter pledge rising")
+    qs = g("qs") or []
+    if len(qs) >= 3 and all(q.get("em") is not None for q in qs[:3]) and qs[0]["em"] < qs[1]["em"] - 1 < qs[2]["em"] - 2:
+        out.append("EBITDA margin down two quarters in a row")
     return out
 
 
@@ -359,6 +405,10 @@ def health(r: Dict) -> Dict:
         why.append("Evasive answers to analysts")
     elif (g("conf") or 0) >= 75 and (g("gd") or 0) >= 0:
         why.append("Management confident in the latest call")
+    breaks = thesis_breaks(r)
+    if breaks and status in ("strong", "steady", "improving"):
+        status = "weakening"
+    why[:0] = breaks
     if g("cyc"):
         why.append("Margins far above normal: possible cycle peak")
     if g("secl") == "Headwind":

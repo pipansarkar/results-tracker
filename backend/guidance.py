@@ -211,6 +211,15 @@ def call_info(concalls: List[Dict], items: List[Dict]) -> Dict:
             vals = [m for m in (_mid(i) for i in mine) if m is not None]
             if vals:
                 out[key] = round(max(vals), 1)
+        # Guidance raised call after call (latest first, stops at the first call that didn't).
+        streak = 0
+        for c in sorted(calls, key=lambda c: c["date"], reverse=True):
+            dd = {d.get("direction") for d in c.get("guidanceDiff") or []}
+            if "raised" in dd and "cut" not in dd:
+                streak += 1
+            else:
+                break
+        out["gUp"] = streak
         # Coverage: calls in the last 12 months; promise keeping; tone trend.
         last_d = date.fromisoformat(last["date"][:10])
         out["calls12"] = sum(1 for c in calls if (last_d - date.fromisoformat(c["date"][:10])).days <= 365)

@@ -507,3 +507,73 @@ class NewsCard extends ConsumerWidget {
     );
   }
 }
+
+// ------------------------------------------------------- picker checklist
+
+/// Would the Multibagger picker buy this stock today? Each check, pass / fail.
+class PickerChecksCard extends StatelessWidget {
+  const PickerChecksCard(this.m, {super.key});
+  final StockMetrics m;
+
+  @override
+  Widget build(BuildContext context) {
+    if (m.growthScore == null) return const SizedBox.shrink();
+    final text = Theme.of(context).textTheme;
+    final passAll = m.failedChecks.isEmpty;
+    return Card(
+      margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Would the picker buy it?',
+                    style: text.titleMedium,
+                  ),
+                ),
+                Text(
+                  passAll ? 'Yes' : 'Not yet',
+                  style: text.labelLarge?.copyWith(
+                    color: passAll ? gainColor : null,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            for (final e in pickerChecks.entries)
+              Padding(
+                padding: const EdgeInsets.only(top: 3),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(
+                      m.failedChecks.contains(e.key)
+                          ? Icons.close_rounded
+                          : Icons.check_rounded,
+                      size: 18,
+                      color: m.failedChecks.contains(e.key)
+                          ? lossColor
+                          : gainColor,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        m.failedChecks.contains(e.key)
+                            ? e.value.$2
+                            : e.value.$1,
+                        style: text.bodyMedium,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
