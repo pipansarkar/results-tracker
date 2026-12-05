@@ -1470,7 +1470,7 @@ def test_new_listings_join_the_main_list_outside_the_sector_limit():
     rows = [{"s": f"H{i}", "mb": 90 - i, "sec": "Healthcare", "ind": f"I{i}"} for i in range(3)]
     rows += [{"s": f"N{i}", "mb": 70 - i, "sec": "Healthcare", "ind": f"J{i}", "nl": 1} for i in range(5)]
     top = [x["s"] for x in pk.choose(rows)]
-    assert top == ["H0", "H1", "N0", "N1", "N2"]   # 2 regular per sector + up to 3 new listings
+    assert top == ["H0", "H1", "N0", "N1", "N2", "N3", "N4"]   # 2 regular per sector + every new listing
     assert pk.choose(rows)[2]["nl"] == 1
 
 

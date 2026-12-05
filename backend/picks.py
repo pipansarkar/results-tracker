@@ -33,7 +33,7 @@ MIN_W, MAX_W = 3, 45
 N_PICKS = 20
 ML_SHARE = 0.5  # once the ML model passes its test, half of the score
 # Bump when the picking rules change: the current month's list is then remade.
-RULES = "2026-12-05 v19 promise vs delivery, guidance streak, checklist"
+RULES = "2026-12-05 v20 no cap on new listings"
 LESSON_DAYS = 180
 PART_LABELS = {"growth": "growth", "compound": "compounding", "smart": "smart-money buying",
                "undiscovered": "under-discovered", "price": "price strength", "mgmt": "management",
@@ -420,7 +420,7 @@ def health(r: Dict) -> Dict:
 
 MAX_PER_SECTOR = 2
 MAX_PER_INDUSTRY = 2
-MAX_NEW_LISTINGS = 3  # recent IPOs: outside the sector limit, but at most 3
+MAX_NEW_LISTINGS = None  # recent IPOs: outside the sector limit, no cap (industry limit still applies)
 
 
 def choose(rows: List[Dict], key: str = "mb", n: int = N_PICKS,
@@ -435,7 +435,7 @@ def choose(rows: List[Dict], key: str = "mb", n: int = N_PICKS,
     for r in ranked:
         sec, ind = (r.get("sec") or "").strip(), (r.get("ind") or "").strip().lower()
         new = bool(r.get("nl"))
-        if new and fresh >= MAX_NEW_LISTINGS:
+        if new and MAX_NEW_LISTINGS is not None and fresh >= MAX_NEW_LISTINGS:
             continue
         if sec and not new and per_sec.get(sec, 0) >= max_sector:
             continue
