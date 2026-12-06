@@ -1478,7 +1478,8 @@ def test_new_listings_join_the_main_list_outside_the_sector_limit():
     rows = [{"s": f"H{i}", "mb": 90 - i, "sec": "Healthcare", "ind": f"I{i}"} for i in range(3)]
     rows += [{"s": f"N{i}", "mb": 70 - i, "sec": "Healthcare", "ind": f"J{i}", "nl": 1} for i in range(5)]
     top = [x["s"] for x in pk.choose(rows)]
-    assert top == ["H0", "H1"]                  # 2 per sector, new listings included
+    assert [x["s"] for x in pk.choose(rows, fill=False)] == ["H0", "H1"]   # 2 per sector, new listings included
+    assert top == ["H0", "H1", "H2"]            # too few for 20: a 3rd per sector fills
     rows.append({"s": "NX", "mb": 95, "sec": "Tech", "ind": "Software", "nl": 1})
     assert pk.choose(rows)[0]["s"] == "NX" and pk.choose(rows)[0]["nl"] == 1
 
@@ -1557,9 +1558,24 @@ def test_new_age_scaling_path_and_stricter_chemicals():
     good = {**QUAL, "s": "G", "gs": 80, "mc": 2000, "rgt": 30, "pgt": 30, "rg": 20, "pg": 15}
     young = {**good, "roce": 5, "ebm": 4, "npm": 1, "npy": 0.5, "mt": 0}  # still scaling, thin base
     assert pk.score(young) == {}
-    assert pk.score({**young, "rgt": 22, "mt": 1.5})["mb"] > 0          # 20%+ sales, margins expanding
-    assert pk.score({**young, "rgt": 22, "mt": 1.5, "ebm": -2}) == {}   # EBITDA must be positive
+    assert pk.score({**young, "rgt": 28, "mt": 1.5})["mb"] > 0          # 25%+ sales, margins expanding
+    assert pk.score({**young, "rgt": 22, "mt": 1.5}) == {}              # 22% is not enough for the new-age path
+    losing = {**young, "rgt": 30, "rg": 25, "mt": 3, "ebm": -2, "npm": -5, "pgt": None, "pg": None,
+              "qs": [{"rg": 30, "pg": None}] * 4}
+    assert pk.score(losing)["mb"] > 0                                   # loss-making but scaling, losses narrowing
+    assert pk.score({**losing, "mt": -1}) == {}                         # margins getting worse: no
     assert pk.score({**good, "sec": "Chemicals", "ind": "Specialty Chemicals"}) == {}   # chemicals out
     assert pk.score({**good, "sec": "Chemicals", "ind": "Paints and coatings"})["mb"] > 0  # paint brands kept
     assert pk.score({**good, "pdy": 1, "mddr": 25})["mb"] > 0           # other sectors: normal test
     assert pk.with_floors(pk.WEIGHTS)["growth"] >= 30
+
+
+def test_list_fills_to_20_with_a_third_per_sector_only_when_needed():
+    import picks as pk
+    rows = [{"s": f"{sec}{i}", "mb": 90 - i - j, "sec": sec, "ind": f"{sec}-{i}"} for j, sec in enumerate("ABCDEFG")
+            for i in range(4)]
+    out = pk.choose(rows)
+    secs = [x["sec"] for x in out]
+    assert len(out) == 20 and max(secs.count(s) for s in "ABCDEFG") == 3 and min(secs.count(s) for s in "ABCDEFG") >= 2
+    many = [{"s": f"S{k}", "mb": 50 + k, "sec": f"Sec{k}", "ind": f"I{k}"} for k in range(25)]
+    assert len(pk.choose(many)) == 20                                   # enough sectors: 2-per-sector holds

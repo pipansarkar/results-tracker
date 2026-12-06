@@ -27,15 +27,15 @@ PARTS = ("growth", "compound", "smart", "undiscovered", "price", "mgmt", "sector
 # Where the company is going matters more than where it has been: a recent
 # concall / analyst / investor meet is required (see forward_ok) and its
 # signals (management 18 + visibility 7) are a quarter of the score.
-WEIGHTS = {"growth": 32, "compound": 12, "smart": 8, "undiscovered": 3, "price": 7, "mgmt": 18, "sector": 8,
-           "visibility": 6, "surprise": 6}
+WEIGHTS = {"growth": 40, "compound": 11, "smart": 6, "undiscovered": 3, "price": 5, "mgmt": 18, "sector": 6,
+           "visibility": 5, "surprise": 6}
 MIN_W, MAX_W = 3, 45
 # Never tuned below these: past growth and what management says are the core of the picker.
-FLOORS = {"growth": 30.0, "mgmt": 18.0}
+FLOORS = {"growth": 35.0, "mgmt": 18.0}
 N_PICKS = 20
 ML_SHARE = 0.5  # once the ML model passes its test, half of the score
 # Bump when the picking rules change: the current month's list is then remade.
-RULES = "2026-12-06 v24 no chemicals (paints kept), looser new-age path"
+RULES = "2026-12-06 v25 growth 40%, new-age without EBITDA, fill to 20 with a 3rd per sector"
 LESSON_DAYS = 180
 PART_LABELS = {"growth": "growth", "compound": "compounding", "smart": "smart-money buying",
                "undiscovered": "under-discovered", "price": "price strength", "mgmt": "management",
@@ -168,6 +168,10 @@ HOLDING_WORDS = ("investment company", "investment holding", "holding company", 
 
 def growing_now(r: Dict) -> bool:
     g = r.get
+    if scaling_up(r) and ((g("npm") or 0) <= 0 or g("pgt") is None):
+        # Loss-making / just profitable: judge on sales growth (scaling_up already
+        # requires 20%+ and an improving margin), not on % profit growth.
+        return g("rg") is None or g("rg") >= MIN_SALES_QTR
     rgt = g("rgt") if g("rgt") is not None else (g("rg") if is_new(r) else None)
     pgt = g("pgt") if g("pgt") is not None else (g("pg") if is_new(r) else None)
     return (rgt is not None and rgt >= MIN_SALES_TTM
@@ -186,6 +190,10 @@ MIN_BASE_MARGIN = 2.0      # last year's net margin (lower: % growth is a base e
 
 def durable_growth(r: Dict, history: bool = False) -> bool:
     g = r.get
+    if scaling_up(r) and (g("npm") or 0) <= 0:
+        # Losses: count the quarters sales grew; profit % is meaningless.
+        qs = [q for q in (g("qs") or [])[:4] if q.get("rg") is not None]
+        return sum(q["rg"] >= MIN_SALES_QTR for q in qs) >= min(MIN_GOOD_QTRS, len(qs)) if qs else is_new(r)
     qs = (g("qs") or [])[:4]
     have = [q for q in qs if q.get("rg") is not None and q.get("pg") is not None]
     if is_new(r) and len(have) < 4:
@@ -216,12 +224,13 @@ MIN_EBM, MIN_NPM = 6.0, 3.0
 
 
 def scaling_up(r: Dict) -> bool:
-    """New-age / early-stage growers: returns and margins are still low because
-    the business is scaling (or sits on IPO cash). Fine if sales grow 20%+,
-    EBITDA margin rose 1+ point in a year (operating leverage) and EBITDA is positive."""
+    """New-age / early-stage growers: returns and margins are still low (even
+    losses) because the business is scaling, or it sits on IPO cash. Fine if
+    sales grow 25%+ and the EBITDA margin rose 1+ point in a year (losses
+    narrowing / operating leverage)."""
     g = r.get
     sales = g("rgt") if g("rgt") is not None else g("rg")
-    return (sales or 0) >= 20 and (g("mt") or 0) >= 1 and (g("ebm") or 0) > 0
+    return (sales or 0) >= 25 and (g("mt") or 0) >= 1
 
 
 def quality_ok(r: Dict, history: bool = False) -> bool:
@@ -475,7 +484,7 @@ MAX_NEW_LISTINGS = None  # recent IPOs: outside the sector limit, no cap (indust
 
 
 def choose(rows: List[Dict], key: str = "mb", n: int = N_PICKS,
-           max_sector: int = MAX_PER_SECTOR, max_industry: int = MAX_PER_INDUSTRY) -> List[Dict]:
+           max_sector: int = MAX_PER_SECTOR, max_industry: int = MAX_PER_INDUSTRY, fill: bool = True) -> List[Dict]:
     """Best first, but diversified: at most `max_sector` per sector and
     `max_industry` per industry, so one theme can't dominate the list."""
     ranked = sorted((r for r in rows if r.get(key) is not None), key=lambda r: -r[key])
@@ -500,6 +509,12 @@ def choose(rows: List[Dict], key: str = "mb", n: int = N_PICKS,
         out.append({"s": r["s"], key: r[key], **{k: r[k] for k in keep if r.get(k) is not None}})
         if len(out) == n:
             break
+    if len(out) < n and fill:
+        # Too few sectors produced qualifiers: allow one more per sector to reach n.
+        more = choose(rows, key, n, max_sector + 1, max_industry, fill=False)
+        have = {x["s"] for x in out}
+        out += [x for x in more if x["s"] not in have][:n - len(out)]
+        out.sort(key=lambda x: -x[key])
     return out
 
 
@@ -588,12 +603,16 @@ def with_floors(weights: Dict[str, float]) -> Dict[str, float]:
     """Normalise to 100 and hold the floors; other parts share the rest in proportion."""
     s = sum(weights.get(k, 0) for k in PARTS) or 1
     out = {k: weights.get(k, 0) / s * 100 for k in PARTS}
-    low = {k: f for k, f in FLOORS.items() if out.get(k, 0) < f}
-    if low:
-        rest = {k: v for k, v in out.items() if k not in low}
-        room = 100 - sum(low.values())
+    fixed: Dict[str, float] = {}
+    for _ in range(len(FLOORS) + 1):  # lifting one part can push another under its floor
+        low = {k: f for k, f in FLOORS.items() if k not in fixed and out.get(k, 0) < f}
+        if not low:
+            break
+        fixed.update(low)
+        rest = {k: v for k, v in out.items() if k not in fixed}
+        room = 100 - sum(fixed.values())
         tot = sum(rest.values()) or 1
-        out = {**{k: v / tot * room for k, v in rest.items()}, **low}
+        out = {**{k: v / tot * room for k, v in rest.items()}, **fixed}
     return {k: round(out[k], 1) for k in PARTS}
 
 
