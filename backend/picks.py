@@ -27,15 +27,15 @@ PARTS = ("growth", "compound", "smart", "undiscovered", "price", "mgmt", "sector
 # Where the company is going matters more than where it has been: a recent
 # concall / analyst / investor meet is required (see forward_ok) and its
 # signals (management 18 + visibility 7) are a quarter of the score.
-WEIGHTS = {"growth": 25, "compound": 14, "smart": 9, "undiscovered": 3, "price": 8, "mgmt": 18, "sector": 9,
-           "visibility": 7, "surprise": 7}
+WEIGHTS = {"growth": 32, "compound": 12, "smart": 8, "undiscovered": 3, "price": 7, "mgmt": 18, "sector": 8,
+           "visibility": 6, "surprise": 6}
 MIN_W, MAX_W = 3, 45
 # Never tuned below these: past growth and what management says are the core of the picker.
-FLOORS = {"growth": 18.0, "mgmt": 18.0}
+FLOORS = {"growth": 30.0, "mgmt": 18.0}
 N_PICKS = 20
 ML_SHARE = 0.5  # once the ML model passes its test, half of the score
 # Bump when the picking rules change: the current month's list is then remade.
-RULES = "2026-12-06 v22 bars chosen by backtest (19 doubles vs 7)"
+RULES = "2026-12-06 v23 growth 32%, new-age path, chemicals stricter, 2 per sector"
 LESSON_DAYS = 180
 PART_LABELS = {"growth": "growth", "compound": "compounding", "smart": "smart-money buying",
                "undiscovered": "under-discovered", "price": "price strength", "mgmt": "management",
@@ -211,11 +211,22 @@ MIN_ROE_LENDER, MIN_NPM_LENDER = 12.0, 6.0
 MIN_EBM, MIN_NPM = 6.0, 3.0
 
 
+def scaling_up(r: Dict) -> bool:
+    """New-age / early-stage growers: returns and margins are still low because
+    the business is scaling (or sits on IPO cash). Fine if sales grow 25%+,
+    EBITDA margin rose 2+ points in a year (operating leverage) and it's profitable."""
+    g = r.get
+    sales = g("rgt") if g("rgt") is not None else g("rg")
+    return (sales or 0) >= 25 and (g("mt") or 0) >= 2 and (g("npm") or 0) > 0
+
+
 def quality_ok(r: Dict, history: bool = False) -> bool:
     """A good business: earns well on its capital with healthy margins.
     Lenders are judged on return on equity and net margin. history: older
     filings often lack the balance sheet, so an unknown return isn't a fail."""
     g = r.get
+    if scaling_up(r):
+        return True
     if history and g("roce") is None and g("roe") is None:
         return (g("ebm") is None or g("ebm") >= MIN_EBM) and (g("npm") is None or g("npm") >= MIN_NPM)
     if g("bank") or (g("sec") or "") == "Financial Services":
@@ -264,6 +275,10 @@ def cyclical_by_numbers(r: Dict) -> bool:
     or both milder (2 profit falls and a quarter of the peak margin lost)."""
     pdy, mdd = r.get("pdy") or 0, r.get("mdd") or 0
     rel = r.get("mddr") if r.get("mddr") is not None else (100 if mdd >= 8 else 0)
+    if (r.get("sec") or "") == "Chemicals":
+        # Even specialty chemicals ran a hard cycle (2022-24 Chinese oversupply):
+        # only steady ones pass - no recent profit fall, margin never lost a fifth.
+        return pdy >= 1 or rel >= 20
     return pdy >= 3 or (mdd >= 6 and rel >= 35) or (pdy >= 2 and mdd >= 4 and rel >= 25)
 
 
@@ -450,7 +465,7 @@ def health(r: Dict) -> Dict:
     return {"hs": status, "hsw": why[:3]}
 
 
-MAX_PER_SECTOR = 3
+MAX_PER_SECTOR = 2
 MAX_PER_INDUSTRY = 2
 MAX_NEW_LISTINGS = None  # recent IPOs: outside the sector limit, no cap (industry limit still applies)
 
@@ -469,12 +484,12 @@ def choose(rows: List[Dict], key: str = "mb", n: int = N_PICKS,
         new = bool(r.get("nl"))
         if new and MAX_NEW_LISTINGS is not None and fresh >= MAX_NEW_LISTINGS:
             continue
-        if sec and not new and per_sec.get(sec, 0) >= max_sector:
+        if sec and per_sec.get(sec, 0) >= max_sector:
             continue
         if ind and per_ind.get(ind, 0) >= max_industry:
             continue
         fresh += new
-        if sec and not new:
+        if sec:
             per_sec[sec] = per_sec.get(sec, 0) + 1
         if ind:
             per_ind[ind] = per_ind.get(ind, 0) + 1
@@ -579,7 +594,7 @@ def with_floors(weights: Dict[str, float]) -> Dict[str, float]:
 
 
 def backtest(snaps: Dict[str, Dict], price_of, sector_of: Dict[str, str], industry_of: Dict[str, str],
-             years=(2019, 2020, 2021, 2022, 2023, 2024)) -> List[Dict]:
+             years=(2021, 2022, 2023, 2024, 2025)) -> List[Dict]:
     """What if the picker had run each December, using only what was known
     then? snaps: ml.build snapshots {month-end: {sym: features}};
     price_of(sym, iso) -> split-adjusted close on/before that date ('now' = latest).

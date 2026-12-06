@@ -994,7 +994,7 @@ def test_spike_guard_health_lessons_and_weight_learning():
     w = pk.tune(pk.WEIGHTS, {"growth": 0.08, "compound": 0.0, "smart": 0.04, "undiscovered": -0.05,
                              "price": 0.06, "sector": 0.05})
     assert abs(sum(w.values()) - 100) < 0.5
-    assert w["growth"] >= pk.WEIGHTS["growth"] - 1 and w["undiscovered"] <= pk.WEIGHTS["undiscovered"]
+    assert w["growth"] >= pk.FLOORS["growth"] and w["undiscovered"] <= pk.WEIGHTS["undiscovered"]
     assert all(pk.MIN_W - 0.5 <= v <= pk.MAX_W + 0.5 for v in w.values())
 
 
@@ -1042,10 +1042,9 @@ def test_picks_are_diversified_across_sectors_and_industries():
     rows = [{"s": f"AUTO{i}", "mb": 90 - i, "sec": "Auto", "ind": "Auto Components"} for i in range(10)]
     rows += [{"s": f"CHEM{i}", "mb": 80 - i, "sec": "Chemicals", "ind": f"Chem {i % 2}"} for i in range(10)]
     rows += [{"s": f"IT{i}", "mb": 60 - i, "sec": "IT", "ind": f"Software {i}"} for i in range(10)]
-    out = pk.choose(rows, n=8)
+    out = pk.choose(rows, n=6)
     secs = [r["sec"] for r in out]
-    # 3 per sector, 2 per industry (all Auto stocks share one industry)
-    assert secs.count("Auto") == 2 and secs.count("Chemicals") == 3 and secs.count("IT") == 3
+    assert secs.count("Auto") == 2 and secs.count("Chemicals") == 2 and secs.count("IT") == 2
     assert out[0]["s"] == "AUTO0"  # still best-first
 
 
@@ -1478,8 +1477,9 @@ def test_new_listings_join_the_main_list_outside_the_sector_limit():
     rows = [{"s": f"H{i}", "mb": 90 - i, "sec": "Healthcare", "ind": f"I{i}"} for i in range(3)]
     rows += [{"s": f"N{i}", "mb": 70 - i, "sec": "Healthcare", "ind": f"J{i}", "nl": 1} for i in range(5)]
     top = [x["s"] for x in pk.choose(rows)]
-    assert top == ["H0", "H1", "H2", "N0", "N1", "N2", "N3", "N4"]   # 3 per sector + every new listing
-    assert pk.choose(rows)[3]["nl"] == 1
+    assert top == ["H0", "H1"]                  # 2 per sector, new listings included
+    rows.append({"s": "NX", "mb": 95, "sec": "Tech", "ind": "Software", "nl": 1})
+    assert pk.choose(rows)[0]["s"] == "NX" and pk.choose(rows)[0]["nl"] == 1
 
 
 def test_promise_vs_delivery_streak_checklist_and_thesis_breaks():
@@ -1549,3 +1549,18 @@ def test_weight_tuning_keeps_growth_and_management_floors():
     w = pk.tune(drifted, ics)
     assert w["growth"] >= pk.FLOORS["growth"] and w["mgmt"] >= pk.FLOORS["mgmt"]
     assert abs(sum(w.values()) - 100) < 0.5
+
+
+def test_new_age_scaling_path_and_stricter_chemicals():
+    import picks as pk
+    good = {**QUAL, "s": "G", "gs": 80, "mc": 2000, "rgt": 30, "pgt": 30, "rg": 20, "pg": 15}
+    young = {**good, "roce": 5, "ebm": 4, "npm": 2}                     # still scaling
+    assert pk.score(young) == {}
+    assert pk.score({**young, "rgt": 40, "mt": 3})["mb"] > 0            # 25%+ sales, margins expanding
+    assert pk.score({**young, "rgt": 40, "mt": 3, "npm": -1}) == {}     # must be profitable
+    chem = {**good, "sec": "Chemicals"}
+    assert pk.score({**chem, "pdy": 0, "mddr": 10})["mb"] > 0           # steady specialty chemicals
+    assert pk.score({**chem, "pdy": 1, "mddr": 10}) == {}               # a profit fall: cyclical
+    assert pk.score({**chem, "pdy": 0, "mddr": 25}) == {}               # lost a fifth of its margin
+    assert pk.score({**good, "pdy": 1, "mddr": 25})["mb"] > 0           # other sectors: normal test
+    assert pk.with_floors(pk.WEIGHTS)["growth"] >= 30

@@ -17,22 +17,20 @@ from store import FirestoreStore  # noqa: E402
 
 BASE = {k: getattr(pk, k) for k in ("MIN_ROCE", "MIN_ROCE_FLEX", "MIN_ROE_LENDER", "MIN_NPM_LENDER", "MIN_EBM",
                                     "MIN_NPM", "MIN_SALES_TTM", "MIN_PROFIT_TTM", "MIN_SALES_QTR", "MIN_PROFIT_QTR",
-                                    "MIN_GOOD_QTRS", "MAX_ONE_OFF_PCT", "MAX_SPIKE_PCT", "MIN_BASE_MARGIN")}
-LOW_Q = dict(MIN_ROCE=10.0, MIN_ROCE_FLEX=8.0, MIN_ROE_LENDER=12.0, MIN_NPM_LENDER=6.0, MIN_EBM=6.0, MIN_NPM=3.0)
-LOWER_Q = dict(MIN_ROCE=8.0, MIN_ROCE_FLEX=6.0, MIN_ROE_LENDER=10.0, MIN_NPM_LENDER=5.0, MIN_EBM=5.0, MIN_NPM=2.0)
-GROWTH15 = dict(MIN_SALES_TTM=15.0, MIN_PROFIT_TTM=15.0, MIN_SALES_QTR=10.0, MIN_PROFIT_QTR=5.0)
+                                    "MIN_GOOD_QTRS", "MAX_ONE_OFF_PCT", "MAX_SPIKE_PCT", "MIN_BASE_MARGIN",
+                                    "MAX_PER_SECTOR", "WEIGHTS")}
+SCALING = pk.scaling_up
+OLD_W = {"growth": 25, "compound": 14, "smart": 9, "undiscovered": 3, "price": 8, "mgmt": 18, "sector": 9,
+         "visibility": 7, "surprise": 7}
+YEARS = (2021, 2022, 2023, 2024, 2025)
 VARIANTS = {
-    "now (strict)": {},
-    "ROCE/ROE lower (10/12)": LOW_Q,
-    "ROCE/ROE much lower (8/10)": LOWER_Q,
-    "growth bar 15%": GROWTH15,
-    "2 of 4 good quarters": dict(MIN_GOOD_QTRS=2),
-    "one-off 40%, spike 55%": dict(MAX_ONE_OFF_PCT=40.0, MAX_SPIKE_PCT=55.0),
-    "lower quality + 2 of 4": {**LOW_Q, "MIN_GOOD_QTRS": 2},
-    "lower quality + growth 15%": {**LOW_Q, **GROWTH15},
-    "all a little lower": {**LOW_Q, **GROWTH15, "MIN_GOOD_QTRS": 2, "MAX_ONE_OFF_PCT": 40.0, "MAX_SPIKE_PCT": 55.0},
-    "no quality gate": dict(MIN_ROCE=-1e9, MIN_ROCE_FLEX=-1e9, MIN_ROE_LENDER=-1e9, MIN_NPM_LENDER=-1e9,
-                            MIN_EBM=-1e9, MIN_NPM=-1e9),
+    "yesterday (growth 25%, 3/sector)": dict(WEIGHTS=OLD_W, MAX_PER_SECTOR=3, _noscale=True),
+    "new (growth 32%, 2/sector, new-age)": {},
+    "new without new-age path": dict(_noscale=True),
+    "new with 3 per sector": dict(MAX_PER_SECTOR=3),
+    "new with growth weight 25%": dict(WEIGHTS=OLD_W),
+    "new, growth weight 40%": dict(WEIGHTS={**OLD_W, "growth": 40, "smart": 6, "price": 5, "sector": 6,
+                                            "compound": 11, "visibility": 5, "surprise": 5}),
 }
 
 
@@ -66,21 +64,22 @@ def main() -> None:
         i = bisect_right(ds, iso) - 1
         return cl[i] if i >= 0 else None
 
-    print(f"{'variant':30} " + "  ".join(f"{y:>22}" for y in ("Dec-20", "Dec-21", "Dec-22", "Dec-23", "Dec-24")) + "   total 2x")
+    print(f"{'variant':36} " + "  ".join(f"{'Dec-' + str(y)[2:]:>22}" for y in YEARS) + "   total 2x")
     for name, over in VARIANTS.items():
         for k, v in {**BASE, **over}.items():
-            setattr(pk, k, v)
-        bt = {b["start"][:4]: b for b in pk.backtest(snaps, price_of, sector_of, industry_of,
-                                                     years=(2020, 2021, 2022, 2023, 2024))}
+            if not k.startswith("_"):
+                setattr(pk, k, v)
+        pk.scaling_up = (lambda r: False) if over.get("_noscale") else SCALING
+        bt = {b["start"][:4]: b for b in pk.backtest(snaps, price_of, sector_of, industry_of, years=YEARS)}
         cells, x2 = [], 0
-        for y in ("2020", "2021", "2022", "2023", "2024"):
+        for y in map(str, YEARS):
             b = bt.get(y)
             if b:
                 x2 += b["x2"]
                 cells.append(f"{b['n']:>2}p {b['avg']:+6.1f}% vs {b['bench']:+6.1f} {b['x2']}x2")
             else:
                 cells.append(f"{'—':>22}")
-        print(f"{name:30} " + "  ".join(f"{c:>22}" for c in cells) + f"   {x2:>3}")
+        print(f"{name:36} " + "  ".join(f"{c:>22}" for c in cells) + f"   {x2:>3}")
 
 
 if __name__ == "__main__":
