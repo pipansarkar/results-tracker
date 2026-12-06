@@ -35,7 +35,7 @@ FLOORS = {"growth": 35.0, "mgmt": 18.0}
 N_PICKS = 20
 ML_SHARE = 0.5  # once the ML model passes its test, half of the score
 # Bump when the picking rules change: the current month's list is then remade.
-RULES = "2026-12-06 v25 growth 40%, new-age without EBITDA, fill to 20 with a 3rd per sector"
+RULES = "2026-12-06 v26 sales 20%, no seasonal businesses, industry threat check"
 LESSON_DAYS = 180
 PART_LABELS = {"growth": "growth", "compound": "compounding", "smart": "smart-money buying",
                "undiscovered": "under-discovered", "price": "price strength", "mgmt": "management",
@@ -145,6 +145,18 @@ CYCLICAL_WORDS = (
 )
 
 
+SEASONAL_WORDS = ("ice cream", "frozen dessert", "air cooler", "coolers", "air condition", "seeds", "educational publishing",
+                  "school book", "textbook", "fireworks", "umbrella", "raincoat", "woollen", "winter wear")
+
+
+def is_seasonal(r: Dict) -> bool:
+    """Sales bunched in one season (ice cream, coolers, seeds, school books...):
+    a good quarter says little, and one bad summer can sink a year."""
+    import re
+    ind = (r.get("ind") or "").lower()
+    return bool(r.get("sea")) or any(re.search(r"\b" + re.escape(w), ind) for w in SEASONAL_WORDS)
+
+
 def is_cyclical(sector: str, industry: str) -> bool:
     """Commodity- or cycle-driven business (prices it doesn't control): their
     profits swing with the cycle, so a strong year says little about the next.
@@ -160,8 +172,8 @@ def is_cyclical(sector: str, industry: str) -> bool:
 
 # A multibagger has to be growing strongly *now*; nothing else (cheapness,
 # price trend, the ML model) may stand in for that.
-MIN_SALES_TTM, MIN_PROFIT_TTM = 15.0, 15.0     # % growth over the last 12 months (no slow growers)
-MIN_SALES_QTR, MIN_PROFIT_QTR = 10.0, 5.0      # latest quarter vs a year ago
+MIN_SALES_TTM, MIN_PROFIT_TTM = 20.0, 15.0     # % growth over the last 12 months (no slow growers)
+MIN_SALES_QTR, MIN_PROFIT_QTR = 15.0, 5.0      # latest quarter vs a year ago
 MAX_MARGIN_DROP = 3.0                          # EBITDA margin points over a year
 HOLDING_WORDS = ("investment company", "investment holding", "holding company", "holdco")
 
@@ -314,6 +326,7 @@ def proven_record(r: Dict, history: bool = False) -> bool:
 
 
 NEW_LISTING_PENALTY = 5
+THREAT_PENALTY = 6
 
 
 def is_new(r: Dict) -> bool:
@@ -352,11 +365,12 @@ def eligible(r: Dict, history: bool = False) -> bool:
             and growing_now(r) and durable_growth(r, history) and quality_ok(r, history) and (history or forward_ok(r))
             and not cyclical_by_numbers(r) and proven_record(r, history)
             and not is_holding(g("ind") or "") and not management_negative(r)
-            and not g("cyc") and not g("cyl") and not is_cyclical(g("sec") or "", g("ind") or "") and g("secl") != "Headwind"
+            and not g("cyc") and not g("cyl") and not is_cyclical(g("sec") or "", g("ind") or "")
+            and not is_seasonal(r) and (g("thr") or 0) < 2 and g("secl") != "Headwind"
             and g("mc") is not None and g("mc") <= 20000 and (g("liq") is None or g("liq") >= 1.0))
 
 
-CHECKS = ("growth", "lasting", "quality", "mgmt", "cyclical", "record", "safety", "size")
+CHECKS = ("growth", "lasting", "quality", "mgmt", "cyclical", "threat", "record", "safety", "size")
 
 
 def checklist(r: Dict) -> Dict[str, bool]:
@@ -367,7 +381,9 @@ def checklist(r: Dict) -> Dict[str, bool]:
         "lasting": durable_growth(r),
         "quality": quality_ok(r),
         "mgmt": forward_ok(r) and not management_negative(r),
-        "cyclical": not (g("cyc") or g("cyl") or cyclical_by_numbers(r) or is_cyclical(g("sec") or "", g("ind") or "")),
+        "cyclical": not (g("cyc") or g("cyl") or cyclical_by_numbers(r) or is_cyclical(g("sec") or "", g("ind") or "")
+                         or is_seasonal(r)),
+        "threat": (g("thr") or 0) < 2,
         "record": proven_record(r),
         "safety": (g("evf") or 0) == 0 and red_flags(r) <= 1 and not is_holding(g("ind") or "")
                   and g("secl") != "Headwind",
@@ -408,6 +424,8 @@ def score(r: Dict, weights: Optional[Dict[str, float]] = None, history: bool = F
     out = {"mb": mb, "mbx": [p[k] for k in PARTS]}
     if not history and new_listing(r):
         out.update(mb=max(0, mb - NEW_LISTING_PENALTY), nl=1)  # shorter record: rank a little lower
+    if not history and (r.get("thr") or 0) == 1:
+        out["mb"] = max(0, out["mb"] - THREAT_PENALTY)        # industry competition rising
     return out
 
 
@@ -415,6 +433,9 @@ def thesis_breaks(r: Dict) -> List[str]:
     """Signs the story is weakening, for stocks you hold or watch."""
     g = r.get
     out = []
+    if (g("thr") or 0) >= 1:
+        lead = "Industry threat" if g("thr") == 2 else "Competition rising"
+        out.append(f"{lead}: {g('thrw')}" if g("thrw") else lead)
     if g("gd") == -1:
         out.append("Management cut its guidance")
     if g("tn") == -1:

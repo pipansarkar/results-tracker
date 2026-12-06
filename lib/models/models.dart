@@ -334,8 +334,8 @@ class Company {
 /// Picker checks, in order, with a plain label for pass / fail.
 const pickerChecks = <String, (String, String)>{
   'growth': (
-    'Growing fast now (15%+ a year)',
-    'Growth below 15% a year or slowing',
+    'Growing fast now (sales 20%+ a year)',
+    'Sales growth below 20% a year or slowing',
   ),
   'lasting': (
     'Growth repeats, not one-offs',
@@ -349,7 +349,14 @@ const pickerChecks = <String, (String, String)>{
     'Management not negative',
     'Management cautious, cut guidance or sounds weak',
   ),
-  'cyclical': ('Not cyclical', 'Profits rise and fall with a cycle'),
+  'cyclical': (
+    'Not cyclical or seasonal',
+    'Cyclical, seasonal or a chemicals business',
+  ),
+  'threat': (
+    'No big threat to its industry',
+    'Industry under threat (big new entrant or price war)',
+  ),
   'record': ('Proven track record', 'Too short or uneven a track record'),
   'safety': (
     'No serious red flags',
@@ -1754,7 +1761,7 @@ final List<MetricDef> _growthDefs = [
         '0-100 shortlist score led by what management says about the future '
         '(guidance, confidence, track record, order book) plus growth, '
         'compounding, smart money and sector. Only for good businesses (return on '
-        'capital 10%+, healthy margins) growing fast (sales and profit 15%+ a year, '
+        'capital 10%+, healthy margins) growing fast (sales 20%+ and profit 15%+ a year, '
         'and in at least 2 of the last 4 quarters) without one-off gains. Silence from '
         'management ranks lower; a negative view excludes. Recent IPOs are judged on '
         'their quarters since listing. Not advice.',

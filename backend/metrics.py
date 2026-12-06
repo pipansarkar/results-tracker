@@ -102,6 +102,7 @@ def compute(quarters: List[Dict], price: Optional[float],
         streak += 1
     m["qrec"] = streak
     m["qyy"] = sum(1 for s in stats if s.get("rg") is not None)  # quarters with a year-ago figure
+    m.update(seasonality(quarters))
     # Is the profit real and repeatable? Share of pre-tax profit from other
     # income and one-off gains; latest quarter's share of the year's profit;
     # last year's net margin (a tiny base makes any % growth look huge).
@@ -255,3 +256,24 @@ def latest_prices(nse, today: date, lookback: int = 7):
         if prices:
             return d.isoformat(), prices
     return None, {}
+
+
+def seasonality(quarters: List[Dict], min_share: float = 33.0) -> Dict:
+    """Seasonal business: the same quarter of the year is the biggest in both of
+    the last two years and brings 33%+ of that year's sales (an even year is
+    25% each). The latest quarter being biggest is just growth, so it doesn't count.
+    Returns {"seas": biggest share % this year, "sea": 1 if seasonal}."""
+    w0, w1 = quarters[:4], quarters[4:8]
+    if len(w1) < 4 or any(not (q.get("revenue") or 0) > 0 for q in w0 + w1):
+        return {}
+    out: Dict = {}
+    peaks = []
+    for w in (w0, w1):
+        tot = sum(q["revenue"] for q in w)
+        top = max(w, key=lambda q: q["revenue"])
+        peaks.append((top["period"][:2], top["revenue"] / tot * 100, top is w[0]))
+    out["seas"] = round(peaks[0][1], 1)
+    (lab0, sh0, latest0), (lab1, sh1, _) = peaks
+    if lab0 == lab1 and sh0 >= min_share and sh1 >= min_share and not latest0:
+        out["sea"] = 1
+    return out

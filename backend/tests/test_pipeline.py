@@ -1579,3 +1579,54 @@ def test_list_fills_to_20_with_a_third_per_sector_only_when_needed():
     assert len(out) == 20 and max(secs.count(s) for s in "ABCDEFG") == 3 and min(secs.count(s) for s in "ABCDEFG") >= 2
     many = [{"s": f"S{k}", "mb": 50 + k, "sec": f"Sec{k}", "ind": f"I{k}"} for k in range(25)]
     assert len(pk.choose(many)) == 20                                   # enough sectors: 2-per-sector holds
+
+
+THREAT_RSS = """<rss><channel>
+<item><title>UltraTech enters cables and wires business with Rs 1,800 crore plant - ET</title>
+<link>https://e/1</link><pubDate>Mon, 30 Nov 2026 08:00:00 GMT</pubDate><source>ET</source></item>
+<item><title>Cables and wires stocks rally on strong demand - BS</title>
+<link>https://e/2</link><pubDate>Mon, 30 Nov 2026 08:00:00 GMT</pubDate><source>BS</source></item>
+</channel></rss>"""
+
+
+def test_seasonal_businesses_and_industry_threats(tmp_path, monkeypatch):
+    from datetime import date
+    import metrics
+    import picks as pk
+    import run
+    import threats as th
+    from store import LocalStore
+    # Vadilal: the April-June quarter is the biggest in both years.
+    revs = [463, 680, 416, 238, 341, 506, 274, 204]
+    labels = ["Q2", "Q1", "Q4", "Q3", "Q2", "Q1", "Q4", "Q3"]
+    qs = [{"period": f"{l}FY{27 - i // 4}", "revenue": v} for i, (l, v) in enumerate(zip(labels, revs))]
+    assert metrics.seasonality(qs)["sea"] == 1
+    grower = [{"period": f"{l}FY{27 - i // 4}", "revenue": 100 * 1.08 ** (8 - i)} for i, l in enumerate(labels)]
+    assert "sea" not in metrics.seasonality(grower)          # biggest is just the latest: growth
+    good = {**QUAL, "s": "G", "gs": 80, "mc": 2000, "rgt": 30, "pgt": 30, "rg": 20, "pg": 15}
+    assert pk.score({**good, "sea": 1}) == {}
+    assert pk.score({**good, "ind": "Ice cream and dairy"}) == {}
+    assert pk.score({**good, "rgt": 19}) == {}                  # CARE: 19% sales growth is below the 20% bar
+    # Threats: high excludes, rising ranks lower, and it shows as a reason.
+    assert pk.score({**good, "thr": 2}) == {}
+    assert pk.score({**good, "thr": 1, "thrw": "x"})["mb"] == pk.score(good)["mb"] - pk.THREAT_PENALTY
+    assert pk.thesis_breaks({**good, "thr": 2, "thrw": "UltraTech entering"})[0] == "Industry threat: UltraTech entering"
+    heads = th.parse(THREAT_RSS, date(2026, 12, 6))
+    assert [h["t"][:9] for h in heads] == ["UltraTech"]          # only competition news
+    # Pipeline step: judge industries, store meta/threats.
+    st = LocalStore(tmp_path)
+    st.set("companies/FINCABLES", {"profile": {"industry": "Cables and Wires"},
+                                   "callNumbers": {"concerns": ["New entrant may cause pricing pressure"]}})
+    p = run.Pipeline(st, None, None, {"FINCABLES": {"name": "Finolex Cables"}}, 1)
+    p.today = date(2026, 12, 6)
+    p.state["threatQueue"] = ["Cables and Wires"]
+    seen = {}
+    monkeypatch.setattr(th, "fetch", lambda ind, d, s=None: th.parse(THREAT_RSS, d))
+    def fake_judge(items):
+        seen["items"] = items
+        return {"Cables and Wires": {"level": 2, "why": "UltraTech entering", "entrants": ["UltraTech"]}}
+    monkeypatch.setattr(th, "judge", fake_judge)
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    p.process_industry_threats()
+    assert st.get("meta/threats")["items"]["Cables and Wires"]["level"] == 2
+    assert seen["items"][0]["concerns"] == ["FINCABLES: New entrant may cause pricing pressure"]

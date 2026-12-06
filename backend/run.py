@@ -1774,6 +1774,13 @@ class Pipeline:
                                                "history": [[d, mood_hist[d]] for d in sorted(mood_hist)]})
             weights = pk.regime_weights(pk.with_floors(self.state.get("mbWeights") or pk.WEIGHTS),
                                         (mood or {}).get("regime"))
+            # Industry threat check (new entrants, price wars): weekly, meta/threats.
+            threat_items = (self.store.get("meta/threats") or {}).get("items") or {}
+            for r in rows:
+                tv = threat_items.get(r.get("ind") or "")
+                if tv and tv.get("level"):
+                    r["thr"] = tv["level"]
+                    r["thrw"] = tv.get("why") or ""
             for r in rows:
                 sec = by_sec.get(sector_of.get(r["s"]) or "")
                 if sec:
@@ -1816,6 +1823,7 @@ class Pipeline:
                     and not r.get("cyc") and (r.get("mc") or 1e9) <= 20000]
             near.sort(key=lambda r: (r.get("mb") is None, -(r.get("gs") or 0)))
             self.state["newsQueue"] = [r["s"] for r in near[:150]]
+            self.state["threatQueue"] = list(dict.fromkeys(r["ind"] for r in near[:150] if r.get("ind")))
             # 7. AI bull/bear write-ups: top candidates, refreshed monthly.
             import thesis as th
             cut = (self.today - timedelta(days=30)).isoformat()
@@ -1884,6 +1892,60 @@ class Pipeline:
             if sym not in q:
                 q.append(sym)  # rewrite "future potential" from the new call
         return info
+
+    def process_industry_threats(self, minutes: float = 3) -> None:
+        """Weekly: competitive threat per industry (new entrants, price wars),
+        for industries of stocks near the picker list (queued by the screener)."""
+        import time as _t
+
+        import requests
+        import threats as th
+        from summarize import QuotaExceeded
+
+        queue = self.state.get("threatQueue") or []
+        if not queue:
+            return
+        store = self.store.get("meta/threats") or {"items": {}}
+        items = store.get("items", {})
+        cutoff = (self.today - timedelta(days=th.REFRESH_DAYS)).isoformat()
+        todo = [i for i in queue if (items.get(i) or {}).get("date", "") < cutoff]
+        if not todo:
+            return
+        companies = None
+        deadline, n = _t.time() + minutes * 60, 0
+        session = requests.Session()
+        while todo and _t.time() < deadline:
+            batch, todo = todo[:th.BATCH], todo[th.BATCH:]
+            if companies is None:  # concall concerns across each industry (one pass)
+                companies = {s: d for s, d in self.store.list("companies")}
+                self._industry_of = {s: ((d.get("profile") or {}).get("industry") or "") for s, d in companies.items()}
+            asks = []
+            for ind in batch:
+                try:
+                    heads = th.fetch(ind, self.today, session)
+                except Exception as e:
+                    log.info("threat news %s: %s", ind, str(e)[:80])
+                    heads = []
+                _t.sleep(1.5)
+                asks.append({"industry": ind, "headlines": heads,
+                             "concerns": th.concerns_for(ind, companies, self._industry_of)})
+            try:
+                judged = th.judge(asks)
+            except QuotaExceeded as e:
+                log.warning("industry threats paused (quota): %s", str(e)[:100])
+                break
+            except Exception as e:
+                log.warning("industry threats batch failed: %s", e)
+                continue
+            for a in asks:
+                j = judged.get(a["industry"])
+                if j is not None:
+                    items[a["industry"]] = {**j, "date": self.today.isoformat(),
+                                            "news": [h["t"] for h in a["headlines"][:3]]}
+                    n += 1
+        self.store.set("meta/threats", {"date": self.today.isoformat(), "items": items})
+        high = [k for k, v in items.items() if v.get("level") == 2]
+        log.info("industry threats: %d judged; high: %s", n, ", ".join(high) or "none")
 
     def process_news_views(self, minutes: float = 3) -> None:
         """Weekly: recent news headlines quoting management, for stocks near the
@@ -2789,6 +2851,12 @@ def main() -> None:
                 pipe.process_news_views(min(float(os.environ.get("NEWS_MINUTES", "3")), left() - 18))
             except Exception as e:
                 log.warning("news views failed: %s", e)
+            pipe.save_state()
+        if not symbols and pipe.budget_ok("industry threats", read_limit=READ_SOFT - 4000):
+            try:
+                pipe.process_industry_threats(min(float(os.environ.get("THREAT_MINUTES", "3")), left() - 18))
+            except Exception as e:
+                log.warning("industry threats failed: %s", e)
             pipe.save_state()
         if not symbols and pipe.budget_ok("guidance repair", read_limit=READ_SOFT - 6000):
             try:  # one-time: multiples like "1.5x industry growth" were stored as %
