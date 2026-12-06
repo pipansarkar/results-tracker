@@ -1775,18 +1775,19 @@ class Pipeline:
             weights = pk.regime_weights(pk.with_floors(self.state.get("mbWeights") or pk.WEIGHTS),
                                         (mood or {}).get("regime"))
             # Industry threat check (new entrants, price wars): weekly, meta/threats.
+            import threats as thr_mod
             threat_items = (self.store.get("meta/threats") or {}).get("items") or {}
-            for r in rows:
-                tv = threat_items.get(r.get("ind") or "")
-                if tv and tv.get("level"):
-                    r["thr"] = tv["level"]
-                    r["thrw"] = tv.get("why") or ""
             for r in rows:
                 sec = by_sec.get(sector_of.get(r["s"]) or "")
                 if sec:
                     r["secs"], r["secl"] = sec["score"], sec["label"]
                 industry = ((companies.get(r["s"]) or {}).get("profile") or {}).get("industry") or ""
                 r["sec"], r["ind"] = sector_of.get(r["s"]) or "", industry
+                tv = threat_items.get(industry)  # after the industry is known
+                level = thr_mod.effective_level(industry, tv)
+                if level:
+                    r["thr"] = level
+                    r["thrw"] = (tv or {}).get("why") or ""
                 if pk.is_cyclical(sector_of.get(r["s"]) or "", industry):
                     r["cyl"] = 1  # cyclical business: kept out of picks
                 r.update(pk.score(r, weights))

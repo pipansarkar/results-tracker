@@ -139,6 +139,19 @@ def judge(items: List[Dict], api_key: Optional[str] = None) -> Dict[str, Dict]:
     return out
 
 
+# Broad labels cover many different businesses: one big entrant in one corner
+# (e.g. a bank JV in consumer credit) doesn't threaten all of them, so these
+# are at most "rising".
+BROAD = {"financial services", "logistics", "retail", "it services", "capital goods", "consumer services",
+         "healthcare", "industrials", "services", "manufacturing", "consumer durables", "fmcg",
+         "fast moving consumer goods", "diversified", "trading", "media", "textiles", "chemicals"}
+
+
+def effective_level(industry: str, item: Optional[Dict]) -> int:
+    level = int((item or {}).get("level") or 0)
+    return min(level, 1) if (industry or "").strip().lower() in BROAD else level
+
+
 def concerns_for(industry: str, companies: Dict[str, Dict], industry_of: Dict[str, str]) -> List[str]:
     """Competition-related concerns from the latest concall outlook of every
     company in the industry."""

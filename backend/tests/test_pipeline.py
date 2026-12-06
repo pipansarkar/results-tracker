@@ -1634,3 +1634,10 @@ def test_seasonal_businesses_and_industry_threats(tmp_path, monkeypatch):
     p.process_industry_threats()
     assert st.get("meta/threats")["items"]["Cables and Wires"]["level"] == 2
     assert seen["items"][0]["concerns"] == ["FINCABLES: New entrant may cause pricing pressure"]
+
+
+def test_threat_level_capped_for_broad_industries():
+    import threats as th
+    assert th.effective_level("Financial Services", {"level": 2}) == 1
+    assert th.effective_level("Cables and Wires", {"level": 2}) == 2
+    assert th.effective_level("Logistics", None) == 0

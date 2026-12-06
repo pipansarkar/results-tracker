@@ -35,7 +35,7 @@ FLOORS = {"growth": 35.0, "mgmt": 18.0}
 N_PICKS = 20
 ML_SHARE = 0.5  # once the ML model passes its test, half of the score
 # Bump when the picking rules change: the current month's list is then remade.
-RULES = "2026-12-06 v27 sales 20%+, profit 10%+, seasonal out, threat check"
+RULES = "2026-12-06 v28 threat check applied, broad industries capped"
 LESSON_DAYS = 180
 PART_LABELS = {"growth": "growth", "compound": "compounding", "smart": "smart-money buying",
                "undiscovered": "under-discovered", "price": "price strength", "mgmt": "management",
