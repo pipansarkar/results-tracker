@@ -1470,7 +1470,8 @@ def test_recent_listings_qualify_on_every_quarter_since_listing():
     assert pk.score({**ipo, "roce": 13})["mb"] > 0                             # normal 12% bar
     assert pk.score({**ipo, "lc": None})["mb"] > 0                             # silence: ranked lower
     assert pk.score({**ipo, "rgt": None, "pgt": None, "pg": 25})["mb"] > 0      # no 12-month figures yet: latest quarter
-    assert pk.score({**ipo, "rgt": None, "pgt": None, "pg": 12}) == {}          # ...must still grow 15%+
+    assert pk.score({**ipo, "rgt": None, "pgt": None, "pg": 6}) == {}           # ...profit must still grow 10%+
+    assert pk.score({**ipo, "rgt": None, "pgt": None, "pg": 25, "rg": 17}) == {}  # ...and sales 20%+
 
 
 def test_new_listings_join_the_main_list_outside_the_sector_limit():

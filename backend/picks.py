@@ -35,7 +35,7 @@ FLOORS = {"growth": 35.0, "mgmt": 18.0}
 N_PICKS = 20
 ML_SHARE = 0.5  # once the ML model passes its test, half of the score
 # Bump when the picking rules change: the current month's list is then remade.
-RULES = "2026-12-06 v26 sales 20%, no seasonal businesses, industry threat check"
+RULES = "2026-12-06 v27 sales 20%+, profit 10%+, seasonal out, threat check"
 LESSON_DAYS = 180
 PART_LABELS = {"growth": "growth", "compound": "compounding", "smart": "smart-money buying",
                "undiscovered": "under-discovered", "price": "price strength", "mgmt": "management",
@@ -172,8 +172,8 @@ def is_cyclical(sector: str, industry: str) -> bool:
 
 # A multibagger has to be growing strongly *now*; nothing else (cheapness,
 # price trend, the ML model) may stand in for that.
-MIN_SALES_TTM, MIN_PROFIT_TTM = 20.0, 15.0     # % growth over the last 12 months (no slow growers)
-MIN_SALES_QTR, MIN_PROFIT_QTR = 15.0, 5.0      # latest quarter vs a year ago
+MIN_SALES_TTM, MIN_PROFIT_TTM = 20.0, 10.0     # % growth over the last 12 months: sales must be fast,
+MIN_SALES_QTR, MIN_PROFIT_QTR = 15.0, 0.0      # profit may lag a little (investing, margin dips)
 MAX_MARGIN_DROP = 3.0                          # EBITDA margin points over a year
 HOLDING_WORDS = ("investment company", "investment holding", "holding company", "holdco")
 

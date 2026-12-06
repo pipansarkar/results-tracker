@@ -2834,18 +2834,8 @@ def main() -> None:
             pipe.process_transcripts()
             pipe.flush_calendar()
             pipe.save_state()  # checkpoint: never lose finished summaries
-        if not args.skip_transcripts and not symbols and pipe.budget_ok("Q&A", write_limit=WRITE_SOFT + 4000):
-            try:
-                pipe.process_qa(min(float(os.environ.get("QA_MINUTES", "8")), left() - 20))
-            except Exception as e:
-                log.warning("Q&A failed: %s", e)
-            pipe.save_state()
-        if not symbols and pipe.budget_ok("concall numbers"):
-            try:
-                pipe.process_call_numbers(min(float(os.environ.get("NUMBERS_MINUTES", "2")), left() - 18))
-            except Exception as e:
-                log.warning("concall numbers failed: %s", e)
-            pipe.save_state()
+        # Small weekly AI jobs before the backlog work, which uses up the free
+        # Gemini allowance most mornings.
         if not symbols and pipe.budget_ok("news views"):
             try:
                 pipe.process_news_views(min(float(os.environ.get("NEWS_MINUTES", "3")), left() - 18))
@@ -2857,6 +2847,18 @@ def main() -> None:
                 pipe.process_industry_threats(min(float(os.environ.get("THREAT_MINUTES", "3")), left() - 18))
             except Exception as e:
                 log.warning("industry threats failed: %s", e)
+            pipe.save_state()
+        if not args.skip_transcripts and not symbols and pipe.budget_ok("Q&A", write_limit=WRITE_SOFT + 4000):
+            try:
+                pipe.process_qa(min(float(os.environ.get("QA_MINUTES", "8")), left() - 20))
+            except Exception as e:
+                log.warning("Q&A failed: %s", e)
+            pipe.save_state()
+        if not symbols and pipe.budget_ok("concall numbers"):
+            try:
+                pipe.process_call_numbers(min(float(os.environ.get("NUMBERS_MINUTES", "2")), left() - 18))
+            except Exception as e:
+                log.warning("concall numbers failed: %s", e)
             pipe.save_state()
         if not symbols and pipe.budget_ok("guidance repair", read_limit=READ_SOFT - 6000):
             try:  # one-time: multiples like "1.5x industry growth" were stored as %
