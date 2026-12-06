@@ -35,7 +35,7 @@ FLOORS = {"growth": 18.0, "mgmt": 18.0}
 N_PICKS = 20
 ML_SHARE = 0.5  # once the ML model passes its test, half of the score
 # Bump when the picking rules change: the current month's list is then remade.
-RULES = "2026-12-05 v21 3 per sector, keep silent and new listings, fairer quality and flags"
+RULES = "2026-12-06 v22 bars chosen by backtest (19 doubles vs 7)"
 LESSON_DAYS = 180
 PART_LABELS = {"growth": "growth", "compound": "compounding", "smart": "smart-money buying",
                "undiscovered": "under-discovered", "price": "price strength", "mgmt": "management",
@@ -156,8 +156,8 @@ def is_cyclical(sector: str, industry: str) -> bool:
 
 # A multibagger has to be growing strongly *now*; nothing else (cheapness,
 # price trend, the ML model) may stand in for that.
-MIN_SALES_TTM, MIN_PROFIT_TTM = 20.0, 20.0     # % growth over the last 12 months (no slow growers)
-MIN_SALES_QTR, MIN_PROFIT_QTR = 15.0, 10.0     # latest quarter vs a year ago
+MIN_SALES_TTM, MIN_PROFIT_TTM = 15.0, 15.0     # % growth over the last 12 months (no slow growers)
+MIN_SALES_QTR, MIN_PROFIT_QTR = 10.0, 5.0      # latest quarter vs a year ago
 MAX_MARGIN_DROP = 3.0                          # EBITDA margin points over a year
 HOLDING_WORDS = ("investment company", "investment holding", "holding company", "holdco")
 
@@ -174,9 +174,9 @@ def growing_now(r: Dict) -> bool:
 
 
 # Growth must repeat, and come from the business, not one-offs.
-MIN_GOOD_QTRS = 3          # of the last 4: sales +15% and profit +10% YoY
-MAX_ONE_OFF_PCT = 30.0     # other income + one-off gains, % of pre-tax profit
-MAX_SPIKE_PCT = 45.0       # latest quarter's share of the year's profit
+MIN_GOOD_QTRS = 2          # of the last 4: sales +10% and profit +5% YoY
+MAX_ONE_OFF_PCT = 40.0     # other income + one-off gains, % of pre-tax profit
+MAX_SPIKE_PCT = 55.0       # latest quarter's share of the year's profit
 MIN_BASE_MARGIN = 2.0      # last year's net margin (lower: % growth is a base effect)
 
 
@@ -204,9 +204,11 @@ def durable_growth(r: Dict, history: bool = False) -> bool:
 
 
 # Quality bars (also varied by tools/ablation.py to test them on history).
-MIN_ROCE, MIN_ROCE_FLEX = 12.0, 10.0   # flex: new capital earns well / fresh money not yet invested
-MIN_ROE_LENDER, MIN_NPM_LENDER = 14.0, 8.0
-MIN_EBM, MIN_NPM = 8.0, 4.0
+# Chosen by tools/ablation.py (Dec 2026): these "a little lower" bars found 19
+# stocks that doubled in the 2021-24 backtests vs 7 for the stricter ones.
+MIN_ROCE, MIN_ROCE_FLEX = 10.0, 8.0    # flex: new capital earns well / fresh money not yet invested
+MIN_ROE_LENDER, MIN_NPM_LENDER = 12.0, 6.0
+MIN_EBM, MIN_NPM = 6.0, 3.0
 
 
 def quality_ok(r: Dict, history: bool = False) -> bool:

@@ -334,8 +334,8 @@ class Company {
 /// Picker checks, in order, with a plain label for pass / fail.
 const pickerChecks = <String, (String, String)>{
   'growth': (
-    'Growing fast now (20%+ a year)',
-    'Growth below 20% a year or slowing',
+    'Growing fast now (15%+ a year)',
+    'Growth below 15% a year or slowing',
   ),
   'lasting': (
     'Growth repeats, not one-offs',
@@ -1754,8 +1754,8 @@ final List<MetricDef> _growthDefs = [
         '0-100 shortlist score led by what management says about the future '
         '(guidance, confidence, track record, order book) plus growth, '
         'compounding, smart money and sector. Only for good businesses (return on '
-        'capital 12%+, healthy margins) growing fast (sales and profit 20%+ a year, '
-        'and in at least 3 of the last 4 quarters) without one-off gains. Silence from '
+        'capital 10%+, healthy margins) growing fast (sales and profit 15%+ a year, '
+        'and in at least 2 of the last 4 quarters) without one-off gains. Silence from '
         'management ranks lower; a negative view excludes. Recent IPOs are judged on '
         'their quarters since listing. Not advice.',
   ),

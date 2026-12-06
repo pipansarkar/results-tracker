@@ -1326,14 +1326,14 @@ def test_picker_wants_good_businesses_with_durable_growth_and_a_clear_outlook():
     assert 0 < silent["mb"] < pk.score(good)["mb"] and silent["mbx"][5] == pk.NO_MGMT_SCORE
     assert pk.score({**good, "lc": 400})["mbx"][5] == pk.NO_MGMT_SCORE  # an old view counts as none
     # Fresh money raised, not yet invested (Yatharth): ROCE 10%+ is enough with strong margins.
-    assert pk.score({**good, "roce": 11, "dil3": 25, "ebm": 23})["mb"] > 0
-    assert pk.score({**good, "roce": 11, "dil3": 2, "ebm": 23}) == {}
+    assert pk.score({**good, "roce": 9, "dil3": 25, "ebm": 23})["mb"] > 0   # flex bar 8%
+    assert pk.score({**good, "roce": 9, "dil3": 2, "ebm": 23}) == {}       # normal bar 10%
     # Lenders: "poor cash conversion" is not a warning (loan growth uses cash).
     lender = {**good, "sec": "Financial Services", "roce": None, "roe": 18, "npm": 15}
     assert pk.score({**lender, "rf": 2, "rfl": "cash,dilution"})["mb"] > 0
     assert pk.score({**good, "rf": 2, "rfl": "cash,dilution"}) == {}
     # No slow growers.
-    assert pk.score({**good, "rgt": 17}) == {} and pk.score({**good, "rg": 12}) == {}
+    assert pk.score({**good, "rgt": 12}) == {} and pk.score({**good, "rg": 8}) == {}
     assert pk.score({**good, "gd": -1}) == {}                           # guidance cut
     # Lenders: return on equity and net margin.
     assert pk.score({**good, "sec": "Financial Services", "roce": None, "roe": 18, "npm": 15})["mb"] > 0
@@ -1470,7 +1470,7 @@ def test_recent_listings_qualify_on_every_quarter_since_listing():
     assert pk.score({**ipo, "roce": 13})["mb"] > 0                             # normal 12% bar
     assert pk.score({**ipo, "lc": None})["mb"] > 0                             # silence: ranked lower
     assert pk.score({**ipo, "rgt": None, "pgt": None, "pg": 25})["mb"] > 0      # no 12-month figures yet: latest quarter
-    assert pk.score({**ipo, "rgt": None, "pgt": None, "pg": 15}) == {}          # ...must still grow 20%+
+    assert pk.score({**ipo, "rgt": None, "pgt": None, "pg": 12}) == {}          # ...must still grow 15%+
 
 
 def test_new_listings_join_the_main_list_outside_the_sector_limit():
