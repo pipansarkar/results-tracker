@@ -1611,8 +1611,11 @@ def test_seasonal_businesses_and_industry_threats(tmp_path, monkeypatch):
     assert pk.score({**good, "thr": 2}) == {}
     assert pk.score({**good, "thr": 1, "thrw": "x"})["mb"] == pk.score(good)["mb"] - pk.THREAT_PENALTY
     assert pk.thesis_breaks({**good, "thr": 2, "thrw": "UltraTech entering"})[0] == "Industry threat: UltraTech entering"
-    heads = th.parse(THREAT_RSS, date(2026, 12, 6))
+    heads = th.parse(THREAT_RSS, date(2026, 12, 6), "Cables and Wires")
     assert [h["t"][:9] for h in heads] == ["UltraTech"]          # only competition news
+    assert th.industry_words("Cables and Wires") == ["cable", "wire"]
+    noise = THREAT_RSS.replace("UltraTech enters cables and wires business", "Protest enters 14th day")
+    assert th.parse(noise, date(2026, 12, 6), "Cables and Wires") == []   # not about the industry
     # Pipeline step: judge industries, store meta/threats.
     st = LocalStore(tmp_path)
     st.set("companies/FINCABLES", {"profile": {"industry": "Cables and Wires"},

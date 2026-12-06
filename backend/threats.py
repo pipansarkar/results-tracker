@@ -36,8 +36,20 @@ def query(industry: str) -> str:
     return f'"{industry}" India (enters OR entry OR foray OR "price war" OR competition OR "new entrant") when:{DAYS}d'
 
 
-def parse(xml: str, today: date) -> List[Dict]:
-    """[{t, src, d}] headlines that talk about competition."""
+_GENERIC = {"and", "services", "service", "products", "product", "manufacturing", "manufacturer", "industry",
+            "industries", "other", "of", "the", "india", "indian", "&", "-", "solutions", "equipment", "company"}
+
+
+def industry_words(industry: str) -> List[str]:
+    """Stems that a headline must mention to be about this industry
+    ('Cables and Wires' -> ['cable', 'wire'])."""
+    words = [w for w in re.split(r"[^a-z]+", industry.lower()) if w and w not in _GENERIC and len(w) > 2]
+    return [w[:-1] if w.endswith("s") and len(w) > 4 else w for w in words][:4]
+
+
+def parse(xml: str, today: date, industry: str = "") -> List[Dict]:
+    """[{t, src, d}] headlines about this industry that talk about competition."""
+    stems = industry_words(industry) if industry else []
     try:
         root = ET.fromstring(xml)
     except ET.ParseError:
@@ -54,6 +66,8 @@ def parse(xml: str, today: date) -> List[Dict]:
             continue
         if (today - d).days > DAYS or not title or title.lower() in seen or not _THREAT.search(title):
             continue
+        if stems and not any(s in title.lower() for s in stems):
+            continue  # not about this industry
         seen.add(title.lower())
         out.append({"t": title[:180], "src": src[:50], "d": d.isoformat()})
     out.sort(key=lambda x: x["d"], reverse=True)
@@ -67,7 +81,7 @@ def fetch(industry: str, today: date, session=None) -> List[Dict]:
                                   headers={"User-Agent": "Mozilla/5.0 (compatible; results-tracker/1.0)"},
                                   timeout=20)
     r.raise_for_status()
-    return parse(r.text, today)
+    return parse(r.text, today, industry)
 
 
 PROMPT = """For each Indian industry below you get (a) concerns that listed
