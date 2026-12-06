@@ -35,7 +35,7 @@ FLOORS = {"growth": 30.0, "mgmt": 18.0}
 N_PICKS = 20
 ML_SHARE = 0.5  # once the ML model passes its test, half of the score
 # Bump when the picking rules change: the current month's list is then remade.
-RULES = "2026-12-06 v23 growth 32%, new-age path, chemicals stricter, 2 per sector"
+RULES = "2026-12-06 v24 no chemicals (paints kept), looser new-age path"
 LESSON_DAYS = 180
 PART_LABELS = {"growth": "growth", "compound": "compounding", "smart": "smart-money buying",
                "undiscovered": "under-discovered", "price": "price strength", "mgmt": "management",
@@ -147,9 +147,13 @@ CYCLICAL_WORDS = (
 
 def is_cyclical(sector: str, industry: str) -> bool:
     """Commodity- or cycle-driven business (prices it doesn't control): their
-    profits swing with the cycle, so a strong year says little about the next."""
+    profits swing with the cycle, so a strong year says little about the next.
+    The whole chemicals sector is treated as cyclical (2022-24 showed even
+    specialty chemicals swing), except paint and coatings brands."""
     import re
     ind = (industry or "").lower()
+    if (sector or "") == "Chemicals" and not re.search(r"\b(paint|coating)", ind):
+        return True
     # Words must start at a word boundary ("iron" must not match "environmental").
     return (sector or "") in CYCLICAL_SECTORS or any(re.search(r"\b" + re.escape(w), ind) for w in CYCLICAL_WORDS)
 
@@ -200,7 +204,7 @@ def durable_growth(r: Dict, history: bool = False) -> bool:
     return (sales_ok >= MIN_GOOD_QTRS and profit_ok >= MIN_GOOD_QTRS
             and (g("oip") is None or g("oip") <= MAX_ONE_OFF_PCT)
             and (g("spk") is None or g("spk") <= MAX_SPIKE_PCT)
-            and (g("npy") is None or g("npy") >= MIN_BASE_MARGIN))
+            and (g("npy") is None or g("npy") >= MIN_BASE_MARGIN or scaling_up(r)))
 
 
 # Quality bars (also varied by tools/ablation.py to test them on history).
@@ -213,11 +217,11 @@ MIN_EBM, MIN_NPM = 6.0, 3.0
 
 def scaling_up(r: Dict) -> bool:
     """New-age / early-stage growers: returns and margins are still low because
-    the business is scaling (or sits on IPO cash). Fine if sales grow 25%+,
-    EBITDA margin rose 2+ points in a year (operating leverage) and it's profitable."""
+    the business is scaling (or sits on IPO cash). Fine if sales grow 20%+,
+    EBITDA margin rose 1+ point in a year (operating leverage) and EBITDA is positive."""
     g = r.get
     sales = g("rgt") if g("rgt") is not None else g("rg")
-    return (sales or 0) >= 25 and (g("mt") or 0) >= 2 and (g("npm") or 0) > 0
+    return (sales or 0) >= 20 and (g("mt") or 0) >= 1 and (g("ebm") or 0) > 0
 
 
 def quality_ok(r: Dict, history: bool = False) -> bool:
@@ -339,7 +343,7 @@ def eligible(r: Dict, history: bool = False) -> bool:
             and growing_now(r) and durable_growth(r, history) and quality_ok(r, history) and (history or forward_ok(r))
             and not cyclical_by_numbers(r) and proven_record(r, history)
             and not is_holding(g("ind") or "") and not management_negative(r)
-            and not g("cyc") and not g("cyl") and g("secl") != "Headwind"
+            and not g("cyc") and not g("cyl") and not is_cyclical(g("sec") or "", g("ind") or "") and g("secl") != "Headwind"
             and g("mc") is not None and g("mc") <= 20000 and (g("liq") is None or g("liq") >= 1.0))
 
 
@@ -354,7 +358,7 @@ def checklist(r: Dict) -> Dict[str, bool]:
         "lasting": durable_growth(r),
         "quality": quality_ok(r),
         "mgmt": forward_ok(r) and not management_negative(r),
-        "cyclical": not (g("cyc") or g("cyl") or cyclical_by_numbers(r)),
+        "cyclical": not (g("cyc") or g("cyl") or cyclical_by_numbers(r) or is_cyclical(g("sec") or "", g("ind") or "")),
         "record": proven_record(r),
         "safety": (g("evf") or 0) == 0 and red_flags(r) <= 1 and not is_holding(g("ind") or "")
                   and g("secl") != "Headwind",

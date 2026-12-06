@@ -1008,8 +1008,9 @@ def test_cyclical_businesses_are_not_picked():
     assert pk.is_cyclical("Chemicals", "Chlor-Alkali")
     assert pk.is_cyclical("Fast Moving Consumer Goods", "Agricultural Products")
     assert pk.is_cyclical("Services", "Offshore Support Services")
-    assert not pk.is_cyclical("Chemicals", "Agro-Chemicals")
-    assert not pk.is_cyclical("Chemicals", "Specialty Chemicals")
+    assert pk.is_cyclical("Chemicals", "Agro-Chemicals")          # the chemicals sector is out
+    assert pk.is_cyclical("Chemicals", "Specialty Chemicals")
+    assert not pk.is_cyclical("Chemicals", "Paints and coatings")  # paint brands kept
     assert not pk.is_cyclical("Textiles", "Innerwear brand")
     assert not pk.is_cyclical("Healthcare", "Diagnostic Services")
     assert not pk.is_cyclical("Services", "Environmental Services")
@@ -1554,13 +1555,11 @@ def test_weight_tuning_keeps_growth_and_management_floors():
 def test_new_age_scaling_path_and_stricter_chemicals():
     import picks as pk
     good = {**QUAL, "s": "G", "gs": 80, "mc": 2000, "rgt": 30, "pgt": 30, "rg": 20, "pg": 15}
-    young = {**good, "roce": 5, "ebm": 4, "npm": 2}                     # still scaling
+    young = {**good, "roce": 5, "ebm": 4, "npm": 1, "npy": 0.5, "mt": 0}  # still scaling, thin base
     assert pk.score(young) == {}
-    assert pk.score({**young, "rgt": 40, "mt": 3})["mb"] > 0            # 25%+ sales, margins expanding
-    assert pk.score({**young, "rgt": 40, "mt": 3, "npm": -1}) == {}     # must be profitable
-    chem = {**good, "sec": "Chemicals"}
-    assert pk.score({**chem, "pdy": 0, "mddr": 10})["mb"] > 0           # steady specialty chemicals
-    assert pk.score({**chem, "pdy": 1, "mddr": 10}) == {}               # a profit fall: cyclical
-    assert pk.score({**chem, "pdy": 0, "mddr": 25}) == {}               # lost a fifth of its margin
+    assert pk.score({**young, "rgt": 22, "mt": 1.5})["mb"] > 0          # 20%+ sales, margins expanding
+    assert pk.score({**young, "rgt": 22, "mt": 1.5, "ebm": -2}) == {}   # EBITDA must be positive
+    assert pk.score({**good, "sec": "Chemicals", "ind": "Specialty Chemicals"}) == {}   # chemicals out
+    assert pk.score({**good, "sec": "Chemicals", "ind": "Paints and coatings"})["mb"] > 0  # paint brands kept
     assert pk.score({**good, "pdy": 1, "mddr": 25})["mb"] > 0           # other sectors: normal test
     assert pk.with_floors(pk.WEIGHTS)["growth"] >= 30
