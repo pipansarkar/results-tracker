@@ -1761,7 +1761,7 @@ final List<MetricDef> _growthDefs = [
         '0-100 shortlist score led by what management says about the future '
         '(guidance, confidence, track record, order book) plus growth, '
         'compounding, smart money and sector. Only for good businesses (return on '
-        'capital 10%+, healthy margins) growing fast (sales 20%+ and profit 15%+ a year, '
+        'capital 10%+, healthy margins) growing fast (sales 20%+ and profit 10%+ a year, '
         'and in at least 2 of the last 4 quarters) without one-off gains. Silence from '
         'management ranks lower; a negative view excludes. Recent IPOs are judged on '
         'their quarters since listing. Not advice.',
