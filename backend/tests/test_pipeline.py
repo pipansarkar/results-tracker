@@ -1063,14 +1063,15 @@ def test_news_is_not_reread_when_nothing_is_new(tmp_path):
         return orig(path)
     p = run.Pipeline(st, None, None, {"A": {"name": "A"}}, 1)
     st.get = get
-    item = {"date": "2026-12-01T10:00:00", "title": "Board meeting", "text": "x"}
+    day = p.today.isoformat()  # recent: older news drops out of the 5-day window
+    item = {"date": day + "T10:00:00", "title": "Board meeting", "text": "x"}
     p._news = {"A": [dict(item)]}
     p.flush_news()
     p._news = {"A": [dict(item)]}
     before = calls["n"]
     p.flush_news()
     assert calls["n"] == before
-    p._news = {"A": [dict(item), {"date": "2026-12-01T12:00:00", "title": "New order", "text": "y"}]}
+    p._news = {"A": [dict(item), {"date": day + "T12:00:00", "title": "New order", "text": "y"}]}
     p.flush_news()
     assert len(orig("news/A")["items"]) == 2
 
