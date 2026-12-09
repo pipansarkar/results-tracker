@@ -1780,9 +1780,10 @@ def test_picker_thinks_like_your_course():
     good = {**QUAL, "s": "G", "gs": 80, "mc": 2000, "rgt": 30, "pgt": 30, "rg": 30, "pg": 25, "lc": 30}
     base = pk.score(good)["mb"]
     assert pk.score({**good, "rgt": 22}) == {}                       # under 25% sales growth: not a growth story
-    assert pk.score({**good, "gr": 15}) == {}                        # management guides only 15%
-    assert pk.score({**good, "gr": 15, "gup": 1})["mb"] > 0          # ...unless it just raised guidance
-    assert pk.score({**good, "gr": 45, "gdel": -15}) == {}           # delivered far below its guidance
+    assert pk.score({**good, "gr": 12}) == {}                        # management guides only 12%
+    assert pk.score({**good, "gr": 12, "gup": 1})["mb"] > 0          # ...unless it just raised guidance
+    assert pk.score({**good, "gr": 15})["mb"] > 0                    # 15%+ guided is enough
+    assert pk.score({**good, "gr": 45, "gdel": -15})["mb"] > 0       # no delivery check
     assert pk.score({**good, "gr": 32, "gdel": -2})["mb"] > 0        # roughly delivered
     assert pk.score({**good, "yw": 1})["mb"] == min(100, base + pk.YOUR_WINNER_BONUS)
     assert pk.score({**good, "aw": 1})["mb"] == min(100, base + pk.APP_WINNER_BONUS)

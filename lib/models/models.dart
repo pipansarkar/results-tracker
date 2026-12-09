@@ -348,8 +348,8 @@ const pickerChecks = <String, (String, String)>{
     'Thin margins or low return on capital',
   ),
   'mgmt': (
-    'Management guides 20%+ growth and delivered it',
-    'Management cautious, guides slow growth or missed its guidance',
+    'Management positive, guides 15%+ growth',
+    'Management cautious, cut guidance or guides under 15%',
   ),
   'cyclical': (
     'Not cyclical or seasonal',

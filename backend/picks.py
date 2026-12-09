@@ -38,7 +38,7 @@ FLOORS = {"growth": 45.0, "mgmt": 20.0, "visibility": 15.0}
 N_PICKS = 20
 ML_SHARE = 0.5  # once the ML model passes its test, half of the score
 # Bump when the picking rules change: the current month's list is then remade.
-RULES = "2026-12-09 v31 like your course: 25%+ sales, guidance delivered, sector winners first"
+RULES = "2026-12-09 v32 25%+ sales, guided 15%+, no delivery check, sector winners first"
 LESSON_DAYS = 180
 PART_LABELS = {"growth": "growth", "compound": "compounding", "smart": "smart-money buying",
                "undiscovered": "under-discovered", "price": "price strength", "mgmt": "management",
@@ -288,20 +288,17 @@ def exceptional(r: Dict) -> bool:
 # while sales grow 25%+, follow what management guides, and check it
 # delivered. A guided pace below this isn't a growth story; delivering far
 # below guidance breaks it. The sector's winner ranks first.
-MIN_GUIDED_GROWTH = 20.0   # % a year, when management states one
-MAX_GUIDANCE_MISS = 8.0    # points of sales growth below guidance
+MIN_GUIDED_GROWTH = 15.0   # % a year, when management states one
 YOUR_WINNER_BONUS = 8      # your winner of the sector this quarter
 APP_WINNER_BONUS = 4       # the app's pick of the sector (latest results)
 
 
 def delivered_ok(r: Dict) -> bool:
-    """Guided growth fast enough, and latest sales growth not far below it."""
+    """Management's guided growth isn't slow (no delivery check: your choice)."""
     g = r.get
     if g("gr") is None:
         return True  # no growth guidance: judged on the numbers alone
-    if g("gr") < MIN_GUIDED_GROWTH and not (g("gup") or 0) > 0:
-        return False
-    return g("gdel") is None or g("gdel") >= -MAX_GUIDANCE_MISS
+    return g("gr") >= MIN_GUIDED_GROWTH or (g("gup") or 0) > 0
 
 
 def forward_ok(r: Dict) -> bool:

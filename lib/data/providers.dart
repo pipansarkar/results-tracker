@@ -169,6 +169,45 @@ final trackerNotesProvider =
       TrackerNotesNotifier.new,
     );
 
+/// Companies you track by hand (BSE / BSE SME): name -> fields, on the phone.
+class ManualRowsNotifier extends Notifier<Map<String, Map<String, String>>> {
+  static const _key = 'manualRows';
+
+  @override
+  Map<String, Map<String, String>> build() {
+    final raw = ref.read(prefsProvider).getString(_key);
+    if (raw == null) return const {};
+    try {
+      return {
+        for (final e in (jsonDecode(raw) as Map).entries)
+          '${e.key}': Map<String, String>.from(e.value as Map),
+      };
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  Future<void> set(String name, Map<String, String> fields) async {
+    final next = {...state};
+    final kept = {
+      for (final e in fields.entries)
+        if (e.value.isNotEmpty) e.key: e.value,
+    };
+    if (kept.isEmpty) {
+      next.remove(name);
+    } else {
+      next[name] = kept;
+    }
+    state = next;
+    await ref.read(prefsProvider).setString(_key, jsonEncode(next));
+  }
+}
+
+final manualRowsProvider =
+    NotifierProvider<ManualRowsNotifier, Map<String, Map<String, String>>>(
+      ManualRowsNotifier.new,
+    );
+
 final picksProvider = FutureProvider<PicksBoard>(
   (ref) => ref.watch(repositoryProvider).picks(),
 );

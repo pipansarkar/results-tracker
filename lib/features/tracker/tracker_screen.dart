@@ -600,15 +600,21 @@ class _ThemeBodyState extends ConsumerState<_ThemeBody> {
           ),
         ),
         _Table(theme: theme, rows: shown, notes: notes, mine: mine),
-        if (theme.others.isNotEmpty)
+        if (theme.others.isNotEmpty) ...[
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 2),
+            child: Text('BSE / BSE SME companies', style: text.titleSmall),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
             child: Text(
-              'Also in your list, not in the app yet (SME / BSE-only): '
-              '${theme.others.join(', ')}',
+              'BSE doesn\'t allow automatic downloads, so fill these in from '
+              'their results and concalls (tap a company). Saved on your phone.',
               style: text.bodySmall,
             ),
           ),
+          for (final name in theme.others) _ManualRow(name),
+        ],
         if (hidden > 0 || all && !theme.custom)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
@@ -907,5 +913,92 @@ class _ModelCard extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+const _manualFields = [
+  ('rev', 'Sales growth guidance', 'e.g. 50-60%'),
+  ('act', 'Actual sales growth', 'e.g. 42% in H1'),
+  ('mgn', 'EBITDA margin guidance', 'e.g. 15%'),
+  ('del', 'Guidance delivered?', 'Yes / Margin missed / Missed'),
+  ('rem', 'Remarks', 'Capacity, new plant, targets...'),
+];
+
+/// A BSE / BSE SME company you track by hand.
+class _ManualRow extends ConsumerWidget {
+  const _ManualRow(this.name);
+  final String name;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final text = Theme.of(context).textTheme;
+    final v = ref.watch(manualRowsProvider)[name] ?? const {};
+    final filled = [
+      for (final (k, label, _) in _manualFields)
+        if ((v[k] ?? '').isNotEmpty) '$label: ${v[k]}',
+    ];
+    return Card(
+      margin: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+      child: ListTile(
+        title: Text(name, style: text.titleSmall),
+        subtitle: Text(
+          filled.isEmpty ? 'Tap to add its numbers' : filled.join('\n'),
+          style: text.bodySmall?.copyWith(
+            color: deliveredColor(v['del']) ?? text.bodySmall?.color,
+          ),
+        ),
+        trailing: const Icon(Icons.edit_outlined, size: 18),
+        onTap: () => _editManual(context, ref, name, v),
+      ),
+    );
+  }
+}
+
+Future<void> _editManual(
+  BuildContext context,
+  WidgetRef ref,
+  String name,
+  Map<String, String> v,
+) async {
+  final c = {
+    for (final (k, _, _) in _manualFields)
+      k: TextEditingController(text: v[k] ?? ''),
+  };
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: Text(name),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final (k, label, hint) in _manualFields)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: TextField(
+                  controller: c[k],
+                  maxLines: k == 'rem' ? 3 : 1,
+                  decoration: InputDecoration(labelText: label, hintText: hint),
+                ),
+              ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx, false),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(ctx, true),
+          child: const Text('Save'),
+        ),
+      ],
+    ),
+  );
+  if (ok == true) {
+    await ref.read(manualRowsProvider.notifier).set(name, {
+      for (final e in c.entries) e.key: e.value.text.trim(),
+    });
   }
 }

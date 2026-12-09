@@ -299,7 +299,33 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Q2 FY27 winner (your list)'), findsOneWidget);
     expect(find.text("App's pick (Q2 FY27 results)"), findsOneWidget);
-    expect(find.textContaining('Some SME Hospital (SME)'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Some SME Hospital (SME)'),
+      300,
+      scrollable: find
+          .byWidgetPredicate(
+            (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+          )
+          .first,
+    );
+    await tester.tap(find.text('Some SME Hospital (SME)'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, '50-60%');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('Sales growth guidance: 50-60%'),
+      findsOneWidget,
+    );
+    await tester.scrollUntilVisible(
+      find.text('+ Add').first,
+      -300,
+      scrollable: find
+          .byWidgetPredicate(
+            (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+          )
+          .first,
+    );
     expect(find.text('Overachieved'), findsOneWidget);
     expect(find.text('Bed capacity expansion'), findsOneWidget);
     expect(find.text('24% a year'), findsOneWidget);
