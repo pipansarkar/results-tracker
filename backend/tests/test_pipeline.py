@@ -1645,54 +1645,68 @@ def test_threat_level_capped_for_broad_industries():
     assert th.effective_level("Logistics", None) == 0
 
 
-def test_sector_tracker_peers_numbers_and_winners(tmp_path, monkeypatch):
+def test_sector_tracker_your_sectors_numbers_and_winners(tmp_path, monkeypatch):
     import run
     import tracker as trk
+    import tracker_themes as tt
     from store import LocalStore
-    assert trk.theme_of("Hospitals")["id"] == "hospitals"
+    assert trk.theme_of("Diagnostics")["id"] == "diagnostics"
     assert trk.theme_of("Hospitality") is None
     assert trk.theme_of("Broadcasting") is None
     assert trk.theme_of("Cables and Wires")["id"] == "wires-cables"
+    assert trk.theme_of("Telecom Cables") is None             # Sterlite / HFCL: not wires & cables
     assert trk.theme_of("Steel Wires") is None
-    hosp = lambda s, mc, rg: {"s": s, "ind": "Hospitals", "mc": mc, "rg": rg, "lc": 30}
-    rows = [hosp("MAX", 90000, 18), hosp("MEDANTA", 30000, 22), hosp("PARK", 6000, 28),
-            hosp("YATHARTH", 5000, 35), hosp("OLD", 4000, 50) | {"lc": 400},   # no recent concall: left out
+    # Your sectors: your companies in your order, even without data yet.
+    h = lambda s, mc, rg: {"s": s, "ind": "Hospitals", "mc": mc, "rg": rg, "lc": 30}
+    rows = [h("YATHARTH", 5000, 35), h("PARKHOSPS", 6000, 28), h("MEDANTA", 30000, 22), h("MAXHEALTH", 90000, 18),
+            h("OTHERHOSP", 4000, 50),
+            {"s": "LAB1", "ind": "Diagnostics", "mc": 3000, "rg": 20, "lc": 20},
+            {"s": "LAB2", "ind": "Diagnostics", "mc": 2000, "rg": 30, "lc": 20},
             {"s": "TINY", "ind": "Widgets", "mc": 500, "rg": 60, "lc": 20}]
     groups = trk.members(rows)
-    assert [r["s"] for r in groups["hospitals"]] == ["MAX", "MEDANTA", "PARK", "YATHARTH"]
-    assert [r["s"] for r in groups["microcap"]] == ["TINY"]
-    # Winner: delivered guidance and grew fastest; a miss never wins.
-    table = [{**r, "del": d} for r, d in zip(groups["hospitals"], ["Yes", "On track", "Missed", "Overachieved"])]
+    assert [r["s"] for r in groups["hospitals"]] == ["YATHARTH", "PARKHOSPS", "MEDANTA", "MAXHEALTH"]
+    assert [r["s"] for r in groups["auto-diagnostics"]] == ["LAB1", "LAB2"]
+    assert [r["s"] for r in groups["auto-microcap"]] == ["TINY"]
+    assert "auto-hospitals" not in groups                     # your list covers hospitals
+    assert groups["jewellery-retail"][0] == {"s": "TITAN"}    # no data yet: still listed
+    # App's own winner: delivered guidance and grew fastest; a miss never wins.
+    table = [{**r, "del": d} for r, d in zip(groups["hospitals"], ["Overachieved", "Missed", "On track", "Yes"])]
     win, why = trk.winners(table)
     assert win[0] == "YATHARTH" and "beat its guidance" in why["YATHARTH"]
-    assert "PARK" not in win
-    # Pipeline: queue from the screener build, extract, merge into meta/tracker.
+    assert "PARKHOSPS" not in win
+    # Pipeline: build, queue, extract, merge into meta/tracker.
     st = LocalStore(tmp_path)
     companies = {r["s"]: {"callInfo": {"id": "Q2FY27"}} for r in rows}
     for s in companies:
         st.set(f"companies/{s}/concalls/Q2FY27", {"period": "Q2FY27", "summary": {"guidance": ["30% growth"]}})
-    names = {r["s"]: r["s"].title() for r in rows}
-    st.set("meta/tracker", trk.build(rows, companies, names, "2026-12-09"))
+    doc = trk.build(rows, companies, {r["s"]: r["s"].title() for r in rows}, "2026-12-09")
+    hosp = next(t for t in doc["themes"] if t["id"] == "hospitals")
+    assert hosp["mine"] == 1 and hosp["yq"] == tt.YOUR_QUARTER
+    assert hosp["yw"] == ["YATHARTH", "PARKHOSPS", "MEDANTA"]
+    wires = next(t for t in doc["themes"] if t["id"] == "wires-cables")
+    assert wires["tag"] == "Temporary headwinds" and "V-Marc India (SME)" in wires["others"]
+    st.set("meta/tracker", doc)
     p = run.Pipeline(st, None, None, {s: {"name": s} for s in companies}, 1)
-    p.state["trackerQueue"] = [[s, tid, "Q2FY27"] for s, tid in trk.queue(rows, companies, {s: "Q2FY27" for s in companies})]
+    call_ids = {s: "Q2FY27" for s in companies}
+    p.state["trackerQueue"] = [[s, tid, "Q2FY27"] for s, tid in trk.queue(rows, companies, call_ids)]
     assert ["YATHARTH", "hospitals", "Q2FY27"] in p.state["trackerQueue"]
+    assert not any(q[0] == "TITAN" for q in p.state["trackerQueue"])   # no concall on record
 
     def fake_extract(asks):
-        assert asks[0]["kpis"][0][0] == "beds"
-        return {a["symbol"]: {"k": {"beds": "24%"}, "rev": "30-40%", "mgn": "23-24%",
-                              "del": "Overachieved" if a["symbol"] == "YATHARTH" else "Yes", "rem": "3x beds"}
-                for a in asks}
+        return {a["symbol"]: {"k": {a["kpis"][0][0]: "24%"} if a["kpis"] else {}, "rev": "30-40%",
+                              "mgn": "23-24%", "del": "Overachieved" if a["symbol"] == "YATHARTH" else "Yes",
+                              "rem": "3x beds"} for a in asks}
     monkeypatch.setattr(trk, "extract", fake_extract)
-    p.process_tracker()
+    for _ in range(5):
+        p.process_tracker()
     doc = st.get("meta/tracker")
-    h = next(t for t in doc["themes"] if t["id"] == "hospitals")
-    y = next(r for r in h["rows"] if r["s"] == "YATHARTH")
-    assert y["k"]["beds"] == "24%" and y["rev"] == "30-40%" and h["winners"][0] == "YATHARTH"
+    hosp = next(t for t in doc["themes"] if t["id"] == "hospitals")
+    y = next(r for r in hosp["rows"] if r["s"] == "YATHARTH")
+    assert y["k"]["beds"] == "24%" and y["rev"] == "30-40%" and hosp["winners"][0] == "YATHARTH"
     assert st.get("companies/YATHARTH")["tracker"]["callId"] == "Q2FY27"
     assert p.state["trackerQueue"] == []
-    # Nothing new: not queued again.
     companies = {s: {**c, "tracker": (st.get(f"companies/{s}") or {}).get("tracker")} for s, c in companies.items()}
-    assert trk.queue(rows, companies, {s: "Q2FY27" for s in companies}) == []
+    assert trk.queue(rows, companies, call_ids) == []
 
 
 def test_sector_tracker_fills_gaps_without_ai():
@@ -1703,18 +1717,17 @@ def test_sector_tracker_fills_gaps_without_ai():
     assert trk.delivered_from_numbers({"rg": 10, "gr": 30}) == "Missed"
     assert trk.delivered_from_numbers({"rg": 35, "gr": 30, "gm": 20, "ebm": 15}) == "Margin missed"
     assert trk.delivered_from_numbers({"rg": 35}) is None
-    rows = [{"s": f"H{i}", "ind": "Hospitals", "mc": 1000 * (i + 1), "rg": 40 - i, "gr": 30, "lc": 30}
+    rows = [{"s": f"L{i}", "ind": "Diagnostics", "mc": 1000 * (i + 1), "rg": 40 - i, "gr": 30, "lc": 30}
             for i in range(30)]
-    companies = {"H29": {"callNumbers": {"capacityNote": "Doubling beds by FY28", "period": "Q2FY27"}}}
+    companies = {"L29": {"callNumbers": {"capacityNote": "Doubling labs by FY28", "period": "Q2FY27"}}}
     doc = trk.build(rows, companies, {}, "2026-12-09")
-    h = doc["themes"][0]
-    assert len(h["rows"]) == trk.MAX_PER_THEME
-    assert sum(1 for r in h["rows"] if r.get("top")) >= trk.PEERS
-    h0 = next(r for r in h["rows"] if r["s"] == "H29")
-    assert h0["rem"] == "Doubling beds by FY28" and h0["del"] == "Missed" and h0["dc"] == 1
-    # The AI read replaces the calculated verdict; "NA" falls back to it.
-    assert trk.merge(doc, "H29", "hospitals", {"del": "Yes", "rem": "New wing"})
-    h0 = next(r for r in h["rows"] if r["s"] == "H29")
-    assert h0["del"] == "Yes" and "dc" not in h0 and h0["rem"] == "New wing"
-    trk.merge(doc, "H29", "hospitals", {"del": "NA"})
-    assert next(r for r in h["rows"] if r["s"] == "H29")["dc"] == 1
+    d = next(t for t in doc["themes"] if t["id"] == "auto-diagnostics")
+    assert len(d["rows"]) == trk.MAX_PER_THEME
+    assert sum(1 for r in d["rows"] if r.get("top")) >= trk.PEERS
+    l29 = next(r for r in d["rows"] if r["s"] == "L29")
+    assert l29["rem"] == "Doubling labs by FY28" and l29["del"] == "Missed" and l29["dc"] == 1
+    assert trk.merge(doc, "L29", "auto-diagnostics", {"del": "Yes", "rem": "New labs"})
+    l29 = next(r for r in d["rows"] if r["s"] == "L29")
+    assert l29["del"] == "Yes" and "dc" not in l29 and l29["rem"] == "New labs"
+    trk.merge(doc, "L29", "auto-diagnostics", {"del": "NA"})
+    assert next(r for r in d["rows"] if r["s"] == "L29")["dc"] == 1

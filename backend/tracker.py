@@ -70,7 +70,7 @@ THEMES: List[Dict] = [
          kpis=[("volume", "Volume growth"), _CAPACITY, ("pricing", "Price changes")]),
     dict(id="pharma", name="Pharma", words=r"pharma(?!cy)|formulation|api manufactur|\bapi\b|drug",
          kpis=[("us", "US / export growth"), ("launches", "New launches"), ("fda", "USFDA status")]),
-    dict(id="wires-cables", name="Wires & Cables", words=r"^(?!.*(steel|broadband|dth|\btv\b)).*(cable|wire)",
+    dict(id="wires-cables", name="Wires & Cables", words=r"^(?!.*(steel|broadband|dth|\btv\b|telecom|optic|fib)).*(cable|wire)",
          kpis=[_CAPACITY, ("b2c", "Retail (B2C) share"), _EXPORTS]),
     dict(id="data-centre", name="AI & Data Centre Ancillary", words=r"data cent|cooling|hvac|server|ups\b|power backup",
          kpis=[_ORDER, _CAPACITY, ("dc", "Data-centre share")]),
@@ -119,8 +119,22 @@ _DEL_PTS = {"Overachieved": 3, "Yes": 2.5, "On track": 2, "Margin missed": 0.8, 
             "Missed": 0, "NA": 1}
 
 
+# Automatic sectors kept beside your own (sectors your list doesn't cover).
+AUTO_IDS = ("diagnostics", "fmcg-brands", "pharma", "fmcg-contract", "microcap")
+
+
+def my_themes() -> List[Dict]:
+    """Your sectors (tracker_themes.SECTORS) in theme form."""
+    import tracker_themes as tt
+    return [{**t, "mine": True} for t in tt.SECTORS]
+
+
+def auto_themes() -> List[Dict]:
+    return [{**t, "id": "auto-" + t["id"]} for t in THEMES + [MICROCAP] if t["id"] in AUTO_IDS]
+
+
 def all_themes() -> List[Dict]:
-    return THEMES + [MICROCAP]
+    return my_themes() + auto_themes()
 
 
 def theme_of(industry: str) -> Optional[Dict]:
@@ -134,9 +148,23 @@ def theme_of(industry: str) -> Optional[Dict]:
 
 
 def members(rows: Iterable[Dict]) -> Dict[str, List[Dict]]:
-    """{theme id: [rows]}: per theme the leaders by market cap plus the
-    fastest growers, among companies with a recent concall (their plan must be
-    on record). Microcaps: under ₹1,000 Cr growing 30%+, with a recent call."""
+    """{theme id: [rows]}. Your sectors: your companies, in your order.
+    Automatic sectors: the leaders by market cap plus the fastest growers,
+    among companies with a recent concall (their plan must be on record).
+    Microcaps: under ₹1,000 Cr growing 30%+, with a recent call."""
+    rows = list(rows)
+    by_sym = {r["s"]: r for r in rows}
+    out: Dict[str, List[Dict]] = {}
+    mine = set()
+    for t in my_themes():
+        out[t["id"]] = [by_sym.get(s) or {"s": s} for s in t["symbols"]]
+        mine.update(t["symbols"])
+    auto = _auto_members([r for r in rows if r["s"] not in mine])
+    out.update({"auto-" + k: v for k, v in auto.items() if k in AUTO_IDS})
+    return out
+
+
+def _auto_members(rows: List[Dict]) -> Dict[str, List[Dict]]:
     by: Dict[str, List[Dict]] = {}
     micro = []
     for r in rows:
@@ -325,7 +353,7 @@ def build(rows: List[Dict], companies: Dict[str, Dict], names: Dict[str, str], t
     themes = []
     for t in all_themes():
         rs = groups.get(t["id"]) or []
-        if len(rs) < 2:
+        if not t.get("mine") and len(rs) < 2:
             continue
         table = []
         for i, r in enumerate(rs):
@@ -333,14 +361,19 @@ def build(rows: List[Dict], companies: Dict[str, Dict], names: Dict[str, str], t
             tr = doc.get("tracker") or {}
             row = {k: r[k] for k in _ROW_KEYS if r.get(k) is not None}
             row["n"] = names.get(r["s"]) or r["s"]
-            if i < PEERS:
+            if i < PEERS or t.get("mine"):
                 row["top"] = 1
             if tr.get("theme") == t["id"]:
                 row.update({k: tr[k] for k in ("k", "rev", "mgn", "del", "rem", "period") if tr.get(k)})
             fill_gaps(row, r, doc)
             table.append(row)
-        theme = {"id": t["id"], "name": t["name"], "tag": sector_tag(t, rs), "lender": bool(t.get("lender")),
+        theme = {"id": t["id"], "name": t["name"], "tag": sector_tag(t, [r for r in rs if r.get("mc")]),
+                 "lender": bool(t.get("lender")),
                  "kpis": [{"k": k, "l": label} for k, label in t["kpis"]], "rows": table}
+        if t.get("mine"):
+            import tracker_themes as tt
+            theme.update(mine=1, yq=tt.YOUR_QUARTER, yw=list(t.get("winners") or []),
+                         yn=t.get("note"), others=list(t.get("others") or []))
         themes.append(pick_winners(theme))
     return {"date": today, "v": VERSION, "themes": themes}
 
@@ -400,6 +433,8 @@ def queue(rows: List[Dict], companies: Dict[str, Dict], call_ids: Dict[str, str]
         if tid not in themes:
             continue
         for r in rs:
+            if not call_ids.get(r["s"]):
+                continue  # no concall on record to read
             tr = (companies.get(r["s"]) or {}).get("tracker") or {}
             if tr.get("theme") != tid or tr.get("callId") != call_ids.get(r["s"]) or tr.get("v") != VERSION:
                 out.append((r["s"], tid))

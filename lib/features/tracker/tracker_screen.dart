@@ -34,13 +34,14 @@ class TrackerScreen extends ConsumerWidget {
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
               child: Text(
-                'Track sectors like a growth investor: in each sector, the '
-                'leaders and fastest growers, the numbers that drive that '
-                'business (beds, stores, AUM, order book...), what management '
-                'guided, whether they delivered, and who won the quarter. '
-                'Filled from every company\'s latest concall.\n\n'
-                'Sales growth can\'t stay at 30-50% forever: when it slows, '
-                'growth investors move on. Watch for a slowdown here first.',
+                'Your sectors and companies, tracked every quarter: the '
+                'numbers that drive each sector (stores, beds, AUM, order '
+                'book...), sales growth and margin guidance, whether it was '
+                'delivered, remarks, and who won the quarter. Filled '
+                'automatically from each company\'s concalls and results.\n\n'
+                'Nothing is buy & hold: a winner this quarter can drop out '
+                'next quarter. Sales growth can\'t stay at 30-50% forever; '
+                'when it slows, growth investors move on.',
                 style: text.bodySmall?.copyWith(fontSize: 13),
               ),
             ),
@@ -52,22 +53,70 @@ class TrackerScreen extends ConsumerWidget {
                   onTap: () => context.push('/tracker/${t.id}'),
                 ),
             ],
-            const SectionHeader('Sectors'),
+            const SectionHeader('My sectors'),
             if (b.themes.isEmpty)
               const EmptyState(
                 icon: Icons.hourglass_top,
                 message:
                     'The sector tables fill in after the next daily update.',
               ),
-            for (final t in b.themes)
+            for (final t in b.themes.where((t) => t.mine))
               _ThemeTile(
                 theme: t,
                 onTap: () => context.push('/tracker/${t.id}'),
+              ),
+            if (b.themes.any((t) => !t.mine))
+              Card(
+                margin: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                child: ListTile(
+                  leading: const Icon(Icons.auto_awesome_outlined),
+                  title: const Text('More sectors (automatic)'),
+                  subtitle: const Text(
+                    'Sectors not in your list, with peers picked by the app',
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => context.push('/tracker-auto'),
+                ),
               ),
             const Padding(
               padding: EdgeInsets.fromLTRB(16, 16, 16, 8),
               child: Text(disclaimerText, style: TextStyle(fontSize: 11)),
             ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Automatic sectors (not in your list): a separate screen.
+class AutoSectorsScreen extends ConsumerWidget {
+  const AutoSectorsScreen({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final board = ref.watch(trackerProvider);
+    return Scaffold(
+      appBar: AppBar(title: const Text('More sectors (automatic)')),
+      body: board.when(
+        loading: () => loading,
+        error: asyncError,
+        data: (b) => ListView(
+          padding: const EdgeInsets.only(bottom: 24),
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+              child: Text(
+                'Sectors outside your list. The app picks the leaders and the '
+                'fastest growers with a recent concall, and its own winner.',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ),
+            for (final t in b.themes.where((t) => !t.mine))
+              _ThemeTile(
+                theme: t,
+                onTap: () => context.push('/tracker/${t.id}'),
+              ),
           ],
         ),
       ),
@@ -198,8 +247,8 @@ class _ThemeTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
-    final q = theme.quarter;
-    final win = theme.winnerNames;
+    final q = theme.mine ? theme.yourQuarterLabel : theme.quarter;
+    final win = theme.mine ? theme.yourWinnerNames : theme.winnerNames;
     return Card(
       margin: const EdgeInsets.fromLTRB(16, 8, 16, 0),
       child: InkWell(
@@ -226,7 +275,8 @@ class _ThemeTile extends StatelessWidget {
                     Text(
                       theme.custom
                           ? '${theme.rows.length} stocks'
-                          : '${theme.rows.length} companies · '
+                          : '${theme.rows.length + theme.others.length} '
+                                'companies · '
                                 '${theme.kpis.map((k) => k.label).join(' · ')}',
                       style: text.bodySmall,
                       maxLines: 2,
@@ -455,6 +505,46 @@ class _ThemeBodyState extends ConsumerState<_ThemeBody> {
               child: _TagChip(theme.tag!),
             ),
           ),
+        if (theme.mine)
+          Card(
+            margin: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.emoji_events, color: Color(0xFFD4A017)),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          '${theme.yourQuarterLabel ?? 'Your'} winner (your list)',
+                          style: text.titleSmall,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    theme.yourWinners.isEmpty
+                        ? 'No winner this quarter'
+                        : theme.yourWinnerNames.join(', '),
+                    style: text.bodyMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  if (theme.yourNote != null) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      theme.yourNote!,
+                      style: text.bodySmall?.copyWith(fontSize: 13),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
         if (winners.isNotEmpty)
           Card(
             margin: const EdgeInsets.fromLTRB(16, 10, 16, 4),
@@ -467,7 +557,14 @@ class _ThemeBodyState extends ConsumerState<_ThemeBody> {
                     children: [
                       const Icon(Icons.emoji_events, color: Color(0xFFD4A017)),
                       const SizedBox(width: 6),
-                      Text('${q ?? 'Quarter'} winner', style: text.titleSmall),
+                      Expanded(
+                        child: Text(
+                          theme.mine
+                              ? 'App\'s pick${q == null ? '' : ' ($q results)'}'
+                              : '${q ?? 'Quarter'} winner',
+                          style: text.titleSmall,
+                        ),
+                      ),
                     ],
                   ),
                   const SizedBox(height: 6),
@@ -502,6 +599,15 @@ class _ThemeBodyState extends ConsumerState<_ThemeBody> {
           ),
         ),
         _Table(theme: theme, rows: shown, notes: notes, mine: mine),
+        if (theme.others.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+            child: Text(
+              'Also in your list, not in the app yet (SME / BSE-only): '
+              '${theme.others.join(', ')}',
+              style: text.bodySmall,
+            ),
+          ),
         if (hidden > 0 || all && !theme.custom)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
@@ -574,6 +680,9 @@ class _Table extends ConsumerWidget {
     final scheme = Theme.of(context).colorScheme;
     // Your own tracker: the sector numbers of each stock's own sector.
     final kpiCols = theme.custom ? const <TrackerKpi>[] : theme.kpis;
+    // Your sectors: your winners get the trophy; others: the app's pick.
+    bool won(TrackerRow r) =>
+        theme.mine ? theme.yourWinners.contains(r.symbol) : r.isWinner;
     final head = text.labelSmall?.copyWith(
       fontWeight: FontWeight.w700,
       color: scheme.onSurfaceVariant,
@@ -625,7 +734,7 @@ class _Table extends ConsumerWidget {
         rows: [
           for (final r in rows)
             DataRow(
-              color: r.isWinner
+              color: won(r)
                   ? WidgetStatePropertyAll(
                       const Color(0xFFD4A017).withValues(alpha: 0.10),
                     )
@@ -636,7 +745,7 @@ class _Table extends ConsumerWidget {
                     width: 104,
                     child: Row(
                       children: [
-                        if (r.isWinner)
+                        if (won(r))
                           const Padding(
                             padding: EdgeInsets.only(right: 3),
                             child: Icon(

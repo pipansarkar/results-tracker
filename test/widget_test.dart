@@ -297,7 +297,9 @@ void main() {
     );
     await tester.tap(find.text('Hospitals'));
     await tester.pumpAndSettle();
-    expect(find.text('Q2 FY27 winner'), findsOneWidget);
+    expect(find.text('Q2 FY27 winner (your list)'), findsOneWidget);
+    expect(find.text("App's pick (Q2 FY27 results)"), findsOneWidget);
+    expect(find.textContaining('Some SME Hospital (SME)'), findsOneWidget);
     expect(find.text('Overachieved'), findsOneWidget);
     expect(find.text('Bed capacity expansion'), findsOneWidget);
     expect(find.text('24% a year'), findsOneWidget);

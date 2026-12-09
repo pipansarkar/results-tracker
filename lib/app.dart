@@ -82,6 +82,10 @@ GoRouter buildRouter() => GoRouter(
     GoRoute(path: '/sectors', builder: (_, _) => const SectorsScreen()),
     GoRoute(path: '/tracker', builder: (_, _) => const TrackerScreen()),
     GoRoute(
+      path: '/tracker-auto',
+      builder: (_, _) => const AutoSectorsScreen(),
+    ),
+    GoRoute(
       path: '/tracker/:id',
       builder: (_, s) => TrackerThemeScreen(id: s.pathParameters['id']!),
     ),

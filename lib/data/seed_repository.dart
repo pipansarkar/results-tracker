@@ -1086,6 +1086,11 @@ class SeedRepository implements Repository {
         'id': 'hospitals',
         'name': 'Hospitals',
         'tag': 'Tailwind',
+        'mine': 1,
+        'yq': 'Q2FY27',
+        'yw': ['YATHARTH', 'Park Medi World'],
+        'yn': 'Beds doubling in 3-5 years across the group.',
+        'others': ['Some SME Hospital (SME)'],
         'kpis': [
           {'k': 'beds', 'l': 'Bed capacity expansion'},
           {'k': 'arpob', 'l': 'ARPOB growth'},

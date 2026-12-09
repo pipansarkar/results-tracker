@@ -120,6 +120,17 @@ class TrackerTheme {
   final List<TrackerRow> rows;
   final List<String> winners;
 
+  /// One of your sectors (from your list), not an automatic one.
+  final bool mine;
+
+  /// Your winners for [yourQuarter] (symbols, or names of companies not in
+  /// the app), with your note.
+  final String? yourQuarter, yourNote;
+  final List<String> yourWinners;
+
+  /// Your companies that aren't in the app (SME-exchange listings).
+  final List<String> others;
+
   const TrackerTheme({
     required this.id,
     required this.name,
@@ -129,6 +140,11 @@ class TrackerTheme {
     this.kpis = const [],
     this.rows = const [],
     this.winners = const [],
+    this.mine = false,
+    this.yourQuarter,
+    this.yourNote,
+    this.yourWinners = const [],
+    this.others = const [],
   });
 
   factory TrackerTheme.fromMap(Map<String, dynamic> m) => TrackerTheme(
@@ -145,7 +161,24 @@ class TrackerTheme {
         TrackerRow.fromMap(Map<String, dynamic>.from(r as Map)),
     ],
     winners: [for (final w in (m['winners'] as List? ?? const [])) '$w'],
+    mine: m['mine'] == 1 || m['mine'] == true,
+    yourQuarter: _s(m['yq']),
+    yourNote: _s(m['yn']),
+    yourWinners: [for (final w in (m['yw'] as List? ?? const [])) '$w'],
+    others: [for (final o in (m['others'] as List? ?? const [])) '$o'],
   );
+
+  String _nameOf(String w) =>
+      rows.where((r) => r.symbol == w).firstOrNull?.name ?? w;
+
+  List<String> get yourWinnerNames => [for (final w in yourWinners) _nameOf(w)];
+
+  /// "Q2 FY27" from "Q2FY27".
+  String? get yourQuarterLabel {
+    final q = yourQuarter;
+    if (q == null || q.length < 4) return q;
+    return '${q.substring(0, 2)} ${q.substring(2)}';
+  }
 
   /// "Q2 FY27" from the peers' latest concalls (most common).
   String? get quarter {
@@ -162,10 +195,7 @@ class TrackerTheme {
     return '${p.substring(0, 2)} ${p.substring(2)}';
   }
 
-  List<String> get winnerNames => [
-    for (final w in winners)
-      rows.where((r) => r.symbol == w).firstOrNull?.name ?? w,
-  ];
+  List<String> get winnerNames => [for (final w in winners) _nameOf(w)];
 }
 
 class TrackerBoard {
