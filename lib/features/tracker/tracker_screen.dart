@@ -98,6 +98,13 @@ TrackerTheme _myTheme(MyTracker t, TrackerBoard b, WidgetRef ref) {
       guidedGrowth: m?.guidedRevGrowth,
       guidedMargin: m?.guidedMargin,
       credibility: m?.credibility,
+      delivered: deliveredFromNumbers(
+        m?.revGrowth ?? m?.revGrowthTtm,
+        m?.guidedRevGrowth,
+        m?.ebitdaMargin,
+        m?.guidedMargin,
+      ),
+      calculated: true,
     );
   }
 
@@ -219,7 +226,8 @@ class _ThemeTile extends StatelessWidget {
                     Text(
                       theme.custom
                           ? '${theme.rows.length} stocks'
-                          : theme.kpis.map((k) => k.label).join(' · '),
+                          : '${theme.rows.length} companies · '
+                                '${theme.kpis.map((k) => k.label).join(' · ')}',
                       style: text.bodySmall,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
@@ -407,13 +415,25 @@ class _StockPickerState extends State<_StockPicker> {
   }
 }
 
-class _ThemeBody extends ConsumerWidget {
+class _ThemeBody extends ConsumerStatefulWidget {
   const _ThemeBody({required this.theme, this.mine});
   final TrackerTheme theme;
   final MyTracker? mine;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_ThemeBody> createState() => _ThemeBodyState();
+}
+
+class _ThemeBodyState extends ConsumerState<_ThemeBody> {
+  bool all = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = widget.theme;
+    final mine = widget.mine;
+    final tops = theme.rows.where((r) => r.top).toList();
+    final shown = all || theme.custom || tops.isEmpty ? theme.rows : tops;
+    final hidden = theme.rows.length - shown.length;
     final text = Theme.of(context).textTheme;
     final notes = ref.watch(trackerNotesProvider);
     final q = theme.quarter;
@@ -481,7 +501,30 @@ class _ThemeBody extends ConsumerWidget {
             style: text.bodySmall,
           ),
         ),
-        _Table(theme: theme, notes: notes, mine: mine),
+        _Table(theme: theme, rows: shown, notes: notes, mine: mine),
+        if (hidden > 0 || all && !theme.custom)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+            child: OutlinedButton.icon(
+              onPressed: () => setState(() => all = !all),
+              icon: Icon(all ? Icons.expand_less : Icons.expand_more),
+              label: Text(
+                all
+                    ? 'Show top peers only'
+                    : 'Show all ${theme.rows.length} companies in the sector',
+              ),
+            ),
+          ),
+        if (shown.any((r) => r.calculated))
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+            child: Text(
+              '* Worked out from the latest results vs the growth and '
+              'margin guided (the concall didn\'t say it directly, or it '
+              'isn\'t read yet).',
+              style: text.bodySmall,
+            ),
+          ),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
           child: Text(
@@ -514,8 +557,14 @@ String _pct(double? v, {bool sign = false}) => v == null
     : '${sign && v > 0 ? '+' : ''}${v.toStringAsFixed(v.abs() < 10 ? 1 : 0)}%';
 
 class _Table extends ConsumerWidget {
-  const _Table({required this.theme, required this.notes, this.mine});
+  const _Table({
+    required this.theme,
+    required this.rows,
+    required this.notes,
+    this.mine,
+  });
   final TrackerTheme theme;
+  final List<TrackerRow> rows;
   final Map<String, String> notes;
   final MyTracker? mine;
 
@@ -574,7 +623,7 @@ class _Table extends ConsumerWidget {
           if (mine != null) const DataColumn(label: SizedBox(width: 24)),
         ],
         rows: [
-          for (final r in theme.rows)
+          for (final r in rows)
             DataRow(
               color: r.isWinner
                   ? WidgetStatePropertyAll(
@@ -629,7 +678,14 @@ class _Table extends ConsumerWidget {
                 DataCell(
                   cell(_pct(theme.lender ? r.netMargin : r.ebitdaMargin)),
                 ),
-                DataCell(cell(r.delivered, color: deliveredColor(r.delivered))),
+                DataCell(
+                  cell(
+                    r.delivered == null
+                        ? null
+                        : '${r.delivered}${r.calculated ? ' *' : ''}',
+                    color: deliveredColor(r.delivered),
+                  ),
+                ),
                 for (final k in kpiCols) DataCell(cell(r.kpis[k.key])),
                 DataCell(cell(r.remark, width: 170, lines: 5)),
                 DataCell(

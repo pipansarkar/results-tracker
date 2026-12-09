@@ -1692,3 +1692,28 @@ def test_sector_tracker_peers_numbers_and_winners(tmp_path, monkeypatch):
     # Nothing new: not queued again.
     companies = {s: {**c, "tracker": (st.get(f"companies/{s}") or {}).get("tracker")} for s, c in companies.items()}
     assert trk.queue(rows, companies, {s: "Q2FY27" for s in companies}) == []
+
+
+def test_sector_tracker_fills_gaps_without_ai():
+    import tracker as trk
+    assert trk.delivered_from_numbers({"rg": 40, "gr": 30}) == "Overachieved"
+    assert trk.delivered_from_numbers({"rg": 29, "gr": 30}) == "Yes"
+    assert trk.delivered_from_numbers({"rg": 25, "gr": 30}) == "Missed slightly"
+    assert trk.delivered_from_numbers({"rg": 10, "gr": 30}) == "Missed"
+    assert trk.delivered_from_numbers({"rg": 35, "gr": 30, "gm": 20, "ebm": 15}) == "Margin missed"
+    assert trk.delivered_from_numbers({"rg": 35}) is None
+    rows = [{"s": f"H{i}", "ind": "Hospitals", "mc": 1000 * (i + 1), "rg": 40 - i, "gr": 30, "lc": 30}
+            for i in range(30)]
+    companies = {"H29": {"callNumbers": {"capacityNote": "Doubling beds by FY28", "period": "Q2FY27"}}}
+    doc = trk.build(rows, companies, {}, "2026-12-09")
+    h = doc["themes"][0]
+    assert len(h["rows"]) == trk.MAX_PER_THEME
+    assert sum(1 for r in h["rows"] if r.get("top")) >= trk.PEERS
+    h0 = next(r for r in h["rows"] if r["s"] == "H29")
+    assert h0["rem"] == "Doubling beds by FY28" and h0["del"] == "Missed" and h0["dc"] == 1
+    # The AI read replaces the calculated verdict; "NA" falls back to it.
+    assert trk.merge(doc, "H29", "hospitals", {"del": "Yes", "rem": "New wing"})
+    h0 = next(r for r in h["rows"] if r["s"] == "H29")
+    assert h0["del"] == "Yes" and "dc" not in h0 and h0["rem"] == "New wing"
+    trk.merge(doc, "H29", "hospitals", {"del": "NA"})
+    assert next(r for r in h["rows"] if r["s"] == "H29")["dc"] == 1

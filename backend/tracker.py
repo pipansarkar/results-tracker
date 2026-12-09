@@ -25,7 +25,8 @@ from summarize import QuotaExceeded, generate_json
 
 VERSION = 1
 BATCH = 8
-PEERS = 6           # per theme: leaders by size + fastest growers
+PEERS = 6           # shown first per theme: leaders by size + fastest growers
+MAX_PER_THEME = 25  # tracked per theme (the rest of the sector, by size)
 MAX_CALL_AGE = 200  # days: older concalls don't describe the current plan
 
 _ORDER = ("orderBook", "Order book (₹ Cr / years of sales)")
@@ -148,13 +149,39 @@ def members(rows: Iterable[Dict]) -> Dict[str, List[Dict]]:
             micro.append(r)
     out = {}
     for tid, rs in by.items():
-        lead = sorted(rs, key=lambda r: -r["mc"])[: PEERS // 2]
+        by_size = sorted(rs, key=lambda r: -r["mc"])
+        lead = by_size[: PEERS // 2]
         rest = [r for r in rs if r not in lead]
         fast = sorted(rest, key=lambda r: -(_growth(r) or -99))[: PEERS - len(lead)]
-        out[tid] = lead + fast
+        others = [r for r in by_size if r not in lead and r not in fast]
+        out[tid] = (lead + fast + others)[:MAX_PER_THEME]
     if micro:
-        out[MICROCAP["id"]] = sorted(micro, key=lambda r: -(_growth(r) or -99))[:8]
+        out[MICROCAP["id"]] = sorted(micro, key=lambda r: -(_growth(r) or -99))[:15]
     return out
+
+
+def delivered_from_numbers(r: Dict) -> Optional[str]:
+    """When the concall doesn't say: latest quarter's sales growth vs the
+    growth guided, and margin vs the margin guided."""
+    g, guided = _growth(r), r.get("gr")
+    if g is None or guided is None:
+        return None
+    gap = g - guided
+    out = "Overachieved" if gap >= 5 else "Yes" if gap >= -2 else "Missed slightly" if gap >= -8 else "Missed"
+    if out in ("Overachieved", "Yes") and r.get("gm") is not None and r.get("ebm") is not None \
+            and r["ebm"] < r["gm"] - 1.5:
+        out = "Margin missed"
+    return out
+
+
+def remark_from_numbers(nums: Dict) -> Optional[str]:
+    """A remark from the concall numbers we already have (no AI needed)."""
+    for v in (nums.get("capacityNote"), *(nums.get("positives") or [])[:1]):
+        if v:
+            return str(v)[:200]
+    if nums.get("capexCr"):
+        return f"Capex ₹{nums['capexCr']:,.0f} Cr planned" + (f" ({nums['capexPeriod']})" if nums.get("capexPeriod") else "")
+    return None
 
 
 def _growth(r: Dict) -> Optional[float]:
@@ -289,7 +316,7 @@ def sector_tag(theme: Dict, rows: List[Dict]) -> Optional[str]:
     return None
 
 
-_ROW_KEYS = ("s", "mc", "rg", "rgt", "ebm", "npm", "gr", "gm", "cr", "gup", "gd", "tn", "mt", "lc", "pe")
+_ROW_KEYS = ("s", "mc", "rg", "rgt", "ebm", "npm", "gr", "gm", "cr", "gup", "gd", "tn", "mt", "lc", "pe", "gdel")
 
 
 def build(rows: List[Dict], companies: Dict[str, Dict], names: Dict[str, str], today: str) -> Dict:
@@ -301,17 +328,38 @@ def build(rows: List[Dict], companies: Dict[str, Dict], names: Dict[str, str], t
         if len(rs) < 2:
             continue
         table = []
-        for r in rs:
-            tr = (companies.get(r["s"]) or {}).get("tracker") or {}
+        for i, r in enumerate(rs):
+            doc = companies.get(r["s"]) or {}
+            tr = doc.get("tracker") or {}
             row = {k: r[k] for k in _ROW_KEYS if r.get(k) is not None}
             row["n"] = names.get(r["s"]) or r["s"]
+            if i < PEERS:
+                row["top"] = 1
             if tr.get("theme") == t["id"]:
                 row.update({k: tr[k] for k in ("k", "rev", "mgn", "del", "rem", "period") if tr.get(k)})
+            fill_gaps(row, r, doc)
             table.append(row)
         theme = {"id": t["id"], "name": t["name"], "tag": sector_tag(t, rs), "lender": bool(t.get("lender")),
                  "kpis": [{"k": k, "l": label} for k, label in t["kpis"]], "rows": table}
         themes.append(pick_winners(theme))
     return {"date": today, "v": VERSION, "themes": themes}
+
+
+def fill_gaps(row: Dict, r: Dict, doc: Dict) -> None:
+    """Before (or without) the AI read: delivered from the numbers, a remark
+    from the concall numbers, the period of the latest call."""
+    if row.get("del") in (None, "NA"):
+        d = delivered_from_numbers(r)
+        if d:
+            row["del"], row["dc"] = d, 1  # dc: calculated from results vs guidance
+    if not row.get("rem"):
+        rem = remark_from_numbers(doc.get("callNumbers") or {})
+        if rem:
+            row["rem"] = rem
+    if not row.get("period"):
+        p = (doc.get("callNumbers") or {}).get("period")
+        if p:
+            row["period"] = p
 
 
 def pick_winners(theme: Dict) -> Dict:
@@ -321,6 +369,7 @@ def pick_winners(theme: Dict) -> Dict:
     for row in theme["rows"]:
         if row["s"] in why:
             row["win"] = why[row["s"]]
+            row["top"] = 1  # winners always show
     theme["winners"] = win
     return theme
 
@@ -332,10 +381,12 @@ def merge(doc: Dict, sym: str, tid: str, data: Dict) -> bool:
             continue
         for row in theme["rows"]:
             if row.get("s") == sym:
-                for k in ("k", "rev", "mgn", "del", "rem", "period"):
+                for k in ("k", "rev", "mgn", "del", "dc"):
                     row.pop(k, None)
+                for k in ("k", "rev", "mgn", "del", "rem", "period"):
                     if data.get(k):
                         row[k] = data[k]
+                fill_gaps(row, row, {})
                 pick_winners(theme)
                 return True
     return False

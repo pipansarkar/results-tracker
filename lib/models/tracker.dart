@@ -20,6 +20,13 @@ class TrackerRow {
   /// Why it won this quarter (null when it didn't).
   final String? winReason;
 
+  /// Shown first (leaders, fastest growers, winners); the rest under "Show all".
+  final bool top;
+
+  /// "Guidance delivered?" worked out from results vs guidance (the concall
+  /// didn't say, or isn't read yet).
+  final bool calculated;
+
   const TrackerRow({
     required this.symbol,
     required this.name,
@@ -37,6 +44,8 @@ class TrackerRow {
     this.remark,
     this.period,
     this.winReason,
+    this.top = true,
+    this.calculated = false,
   });
 
   bool get isWinner => winReason != null;
@@ -61,6 +70,8 @@ class TrackerRow {
     remark: _s(m['rem']),
     period: _s(m['period']),
     winReason: _s(m['win']),
+    top: m['top'] == 1 || m['top'] == true,
+    calculated: m['dc'] == 1 || m['dc'] == true,
   );
 
   /// Revenue guidance: the concall's words, else the guided % we track.
@@ -71,6 +82,32 @@ class TrackerRow {
   String? get marginGuidance =>
       marginGuide ??
       (guidedMargin == null ? null : '${guidedMargin!.toStringAsFixed(0)}%');
+}
+
+/// "Guidance delivered?" from the latest quarter's sales growth vs the
+/// growth guided, and margin vs the margin guided (same rule as the backend).
+String? deliveredFromNumbers(
+  double? growth,
+  double? guided,
+  double? margin,
+  double? guidedMargin,
+) {
+  if (growth == null || guided == null) return null;
+  final gap = growth - guided;
+  var out = gap >= 5
+      ? 'Overachieved'
+      : gap >= -2
+      ? 'Yes'
+      : gap >= -8
+      ? 'Missed slightly'
+      : 'Missed';
+  if ((out == 'Overachieved' || out == 'Yes') &&
+      margin != null &&
+      guidedMargin != null &&
+      margin < guidedMargin - 1.5) {
+    out = 'Margin missed';
+  }
+  return out;
 }
 
 class TrackerTheme {
