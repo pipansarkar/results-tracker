@@ -1781,12 +1781,25 @@ class Pipeline:
             # Industry threat check (new entrants, price wars): weekly, meta/threats.
             import threats as thr_mod
             threat_items = (self.store.get("meta/threats") or {}).get("items") or {}
+            # Sector winners (Sector Tracker): yours this quarter, and the
+            # app's latest pick (yesterday's table, one read).
+            try:
+                import tracker_themes as tt
+                your_win = {w for x in tt.SECTORS for w in x["winners"]}
+                app_win = {w for x in (self.store.get("meta/tracker") or {}).get("themes") or []
+                           for w in x.get("winners") or []}
+            except Exception:
+                your_win, app_win = set(), set()
             for r in rows:
                 sec = by_sec.get(sector_of.get(r["s"]) or "")
                 if sec:
                     r["secs"], r["secl"] = sec["score"], sec["label"]
                 industry = ((companies.get(r["s"]) or {}).get("profile") or {}).get("industry") or ""
                 r["sec"], r["ind"] = sector_of.get(r["s"]) or "", industry
+                if r["s"] in your_win:
+                    r["yw"] = 1
+                elif r["s"] in app_win:
+                    r["aw"] = 1
                 tv = threat_items.get(industry)  # after the industry is known
                 level = thr_mod.effective_level(industry, tv)
                 if level:

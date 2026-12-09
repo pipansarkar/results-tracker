@@ -38,7 +38,7 @@ FLOORS = {"growth": 45.0, "mgmt": 20.0, "visibility": 15.0}
 N_PICKS = 20
 ML_SHARE = 0.5  # once the ML model passes its test, half of the score
 # Bump when the picking rules change: the current month's list is then remade.
-RULES = "2026-12-09 v30 visibility 15%"
+RULES = "2026-12-09 v31 like your course: 25%+ sales, guidance delivered, sector winners first"
 LESSON_DAYS = 180
 PART_LABELS = {"growth": "growth", "compound": "compounding", "smart": "smart-money buying",
                "undiscovered": "under-discovered", "price": "price strength", "mgmt": "management",
@@ -175,7 +175,7 @@ def is_cyclical(sector: str, industry: str) -> bool:
 
 # A multibagger has to be growing strongly *now*; nothing else (cheapness,
 # price trend, the ML model) may stand in for that.
-MIN_SALES_TTM, MIN_PROFIT_TTM = 20.0, 10.0     # % growth over the last 12 months: sales must be fast,
+MIN_SALES_TTM, MIN_PROFIT_TTM = 25.0, 10.0     # % growth over the last 12 months: sales must be fast,
 MIN_SALES_QTR, MIN_PROFIT_QTR = 15.0, 0.0      # profit may lag a little (investing, margin dips)
 MAX_MARGIN_DROP = 3.0                          # EBITDA margin points over a year
 HOLDING_WORDS = ("investment company", "investment holding", "holding company", "holdco")
@@ -284,6 +284,26 @@ def exceptional(r: Dict) -> bool:
             and (g("pb12") is None or g("pb12") >= 0))
 
 
+# Think like a growth investor (your course, Dec 2026): ride a company only
+# while sales grow 25%+, follow what management guides, and check it
+# delivered. A guided pace below this isn't a growth story; delivering far
+# below guidance breaks it. The sector's winner ranks first.
+MIN_GUIDED_GROWTH = 20.0   # % a year, when management states one
+MAX_GUIDANCE_MISS = 8.0    # points of sales growth below guidance
+YOUR_WINNER_BONUS = 8      # your winner of the sector this quarter
+APP_WINNER_BONUS = 4       # the app's pick of the sector (latest results)
+
+
+def delivered_ok(r: Dict) -> bool:
+    """Guided growth fast enough, and latest sales growth not far below it."""
+    g = r.get
+    if g("gr") is None:
+        return True  # no growth guidance: judged on the numbers alone
+    if g("gr") < MIN_GUIDED_GROWTH and not (g("gup") or 0) > 0:
+        return False
+    return g("gdel") is None or g("gdel") >= -MAX_GUIDANCE_MISS
+
+
 def forward_ok(r: Dict) -> bool:
     """We must know where the company is going: a concall / analyst meet (or,
     for companies that hold none, an investor presentation / results press
@@ -293,7 +313,7 @@ def forward_ok(r: Dict) -> bool:
     if g("lc") is None or g("lc") > MGMT_RECENT_DAYS:
         return True  # no recent word: kept, but its management part counts as below average
     m = management_part(r)
-    return g("tn") in (0, 1) and g("gd") != -1 and m is not None and m >= 50
+    return g("tn") in (0, 1) and g("gd") != -1 and m is not None and m >= 50 and delivered_ok(r)
 
 
 def cyclical_by_numbers(r: Dict) -> bool:
@@ -430,6 +450,10 @@ def score(r: Dict, weights: Optional[Dict[str, float]] = None, history: bool = F
         out.update(mb=max(0, mb - NEW_LISTING_PENALTY), nl=1)  # shorter record: rank a little lower
     if not history and (r.get("thr") or 0) == 1:
         out["mb"] = max(0, out["mb"] - THREAT_PENALTY)        # industry competition rising
+    if not history and r.get("yw"):
+        out["mb"] = min(100, out["mb"] + YOUR_WINNER_BONUS)   # your sector winner
+    elif not history and r.get("aw"):
+        out["mb"] = min(100, out["mb"] + APP_WINNER_BONUS)    # the app's sector pick
     return out
 
 
@@ -444,6 +468,8 @@ def thesis_breaks(r: Dict) -> List[str]:
         out.append("Management cut its guidance")
     if g("tn") == -1:
         out.append("Management turned cautious in the latest call")
+    if g("rgt") is not None and g("rgt") < MIN_SALES_TTM:
+        out.append(f"Sales growth slowed to {g('rgt'):.0f}% (below 25%): growth investors move on")
     if g("gdel") is not None and g("gdel") <= -10:
         out.append(f"Well behind guidance: sales {g('rg'):+.0f}% vs {g('gr'):.0f}% guided")
     if g("pb12") is not None and g("pb12") <= -2:

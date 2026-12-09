@@ -1471,9 +1471,9 @@ def test_recent_listings_qualify_on_every_quarter_since_listing():
     assert pk.score({**ipo, "qs": [{"rg": 30, "pg": 25}, {}, {}, {}], "qyy": 1})["nl"] == 1
     assert pk.score({**ipo, "roce": 13})["mb"] > 0                             # normal 12% bar
     assert pk.score({**ipo, "lc": None})["mb"] > 0                             # silence: ranked lower
-    assert pk.score({**ipo, "rgt": None, "pgt": None, "pg": 25})["mb"] > 0      # no 12-month figures yet: latest quarter
-    assert pk.score({**ipo, "rgt": None, "pgt": None, "pg": 6}) == {}           # ...profit must still grow 10%+
-    assert pk.score({**ipo, "rgt": None, "pgt": None, "pg": 25, "rg": 17}) == {}  # ...and sales 20%+
+    assert pk.score({**ipo, "rgt": None, "pgt": None, "pg": 25, "rg": 26})["mb"] > 0   # no 12-month figures yet: latest quarter
+    assert pk.score({**ipo, "rgt": None, "pgt": None, "pg": 6, "rg": 26}) == {}   # ...profit must still grow 10%+
+    assert pk.score({**ipo, "rgt": None, "pgt": None, "pg": 25, "rg": 22}) == {}  # ...and sales 25%+
 
 
 def test_new_listings_join_the_main_list_outside_the_sector_limit():
@@ -1772,3 +1772,18 @@ def test_winner_model_learns_your_picks_and_is_gated():
     assert model is None and not rep["used"]
     snaps = {"Q2FY27": wm.snapshot({"A": {"s": "A", "rg": 10, "x": 1}}, ["A", "B"])}
     assert snaps["Q2FY27"] == {"A": {"s": "A", "rg": 10}}
+
+
+
+def test_picker_thinks_like_your_course():
+    import picks as pk
+    good = {**QUAL, "s": "G", "gs": 80, "mc": 2000, "rgt": 30, "pgt": 30, "rg": 30, "pg": 25, "lc": 30}
+    base = pk.score(good)["mb"]
+    assert pk.score({**good, "rgt": 22}) == {}                       # under 25% sales growth: not a growth story
+    assert pk.score({**good, "gr": 15}) == {}                        # management guides only 15%
+    assert pk.score({**good, "gr": 15, "gup": 1})["mb"] > 0          # ...unless it just raised guidance
+    assert pk.score({**good, "gr": 45, "gdel": -15}) == {}           # delivered far below its guidance
+    assert pk.score({**good, "gr": 32, "gdel": -2})["mb"] > 0        # roughly delivered
+    assert pk.score({**good, "yw": 1})["mb"] == min(100, base + pk.YOUR_WINNER_BONUS)
+    assert pk.score({**good, "aw": 1})["mb"] == min(100, base + pk.APP_WINNER_BONUS)
+    assert any("slowed" in b for b in pk.thesis_breaks({**good, "rgt": 18}))

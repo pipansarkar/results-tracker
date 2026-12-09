@@ -298,7 +298,7 @@ List<String> explain(int q, StockMetrics m, Company? c) {
       if (m.multibagger != null) {
         out.add(
           'Multibagger Potential ${m.multibagger!.round()}/100: a good business (healthy margins and '
-          'return on capital), growing fast (sales 20%+ a year, and in at least 2 of the last 4 quarters) '
+          'return on capital), growing fast (sales 25%+ a year, and in at least 2 of the last 4 quarters) '
           'without one-off gains, with a recent concall or investor presentation that is not '
           'negative, no serious red flags, not cyclical.',
         );
