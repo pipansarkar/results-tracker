@@ -2991,10 +2991,10 @@ def main() -> None:
                 import picks as _pk
                 # Rebuild now (not only on a new trading day) when the screener
                 # or the picking rules changed, so new picks appear right away.
-                first = (pipe.state.get("screenerV") != 6 or pipe.state.get("picksRules") != _pk.RULES) \
+                first = (pipe.state.get("screenerV") != 7 or pipe.state.get("picksRules") != _pk.RULES) \
                     and pipe.budget_ok("screener rebuild", read_limit=READ_SOFT - 5000)
                 pipe.process_screener(force=first)
-                pipe.state["screenerV"] = 6  # 6: + Sector Tracker
+                pipe.state["screenerV"] = 7  # 7: your sectors in the Sector Tracker
             except Exception as e:  # ratios must never block results/summaries
                 log.warning("screener failed: %s", e)
         if not symbols:
