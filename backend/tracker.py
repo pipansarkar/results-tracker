@@ -309,8 +309,8 @@ def sector_tag(theme: Dict, rows: List[Dict]) -> Optional[str]:
     labels = [r.get("secl") for r in rows if r.get("secl")]
     if labels and labels.count("Headwind") * 2 > len(labels):
         return "Strong headwind"
-    if any(r.get("cyl") or r.get("cyc") for r in rows):
-        return "Cyclical"
+    if sum(1 for r in rows if r.get("cyl") or r.get("cyc")) * 2 > len(rows):
+        return "Cyclical"  # most of the sector, not one company
     if labels and labels.count("Tailwind") * 2 > len(labels):
         return "Tailwind"
     return None
