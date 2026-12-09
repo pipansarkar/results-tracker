@@ -30,15 +30,15 @@ PARTS = ("growth", "compound", "smart", "undiscovered", "price", "mgmt", "sector
 # Results surprise, compounding, under-discovered and smart money are not
 # scored (your choice, 2026-12-09): growth and management's outlook lead.
 REMOVED = ("compound", "smart", "undiscovered", "surprise")
-WEIGHTS = {"growth": 54, "compound": 0, "smart": 0, "undiscovered": 0, "price": 7, "mgmt": 24, "sector": 8,
-           "visibility": 7, "surprise": 0}
+WEIGHTS = {"growth": 50, "compound": 0, "smart": 0, "undiscovered": 0, "price": 5, "mgmt": 22, "sector": 8,
+           "visibility": 15, "surprise": 0}
 MIN_W, MAX_W = 3, 60
 # Never tuned below these: past growth and what management says are the core of the picker.
-FLOORS = {"growth": 45.0, "mgmt": 20.0}
+FLOORS = {"growth": 45.0, "mgmt": 20.0, "visibility": 15.0}
 N_PICKS = 20
 ML_SHARE = 0.5  # once the ML model passes its test, half of the score
 # Bump when the picking rules change: the current month's list is then remade.
-RULES = "2026-12-09 v29 no surprise/compounding/under-discovered/smart-money weight"
+RULES = "2026-12-09 v30 visibility 15%"
 LESSON_DAYS = 180
 PART_LABELS = {"growth": "growth", "compound": "compounding", "smart": "smart-money buying",
                "undiscovered": "under-discovered", "price": "price strength", "mgmt": "management",
