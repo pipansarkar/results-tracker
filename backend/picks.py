@@ -27,15 +27,18 @@ PARTS = ("growth", "compound", "smart", "undiscovered", "price", "mgmt", "sector
 # Where the company is going matters more than where it has been: a recent
 # concall / analyst / investor meet is required (see forward_ok) and its
 # signals (management 18 + visibility 7) are a quarter of the score.
-WEIGHTS = {"growth": 40, "compound": 11, "smart": 6, "undiscovered": 3, "price": 5, "mgmt": 18, "sector": 6,
-           "visibility": 5, "surprise": 6}
-MIN_W, MAX_W = 3, 45
+# Results surprise, compounding, under-discovered and smart money are not
+# scored (your choice, 2026-12-09): growth and management's outlook lead.
+REMOVED = ("compound", "smart", "undiscovered", "surprise")
+WEIGHTS = {"growth": 54, "compound": 0, "smart": 0, "undiscovered": 0, "price": 7, "mgmt": 24, "sector": 8,
+           "visibility": 7, "surprise": 0}
+MIN_W, MAX_W = 3, 60
 # Never tuned below these: past growth and what management says are the core of the picker.
-FLOORS = {"growth": 35.0, "mgmt": 18.0}
+FLOORS = {"growth": 45.0, "mgmt": 20.0}
 N_PICKS = 20
 ML_SHARE = 0.5  # once the ML model passes its test, half of the score
 # Bump when the picking rules change: the current month's list is then remade.
-RULES = "2026-12-06 v28 threat check applied, broad industries capped"
+RULES = "2026-12-09 v29 no surprise/compounding/under-discovered/smart-money weight"
 LESSON_DAYS = 180
 PART_LABELS = {"growth": "growth", "compound": "compounding", "smart": "smart-money buying",
                "undiscovered": "under-discovered", "price": "price strength", "mgmt": "management",
@@ -397,12 +400,12 @@ def failed_checks(r: Dict) -> str:
 
 
 def regime_weights(weights: Dict[str, float], regime: Optional[str]) -> Dict[str, float]:
-    """In a falling market momentum tends to crash: lean on quality instead."""
+    """In a falling market momentum tends to crash: lean on management's outlook instead."""
     if regime != "down":
         return weights
     w = dict(weights)
     w["price"] = w.get("price", 0) * 0.5
-    w["compound"] = w.get("compound", 0) * 1.5
+    w["mgmt"] = w.get("mgmt", 0) + w["price"]  # the half taken from price
     return w
 
 
@@ -421,7 +424,7 @@ def score(r: Dict, weights: Optional[Dict[str, float]] = None, history: bool = F
     if not have:
         return {}
     mb = round(sum(v * x for v, x in have) / sum(x for _, x in have))
-    out = {"mb": mb, "mbx": [p[k] for k in PARTS]}
+    out = {"mb": mb, "mbx": [None if k in REMOVED else p[k] for k in PARTS]}
     if not history and new_listing(r):
         out.update(mb=max(0, mb - NEW_LISTING_PENALTY), nl=1)  # shorter record: rank a little lower
     if not history and (r.get("thr") or 0) == 1:
@@ -604,7 +607,7 @@ def tune(prior: Dict[str, float], ics: Dict[str, float], step: float = 0.3) -> D
     """Move weights a step toward evidence: parts whose scores predicted
     12-month winners (mean rank correlation) gain weight; useless or harmful
     ones shrink. Bounded per part, renormalised to 100."""
-    target = {k: max(ics.get(k, 0.0), 0.0) for k in PARTS}
+    target = {k: (0.0 if k in REMOVED else max(ics.get(k, 0.0), 0.0)) for k in PARTS}
     tot = sum(target.values())
     if tot <= 0:
         return dict(prior)
@@ -622,18 +625,19 @@ def tune(prior: Dict[str, float], ics: Dict[str, float], step: float = 0.3) -> D
 
 def with_floors(weights: Dict[str, float]) -> Dict[str, float]:
     """Normalise to 100 and hold the floors; other parts share the rest in proportion."""
-    s = sum(weights.get(k, 0) for k in PARTS) or 1
-    out = {k: weights.get(k, 0) / s * 100 for k in PARTS}
+    weights = {k: (0 if k in REMOVED else weights.get(k, 0)) for k in PARTS}
+    s = sum(weights.values()) or 1
+    out = {k: weights[k] / s * 100 for k in PARTS}
     fixed: Dict[str, float] = {}
     for _ in range(len(FLOORS) + 1):  # lifting one part can push another under its floor
         low = {k: f for k, f in FLOORS.items() if k not in fixed and out.get(k, 0) < f}
         if not low:
             break
         fixed.update(low)
-        rest = {k: v for k, v in out.items() if k not in fixed}
+        rest = {k: v for k, v in out.items() if k not in fixed and k not in REMOVED}
         room = 100 - sum(fixed.values())
         tot = sum(rest.values()) or 1
-        out = {**{k: v / tot * room for k, v in rest.items()}, **fixed}
+        out = {**{k: 0.0 for k in REMOVED}, **{k: v / tot * room for k, v in rest.items()}, **fixed}
     return {k: round(out[k], 1) for k in PARTS}
 
 

@@ -995,7 +995,8 @@ def test_spike_guard_health_lessons_and_weight_learning():
                              "price": 0.06, "sector": 0.05})
     assert abs(sum(w.values()) - 100) < 0.5
     assert w["growth"] >= pk.FLOORS["growth"] and w["undiscovered"] <= pk.WEIGHTS["undiscovered"]
-    assert all(pk.MIN_W - 0.5 <= v <= pk.MAX_W + 0.5 for v in w.values())
+    assert all(pk.MIN_W - 0.5 <= v <= pk.MAX_W + 0.5 for k, v in w.items() if k not in pk.REMOVED)
+    assert all(w[k] == 0 for k in pk.REMOVED)          # not scored at all
 
 
 def test_cyclical_businesses_are_not_picked():

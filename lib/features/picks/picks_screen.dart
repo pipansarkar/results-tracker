@@ -83,9 +83,9 @@ class _Intro extends StatelessWidget {
         padding: EdgeInsets.all(16),
         child: Text(
           'The 20 stocks with the highest Multibagger Potential, chosen '
-          'automatically each month and spread across sectors (at most 3 per '
-          'sector, 2 per industry): strong steady growth, a compounding '
-          'engine, smart-money buying, still under-discovered, and no '
+          'automatically each month and spread across sectors (at most 2 per '
+          'sector, 2 per industry): fast, lasting sales growth, confident '
+          'management guidance, price strength, a sector in favour, and no '
           'serious red flags. Every list is kept and tracked below, so you '
           'can see how the picker really does. Most picks will not become '
           'multibaggers; this improves the odds, it does not promise them.',
@@ -325,7 +325,7 @@ class _Weights extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
-    final items = weights.entries.toList()
+    final items = weights.entries.where((e) => e.value > 0).toList()
       ..sort((a, b) => b.value.compareTo(a.value));
     return Card(
       margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
