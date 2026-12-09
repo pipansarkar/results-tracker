@@ -9,6 +9,16 @@ import 'package:results_tracker/data/seed_repository.dart';
 import 'package:results_tracker/models/models.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+/// Open a tool from the More tab.
+Future<void> openMore(WidgetTester tester, String item) async {
+  await tester.tap(find.text('More').last);
+  await tester.pumpAndSettle();
+  await tester.ensureVisible(find.text(item).first);
+  await tester.pumpAndSettle();
+  await tester.tap(find.text(item).first);
+  await tester.pumpAndSettle();
+}
+
 Future<void> pumpApp(WidgetTester tester) async {
   SharedPreferences.setMockInitialValues({});
   final prefs = await SharedPreferences.getInstance();
@@ -242,19 +252,13 @@ void main() {
     expect(find.text('Biggest profit growth'), findsOneWidget);
     await tester.pageBack();
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Deals').first);
-    await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Deals').first);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Deals').first);
-    await tester.pumpAndSettle();
+    await openMore(tester, 'Big deals');
     expect(find.textContaining('Block deal'), findsWidgets);
   });
 
   testWidgets('Calendar shows upcoming and past events', (tester) async {
     await pumpApp(tester);
-    await tester.tap(find.text('Calendar').last);
-    await tester.pumpAndSettle();
+    await openMore(tester, 'Calendar');
     expect(find.text('Results Calendar'), findsOneWidget);
     expect(find.text('Upcoming'), findsOneWidget);
     expect(find.textContaining('Concall'), findsWidgets);
@@ -273,6 +277,8 @@ void main() {
     expect(find.textContaining('Investor conference'), findsWidgets);
     expect(find.textContaining('Reported'), findsNothing);
 
+    await tester.pageBack();
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Portfolio').last);
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(Tab, 'Watchlist'));
@@ -284,10 +290,7 @@ void main() {
     tester,
   ) async {
     await pumpApp(tester);
-    final link = find.text('Tracker').first;
-    await tester.ensureVisible(link);
-    await tester.pumpAndSettle();
-    await tester.tap(link);
+    await tester.tap(find.text('Tracker').last);
     await tester.pumpAndSettle();
     expect(find.text('Sector Tracker'), findsOneWidget);
     expect(find.text('Hospitals'), findsOneWidget);
@@ -397,6 +400,7 @@ void main() {
     tester,
   ) async {
     await pumpApp(tester);
+    await openMore(tester, 'Daily briefing');
     await tester.scrollUntilVisible(
       find.text('Market mood'),
       300,
@@ -698,10 +702,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // IPOs.
-    await tester.ensureVisible(find.text('IPOs').first);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('IPOs').first);
-    await tester.pumpAndSettle();
+    await openMore(tester, 'IPOs');
     expect(find.textContaining('Bright Energy'), findsOneWidget);
     await tester.tap(find.textContaining('Bright Energy'));
     await tester.pumpAndSettle();
@@ -712,12 +713,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // Order wins feed.
-    await tester.ensureVisible(find.text('Orders').first);
-    await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Orders').first);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Orders').first);
-    await tester.pumpAndSettle();
+    await openMore(tester, 'Order wins');
     expect(find.textContaining('of annual revenue'), findsWidgets);
     await tester.pageBack();
     await tester.pumpAndSettle();

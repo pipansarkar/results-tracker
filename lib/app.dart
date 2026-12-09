@@ -39,10 +39,7 @@ GoRouter buildRouter() => GoRouter(
         ),
         StatefulShellBranch(
           routes: [
-            GoRoute(
-              path: '/calendar',
-              builder: (_, _) => const CalendarScreen(),
-            ),
+            GoRoute(path: '/tracker', builder: (_, _) => const TrackerScreen()),
           ],
         ),
         StatefulShellBranch(
@@ -80,7 +77,7 @@ GoRouter buildRouter() => GoRouter(
     GoRoute(path: '/briefing', builder: (_, _) => const BriefingScreen()),
     GoRoute(path: '/holdings', builder: (_, _) => const HoldingsScreen()),
     GoRoute(path: '/sectors', builder: (_, _) => const SectorsScreen()),
-    GoRoute(path: '/tracker', builder: (_, _) => const TrackerScreen()),
+    GoRoute(path: '/calendar', builder: (_, _) => const CalendarScreen()),
     GoRoute(
       path: '/tracker-auto',
       builder: (_, _) => const AutoSectorsScreen(),
@@ -143,9 +140,9 @@ class _Shell extends StatelessWidget {
           label: 'Today',
         ),
         NavigationDestination(
-          icon: Icon(Icons.calendar_month_outlined),
-          selectedIcon: Icon(Icons.calendar_month),
-          label: 'Calendar',
+          icon: Icon(Icons.table_chart_outlined),
+          selectedIcon: Icon(Icons.table_chart),
+          label: 'Tracker',
         ),
         NavigationDestination(
           icon: Icon(Icons.filter_alt_outlined),

@@ -8,7 +8,6 @@ import '../../data/providers.dart';
 import '../../data/repository.dart';
 import '../../models/models.dart';
 import '../../widgets/common.dart';
-import '../../widgets/market_mood.dart';
 import '../briefing/briefing_screen.dart';
 
 enum _Filter { all, watchlist, profitUp, profitDown, movers }
@@ -114,7 +113,6 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
                       if (e.type == EventType.results) e,
               ].length,
             ),
-            const _QuickActions(),
             _WatchlistToday(
               results: items.where((i) => watch.contains(i.symbol)).toList(),
               calls: todayCalls.where((e) => watch.contains(e.symbol)).toList(),
@@ -174,7 +172,7 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
             SectionHeader(
               'Concalls today',
               trailing: TextButton(
-                onPressed: () => context.go('/calendar'),
+                onPressed: () => context.push('/calendar'),
                 child: const Text('Calendar'),
               ),
             ),
@@ -209,9 +207,6 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
                   ],
                 ),
               ),
-            const MarketMoodCard(),
-            _ComingUp(days: calendar.value ?? const []),
-            const _OrdersAndIpos(),
           ],
         ),
       ),
@@ -457,108 +452,6 @@ class _Hero extends ConsumerWidget {
 
 // ------------------------------------------------------------ quick actions
 
-class _QuickActions extends StatelessWidget {
-  const _QuickActions();
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final actions = <(IconData, String, VoidCallback)>[
-      (Icons.filter_alt_outlined, 'Screener', () => context.go('/screener')),
-      (
-        Icons.calendar_month_outlined,
-        'Calendar',
-        () => context.go('/calendar'),
-      ),
-      (
-        Icons.assignment_turned_in_outlined,
-        'Orders',
-        () => context.push('/orders'),
-      ),
-      (
-        Icons.account_balance_wallet_outlined,
-        'Holdings',
-        () => context.go('/watchlist'),
-      ),
-      (Icons.auto_awesome, 'Picks', () => context.push('/picks')),
-      (Icons.table_chart_outlined, 'Tracker', () => context.push('/tracker')),
-      (Icons.pie_chart_outline, 'Sectors', () => context.push('/sectors')),
-      (Icons.star_outline, 'Investors', () => context.push('/superstars')),
-      (Icons.rocket_launch_outlined, 'IPOs', () => context.push('/ipos')),
-      (Icons.handshake_outlined, 'Deals', () => context.push('/deals')),
-      (Icons.leaderboard_outlined, 'Season', () => context.push('/season')),
-      (Icons.compare_arrows, 'Compare', () => context.push('/compare')),
-    ];
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(8, 10, 8, 0),
-      child: LayoutBuilder(
-        builder: (context, box) {
-          final w =
-              box.maxWidth /
-              4.6; // a part of the 5th shows: there's more to scroll
-          // One compact, horizontally scrolling row, so today's results stay
-          // near the top of the screen.
-          return SizedBox(
-            height: 86,
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 4),
-              child: Row(
-                children: [
-                  for (final (icon, label, onTap) in actions)
-                    SizedBox(
-                      width: w,
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(14),
-                        onTap: onTap,
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 6),
-                          child: Column(
-                            children: [
-                              Container(
-                                width: 46,
-                                height: 46,
-                                decoration: BoxDecoration(
-                                  gradient: LinearGradient(
-                                    colors: [
-                                      scheme.primaryContainer,
-                                      scheme.primaryContainer.withValues(
-                                        alpha: 0.55,
-                                      ),
-                                    ],
-                                    begin: Alignment.topLeft,
-                                    end: Alignment.bottomRight,
-                                  ),
-                                  borderRadius: BorderRadius.circular(15),
-                                ),
-                                child: Icon(
-                                  icon,
-                                  color: scheme.primary,
-                                  size: 22,
-                                ),
-                              ),
-                              const SizedBox(height: 6),
-                              Text(
-                                label,
-                                style: Theme.of(context).textTheme.labelSmall
-                                    ?.copyWith(fontWeight: FontWeight.w600),
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          );
-        },
-      ),
-    );
-  }
-}
-
 // --------------------------------------------------------- watchlist today
 
 class _WatchlistToday extends StatelessWidget {
@@ -791,195 +684,4 @@ class _Metric extends StatelessWidget {
 
 // --------------------------------------------------------------- coming up
 
-class _ComingUp extends StatelessWidget {
-  const _ComingUp({required this.days});
-  final List<CalendarDay> days;
-
-  @override
-  Widget build(BuildContext context) {
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    final next = days
-        .where((d) => d.date.isAfter(today) && d.events.isNotEmpty)
-        .take(5)
-        .toList();
-    if (next.isEmpty) return const SizedBox.shrink();
-    final scheme = Theme.of(context).colorScheme;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const SectionHeader('Coming up'),
-        SizedBox(
-          height: 112,
-          child: ListView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            children: [
-              for (final d in next)
-                Builder(
-                  builder: (context) {
-                    final results = d.events
-                        .where((e) => e.type == EventType.results)
-                        .toList();
-                    final calls = d.events
-                        .where((e) => e.type == EventType.concall)
-                        .length;
-                    final diff = d.date.difference(today).inDays;
-                    return SizedBox(
-                      width: 168,
-                      child: Card(
-                        margin: const EdgeInsets.only(right: 8, bottom: 4),
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(14),
-                          onTap: () => context.go('/calendar'),
-                          child: Padding(
-                            padding: const EdgeInsets.all(12),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  diff == 1
-                                      ? 'Tomorrow'
-                                      : dayFormat.format(d.date),
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.w800,
-                                    color: scheme.primary,
-                                  ),
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  '${results.length} result${results.length == 1 ? '' : 's'} · $calls concall${calls == 1 ? '' : 's'}',
-                                  style: const TextStyle(fontSize: 12),
-                                ),
-                                const Spacer(),
-                                Text(
-                                  results
-                                      .take(3)
-                                      .map((e) => e.symbol)
-                                      .join(', '),
-                                  style: Theme.of(context).textTheme.bodySmall,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                    );
-                  },
-                ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-}
-
 // ------------------------------------------------------ order wins & IPOs
-
-class _OrdersAndIpos extends ConsumerWidget {
-  const _OrdersAndIpos();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final orders = [...?ref.watch(ordersProvider).value]
-      ..sort((a, b) => b.item.date.compareTo(a.item.date));
-    final ipos = ref.watch(iposProvider).value;
-    final t = Theme.of(context).textTheme;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        SectionHeader(
-          'Order wins',
-          trailing: TextButton(
-            onPressed: () => context.push('/orders'),
-            child: const Text('See all'),
-          ),
-        ),
-        if (orders.isEmpty)
-          const Padding(
-            padding: EdgeInsets.symmetric(horizontal: 16),
-            child: Text('Latest contracts won by companies appear here.'),
-          )
-        else
-          Card(
-            child: Column(
-              children: [
-                for (final o in orders.take(3))
-                  ListTile(
-                    dense: true,
-                    leading: const Icon(Icons.assignment_turned_in_outlined),
-                    title: Text(o.name, overflow: TextOverflow.ellipsis),
-                    subtitle: Text(
-                      [
-                        dayFormat.format(o.item.date),
-                        if (o.item.pctRevenue != null)
-                          '${o.item.pctRevenue!.toStringAsFixed(1)}% of revenue',
-                      ].join(' · '),
-                    ),
-                    trailing: Text(
-                      o.item.valueCr == null ? '' : crore(o.item.valueCr),
-                      style: const TextStyle(fontWeight: FontWeight.w800),
-                    ),
-                    onTap: () => context.push(
-                      '/company/${Uri.encodeComponent(o.symbol)}',
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        SectionHeader(
-          'IPOs',
-          trailing: TextButton(
-            onPressed: () => context.push('/ipos'),
-            child: const Text('See all'),
-          ),
-        ),
-        if (ipos == null || (ipos.open.isEmpty && ipos.upcoming.isEmpty))
-          const Padding(
-            padding: EdgeInsets.symmetric(horizontal: 16),
-            child: Text('No IPOs open or upcoming right now.'),
-          )
-        else
-          Card(
-            child: Column(
-              children: [
-                for (final i in [...ipos.open, ...ipos.upcoming].take(3))
-                  ListTile(
-                    dense: true,
-                    leading: Icon(
-                      Icons.rocket_launch_outlined,
-                      color: i.status == 'open' ? gainColor : null,
-                    ),
-                    title: Text(i.name, overflow: TextOverflow.ellipsis),
-                    subtitle: Text(
-                      [
-                        i.status == 'open' ? 'Open now' : 'Upcoming',
-                        if (i.sme) 'SME',
-                        if ((i.priceBand ?? '').isNotEmpty)
-                          i.priceBand!.replaceAll('Rs.', '₹'),
-                      ].join(' · '),
-                      style: t.bodySmall,
-                    ),
-                    trailing: i.totalTimes == null
-                        ? null
-                        : Text(
-                            '${i.totalTimes!.toStringAsFixed(1)}x',
-                            style: TextStyle(
-                              fontWeight: FontWeight.w800,
-                              color: i.totalTimes! >= 1 ? gainColor : null,
-                            ),
-                          ),
-                    onTap: () =>
-                        context.push('/ipo/${Uri.encodeComponent(i.symbol)}'),
-                  ),
-              ],
-            ),
-          ),
-      ],
-    );
-  }
-}
