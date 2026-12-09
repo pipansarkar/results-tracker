@@ -1838,7 +1838,7 @@ class Pipeline:
             # Weekly news check: stocks near the picker list, plus your
             # holdings' and watchlists' usual suspects (growing, not cyclical).
             near = [r for r in rows if (r.get("gs") or 0) >= 55 and pk.growing_now(r) and not r.get("cyl")
-                    and not r.get("cyc") and (r.get("mc") or 1e9) <= 20000]
+                    and not r.get("cyc") and (r.get("mc") or 1e9) <= pk.MAX_MCAP]
             near.sort(key=lambda r: (r.get("mb") is None, -(r.get("gs") or 0)))
             self.state["newsQueue"] = [r["s"] for r in near[:150]]
             self.state["threatQueue"] = list(dict.fromkeys(r["ind"] for r in near[:150] if r.get("ind")))
@@ -2004,7 +2004,7 @@ class Pipeline:
             import picks as pk
             rows = [r for _, d in self.store.list("screener") for r in d.get("items", [])]
             near = [r for r in rows if (r.get("gs") or 0) >= 55 and pk.growing_now(r) and not r.get("cyl")
-                    and not r.get("cyc") and (r.get("mc") or 1e9) <= 20000]
+                    and not r.get("cyc") and (r.get("mc") or 1e9) <= pk.MAX_MCAP]
             near.sort(key=lambda r: (r.get("mb") is None, -(r.get("gs") or 0)))
             self.state["newsQueue"] = [r["s"] for r in near[:150]]
         queue = [s for s in self.state.get("newsQueue", []) if s in self.universe and done.get(s, "") < cutoff]

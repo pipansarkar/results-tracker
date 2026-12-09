@@ -35,10 +35,10 @@ WEIGHTS = {"growth": 50, "compound": 0, "smart": 0, "undiscovered": 0, "price": 
 MIN_W, MAX_W = 3, 60
 # Never tuned below these: past growth and what management says are the core of the picker.
 FLOORS = {"growth": 45.0, "mgmt": 20.0, "visibility": 15.0}
-N_PICKS = 20
+N_PICKS = 25
 ML_SHARE = 0.5  # once the ML model passes its test, half of the score
 # Bump when the picking rules change: the current month's list is then remade.
-RULES = "2026-12-09 v32 25%+ sales, guided 15%+, no delivery check, sector winners first"
+RULES = "2026-12-09 v33 no 3-year record, size ₹50k Cr, your winners may miss one soft rule"
 LESSON_DAYS = 180
 PART_LABELS = {"growth": "growth", "compound": "compounding", "smart": "smart-money buying",
                "undiscovered": "under-discovered", "price": "price strength", "mgmt": "management",
@@ -377,21 +377,37 @@ def red_flags(r: Dict) -> int:
     return max(rf, 0)
 
 
+MAX_MCAP = 50000  # ₹ Cr: bigger companies rarely multiply
+
+
+def size_ok(r: Dict) -> bool:
+    return r.get("mc") is not None and r["mc"] <= MAX_MCAP and (r.get("liq") is None or r["liq"] >= 1.0)
+
+
+def mgmt_ok(r: Dict, history: bool = False) -> bool:
+    return (history or forward_ok(r)) and not management_negative(r)
+
+
 def eligible(r: Dict, history: bool = False) -> bool:
     """history: a past snapshot for the backtest, where concall data can't be
-    reconstructed, so the management requirement is skipped (all else applies)."""
+    reconstructed, so the management requirement is skipped (all else applies).
+    Your sector winners may miss one soft rule (size or management). The
+    3-year record isn't required: the current growth phase is what counts."""
     g = r.get
-    return (not g("sme")  # SME: half-yearly results don't fit the quarterly checks
+    hard = (not g("sme")  # SME: half-yearly results don't fit the quarterly checks
             and g("gs") is not None and g("gs") >= 55 and (g("evf") or 0) == 0 and red_flags(r) <= 1
-            and growing_now(r) and durable_growth(r, history) and quality_ok(r, history) and (history or forward_ok(r))
-            and not cyclical_by_numbers(r) and proven_record(r, history)
-            and not is_holding(g("ind") or "") and not management_negative(r)
+            and growing_now(r) and durable_growth(r, history) and quality_ok(r, history)
+            and not cyclical_by_numbers(r)
+            and not is_holding(g("ind") or "")
             and not g("cyc") and not g("cyl") and not is_cyclical(g("sec") or "", g("ind") or "")
-            and not is_seasonal(r) and (g("thr") or 0) < 2 and g("secl") != "Headwind"
-            and g("mc") is not None and g("mc") <= 20000 and (g("liq") is None or g("liq") >= 1.0))
+            and not is_seasonal(r) and (g("thr") or 0) < 2 and g("secl") != "Headwind")
+    if not hard:
+        return False
+    soft_fails = (not size_ok(r)) + (not mgmt_ok(r, history))
+    return soft_fails == 0 or (soft_fails == 1 and bool(g("yw")) and not history)
 
 
-CHECKS = ("growth", "lasting", "quality", "mgmt", "cyclical", "threat", "record", "safety", "size")
+CHECKS = ("growth", "lasting", "quality", "mgmt", "cyclical", "threat", "safety", "size")
 
 
 def checklist(r: Dict) -> Dict[str, bool]:
@@ -401,14 +417,13 @@ def checklist(r: Dict) -> Dict[str, bool]:
         "growth": growing_now(r),
         "lasting": durable_growth(r),
         "quality": quality_ok(r),
-        "mgmt": forward_ok(r) and not management_negative(r),
+        "mgmt": mgmt_ok(r),
         "cyclical": not (g("cyc") or g("cyl") or cyclical_by_numbers(r) or is_cyclical(g("sec") or "", g("ind") or "")
                          or is_seasonal(r)),
         "threat": (g("thr") or 0) < 2,
-        "record": proven_record(r),
         "safety": (g("evf") or 0) == 0 and red_flags(r) <= 1 and not is_holding(g("ind") or "")
                   and g("secl") != "Headwind",
-        "size": g("mc") is not None and g("mc") <= 20000 and (g("liq") is None or g("liq") >= 1.0),
+        "size": size_ok(r),
     }
 
 

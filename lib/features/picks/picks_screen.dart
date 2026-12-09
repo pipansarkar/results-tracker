@@ -82,7 +82,7 @@ class _Intro extends StatelessWidget {
       child: const Padding(
         padding: EdgeInsets.all(16),
         child: Text(
-          'The 20 stocks with the highest Multibagger Potential, chosen '
+          'The 25 stocks with the highest Multibagger Potential, chosen '
           'automatically each month and spread across sectors (at most 2 per '
           'sector, 2 per industry): fast, lasting sales growth, confident '
           'management guidance, price strength, a sector in favour, and no '

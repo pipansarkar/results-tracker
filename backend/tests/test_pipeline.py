@@ -930,11 +930,12 @@ def test_multibagger_score_gates_and_track_record():
             "iroce": 30, "gyrs": 5, "cc": 1.0, "pb12": 0.3, "inst": 4, "calls12": 1, "promise": 90}
     assert 60 < pk.score(good)["mb"] <= 100
     assert pk.score({**good, "evf": 1}) == {}       # auditor exit etc.
-    assert pk.score({**good, "mc": 50000}) == {}     # too big to multiply easily
+    assert pk.score({**good, "mc": 60000}) == {}     # too big to multiply easily
+    assert pk.score({**good, "mc": 60000, "yw": 1})["mb"] > 0   # your sector winner may miss one soft rule
     assert pk.score({**good, "liq": 0.1}) == {}      # too illiquid
     rows = [{**good, "s": f"S{i}", "mb": i, "p": 100} for i in range(30)]
     top = pk.choose(rows)
-    assert len(top) == 20 and top[0]["s"] == "S29"
+    assert len(top) == pk.N_PICKS and top[0]["s"] == "S29"
     prices = {("S29", "2026-01-02"): 100, ("S29", "2026-11-30"): 250}
     out = pk.track({"2026-01": {"date": "2026-01-02", "items": top[:1]}},
                    lambda s, d: prices.get((s, d)), lambda d: 0.05, date(2026, 11, 30))
@@ -1094,9 +1095,9 @@ def test_picker_backtest_uses_only_past_data_and_counts_multibaggers():
     bt = pk.backtest(snaps, lambda s, t: prices.get((s, t)), sector_of, industry_of, years=(2021,))
     assert len(bt) == 1
     b = bt[0]
-    assert b["start"] == "2021-12-31" and b["n"] == 20
+    assert b["start"] == "2021-12-31" and b["n"] == pk.N_PICKS
     assert "S0" not in b["picks"]        # steel: cyclical, excluded
-    assert b["x2"] == 20 and b["avg"] == 200.0 and b["bench"] < b["avg"]
+    assert b["x2"] == pk.N_PICKS and b["avg"] == 200.0 and b["bench"] < b["avg"]
     assert b["baseX2"] == 50.0
 
 
@@ -1449,11 +1450,11 @@ def test_cyclicals_by_their_numbers_and_one_year_wonders_are_not_picked():
     assert pk.score({**good, "pdy": 2, "mdd": 6, "mddr": 30}) == {}
     assert pk.score({**good, "pdy": 0, "mdd": 17.3, "mddr": 22})["mb"] > 0  # Tips: 78% -> 60% is no cycle
     assert pk.score({**good, "pdy": 1, "mdd": 3, "mddr": 20})["mb"] > 0     # a normal dip is fine
-    assert pk.score({**good, "yrs": 6, "gyrs": 1}) == {}        # sales fell last year
-    assert pk.score({**good, "r3y": 8}) == {}                   # slow over 3 years
+    assert pk.score({**good, "yrs": 6, "gyrs": 1})["mb"] > 0    # no 3-year record rule: the current phase counts
+    assert pk.score({**good, "r3y": 8})["mb"] > 0
     # Short NSE history (moved from SME): judged on quarters.
     assert pk.score({**good, "yrs": 1, "gyrs": 0, "r3y": None, "qrec": 5})["mb"] > 0   # Vintage Coffee
-    assert pk.score({**good, "yrs": 1, "gyrs": 0, "r3y": None, "qrec": 2, "qyy": 8}) == {}
+    assert pk.score({**good, "yrs": 1, "gyrs": 0, "r3y": None, "qrec": 2, "qyy": 8})["mb"] > 0  # record not required
     assert pk.score({**good, "liq": 0.5}) == {}                 # hard to trade
     assert pk.is_cyclical("Consumer Durables", "Plywood and laminates")
     assert not pk.is_cyclical("Fast Moving Consumer Goods", "Coffee Processing")
@@ -1499,7 +1500,7 @@ def test_promise_vs_delivery_streak_checklist_and_thesis_breaks():
     assert pk.management_part({**good, "gup": 3, "gdel": 5}) > pk.management_part({**good, "gup": 0, "gdel": -10})
     assert pk.failed_checks(good) == ""
     assert pk.failed_checks({**good, "roce": 5}) == "quality"
-    assert set(pk.failed_checks({**good, "pdy": 4, "mc": 50000}).split(",")) == {"cyclical", "size"}
+    assert set(pk.failed_checks({**good, "pdy": 4, "mc": 60000}).split(",")) == {"cyclical", "size"}
     h = pk.health({**good, "gd": -1, "gdel": -12, "rg": 8, "gr": 20, "pb12": -3})
     assert h["hs"] == "weakening" and h["hsw"][0] == "Management cut its guidance"
     assert any("behind guidance" in w for w in h["hsw"])
@@ -1579,9 +1580,9 @@ def test_list_fills_to_20_with_a_third_per_sector_only_when_needed():
             for i in range(4)]
     out = pk.choose(rows)
     secs = [x["sec"] for x in out]
-    assert len(out) == 20 and max(secs.count(s) for s in "ABCDEFG") == 3 and min(secs.count(s) for s in "ABCDEFG") >= 2
+    assert len(out) == 21 and max(secs.count(s) for s in "ABCDEFG") == 3 and min(secs.count(s) for s in "ABCDEFG") >= 2
     many = [{"s": f"S{k}", "mb": 50 + k, "sec": f"Sec{k}", "ind": f"I{k}"} for k in range(25)]
-    assert len(pk.choose(many)) == 20                                   # enough sectors: 2-per-sector holds
+    assert len(pk.choose(many)) == 25                                   # enough sectors: 2-per-sector holds
 
 
 THREAT_RSS = """<rss><channel>
