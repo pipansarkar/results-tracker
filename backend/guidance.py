@@ -223,7 +223,7 @@ def call_info(concalls: List[Dict], items: List[Dict]) -> Dict:
         # Coverage: calls in the last 12 months; promise keeping; tone trend.
         last_d = date.fromisoformat(last["date"][:10])
         out["calls12"] = sum(1 for c in calls if (last_d - date.fromisoformat(c["date"][:10])).days <= 365)
-        prom = [p for p in (last.get("summary") or {}).get("promises") or [] if p.get("status") != "new"]
+        prom = [p for p in __import__("call_numbers").summary_of(last).get("promises") or [] if p.get("status") != "new"]
         if len(prom) >= 2:
             kept = sum(p.get("status") in ("completed", "on_track") for p in prom)
             out["promise"] = round(kept / len(prom) * 100)

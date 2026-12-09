@@ -23,7 +23,7 @@ from typing import Dict, Iterable, List, Optional, Tuple
 
 from summarize import QuotaExceeded, generate_json
 
-VERSION = 1
+VERSION = 2  # 2: concall notes read from summary.en (were empty)
 BATCH = 8
 PEERS = 6           # shown first per theme: leaders by size + fastest growers
 MAX_PER_THEME = 25  # tracked per theme (the rest of the sector, by size)
@@ -115,8 +115,6 @@ MICROCAP = dict(id="microcap", name="Microcaps (very high risk)", words=None, ta
                 kpis=[_ORDER, _CAPACITY, _CAPEX])
 
 DELIVERED = ["Overachieved", "Yes", "On track", "Margin missed", "Missed slightly", "Missed", "NA"]
-_DEL_PTS = {"Overachieved": 3, "Yes": 2.5, "On track": 2, "Margin missed": 0.8, "Missed slightly": 0.6,
-            "Missed": 0, "NA": 1}
 
 
 # Automatic sectors kept beside your own (sectors your list doesn't cover).
@@ -283,52 +281,119 @@ def extract(asks: List[Dict], api_key: Optional[str] = None) -> Dict[str, Dict]:
     return out
 
 
-def win_score(row: Dict, peer_growth: float) -> float:
-    """Who won the quarter: delivered what they promised, grew fastest,
-    margins held, guidance raised, confident management."""
-    s = _DEL_PTS.get(row.get("del") or "NA", 1) * 2
-    g = _growth(row)
-    if g is not None:
-        s += max(-2.0, min(3.0, (g - peer_growth) / 10))
+def _med(rows: List[Dict], f) -> Optional[float]:
+    vals = [v for v in (f(r) for r in rows) if v is not None]
+    return median(vals) if vals else None
+
+
+def _ttm_growth(r: Dict) -> Optional[float]:
+    return r.get("rgt") if r.get("rgt") is not None else r.get("rg")
+
+
+def _target(r: Dict) -> Optional[float]:
+    """Yearly growth management targets: this year's guidance, else the
+    multi-year revenue target's growth a year."""
+    return r.get("gr") if r.get("gr") is not None else r.get("tg")
+
+
+def _cap(v: float, lo: float, hi: float) -> float:
+    return max(lo, min(hi, v))
+
+
+_DEL_WIN = {"Overachieved": 2.0, "Yes": 1.5, "On track": 1.0, "NA": 0.5, "Margin missed": 0.0,
+            "Missed slightly": -0.5, "Missed": -1.5}
+
+
+MIN_WIN_GROWTH = 15.0  # % sales growth over 12 months to be a sector's winner
+
+
+def win_score(row: Dict, peers: Dict[str, Optional[float]], lender: bool = False) -> float:
+    """Who won the quarter, like a growth investor: 12-month sales growth
+    and the yearly growth management targets first, then margin, capacity
+    being added (capex) and order book, the latest quarter and whether
+    guidance was delivered. peers: sector medians."""
+    s = _DEL_WIN.get(row.get("del") or "NA", 0.5)
+    g = _ttm_growth(row)
+    if g is not None and peers.get("g") is not None:
+        s += _cap((g - peers["g"]) / 10, -2, 3)
+    q = row.get("rg")
+    if q is not None and peers.get("q") is not None:
+        s += _cap((q - peers["q"]) / 20, -1, 1.5)
+    t = _target(row)
+    if t is not None:
+        s += _cap((t - 25) / 10, -1.5, 2)
     if (row.get("gup") or 0) > 0:
-        s += 1
+        s += 0.5
     if row.get("gd") == -1:
         s -= 2
+    m = row.get("npm") if lender else row.get("ebm")
+    pm = peers.get("m")
+    if m is not None and pm is not None:
+        s += _cap((m - pm) / 5, -1, 1.5)
+    if not lender and row.get("ebm") is not None and row.get("gm") is not None and row["ebm"] < row["gm"] - 1.5:
+        s -= 0.5
+    if (row.get("cx") or 0) >= 20 or (row.get("ce") or 0) >= 20:
+        s += 1  # capex / capacity for the next leg of growth
+    ob = row.get("ob")
+    if ob is not None:
+        s += 1.5 if ob >= 2 else 1 if ob >= 1 else 0
     if row.get("tn") == 1:
         s += 0.5
     elif row.get("tn") == -1:
         s -= 1
-    if row.get("mt") is not None and row["mt"] < 0:
-        s -= 0.5
     return round(s, 2)
 
 
-def winners(rows: List[Dict]) -> Tuple[List[str], Dict[str, str]]:
-    """Up to 2 winners per theme, each with a reason; none if nobody delivered."""
-    gs = [g for g in (_growth(r) for r in rows) if g is not None]
-    mid = median(gs) if gs else 0.0
-    if any(r.get("ml") is not None for r in rows):  # your-winner model passed its test
-        scored = sorted(((8 * (r.get("ml") or 0), r) for r in rows), key=lambda x: -x[0])
+def peer_stats(rows: List[Dict], lender: bool = False) -> Dict[str, Optional[float]]:
+    return {"g": _med(rows, _ttm_growth), "q": _med(rows, lambda r: r.get("rg")),
+            "m": _med(rows, lambda r: r.get("npm") if lender else r.get("ebm"))}
+
+
+def winners(rows: List[Dict], lender: bool = False) -> Tuple[List[str], Dict[str, str]]:
+    """Up to 2 winners per theme, each with the reasons; none if nobody stands out."""
+    peers = peer_stats(rows, lender)
+    if any(r.get("wp") is not None for r in rows):  # your-winner model passed its test
+        scored = sorted(((8 * (r.get("wp") or 0), r) for r in rows), key=lambda x: -x[0])
+        bar = 5.5
     else:
-        scored = sorted(((win_score(r, mid), r) for r in rows), key=lambda x: -x[0])
+        scored = sorted(((win_score(r, peers, lender), r) for r in rows), key=lambda x: -x[0])
+        bar = 0.0
     out, why = [], {}
     for sc, r in scored:
-        if len(out) == 2 or sc < 5.5 or r.get("del") in ("Missed", "Margin missed", "Missed slightly"):
-            continue
-        if out and sc < scored[0][0] - 1.5:
+        g = _ttm_growth(r)
+        if len(out) == 2 or sc < bar or r.get("gd") == -1 or g is None or g < MIN_WIN_GROWTH:
+            continue  # guidance cut, no results yet or slow growth: can't be the winner
+        if out and sc < scored[0][0] - 1.0:
             break
-        g = _growth(r)
-        bits = [{"Overachieved": "beat its guidance", "Yes": "delivered its guidance",
-                 "On track": "on track with guidance"}.get(r.get("del") or "", "")]
-        if g is not None:
-            bits.append(f"sales {'+' if g >= 0 else ''}{g:.0f}% vs peers' {mid:.0f}%")
-        if (r.get("gup") or 0) > 0:
-            bits.append("guidance raised")
-        if r.get("tn") == 1:
-            bits.append("confident management")
         out.append(r["s"])
-        why[r["s"]] = ", ".join(b for b in bits if b)
+        why[r["s"]] = reasons(r, peers, lender)
     return out, why
+
+
+def reasons(r: Dict, peers: Dict[str, Optional[float]], lender: bool = False) -> str:
+    bits = []
+    g = _ttm_growth(r)
+    if g is not None:
+        vs = f" vs peers' {peers['g']:.0f}%" if peers.get("g") is not None else ""
+        bits.append(f"12-month sales {'+' if g >= 0 else ''}{g:.0f}%{vs}")
+    t = _target(r)
+    if t is not None:
+        bits.append(f"guides {t:.0f}% a year" + (" (raised)" if (r.get("gup") or 0) > 0 else ""))
+    m = r.get("npm") if lender else r.get("ebm")
+    if m is not None:
+        bits.append(f"{'net' if lender else 'EBITDA'} margin {m:.0f}%"
+                    + (f" vs peers' {peers['m']:.0f}%" if peers.get("m") is not None else ""))
+    if r.get("ob") is not None and r["ob"] >= 1:
+        bits.append(f"order book {r['ob']:.1f} years of sales")
+    if (r.get("ce") or 0) >= 20:
+        bits.append(f"adding {r['ce']:.0f}% capacity")
+    elif (r.get("cx") or 0) >= 20:
+        bits.append("big capex under way")
+    d = {"Overachieved": "beat its guidance", "Yes": "delivered its guidance",
+         "On track": "on track with guidance"}.get(r.get("del") or "")
+    if d:
+        bits.append(d)
+    return ", ".join(bits)
 
 
 def sector_tag(theme: Dict, rows: List[Dict]) -> Optional[str]:
@@ -347,7 +412,8 @@ def sector_tag(theme: Dict, rows: List[Dict]) -> Optional[str]:
     return None
 
 
-_ROW_KEYS = ("s", "mc", "rg", "rgt", "ebm", "npm", "gr", "gm", "cr", "gup", "gd", "tn", "mt", "lc", "pe", "gdel")
+_ROW_KEYS = ("s", "mc", "rg", "rgt", "ebm", "npm", "gr", "gm", "cr", "gup", "gd", "tn", "mt", "lc", "pe", "gdel",
+             "ob", "obg", "cx", "ce", "tg")
 
 
 def build(rows: List[Dict], companies: Dict[str, Dict], names: Dict[str, str], today: str,
@@ -385,7 +451,7 @@ def build(rows: List[Dict], companies: Dict[str, Dict], names: Dict[str, str], t
             import winner_model as wm
             data = [r for r in rs if r.get("mc")]
             for r, p in zip(data, wm.predict(model, data)):
-                next(x for x in table if x["s"] == r["s"])["ml"] = round(p, 3)
+                next(x for x in table if x["s"] == r["s"])["wp"] = round(p, 3)
         themes.append(pick_winners(theme))
     out = {"date": today, "v": VERSION, "themes": themes}
     if report:
@@ -413,7 +479,7 @@ def fill_gaps(row: Dict, r: Dict, doc: Dict) -> None:
 def pick_winners(theme: Dict) -> Dict:
     for row in theme["rows"]:
         row.pop("win", None)
-    win, why = winners(theme["rows"])
+    win, why = winners(theme["rows"], bool(theme.get("lender")))
     for row in theme["rows"]:
         if row["s"] in why:
             row["win"] = why[row["s"]]

@@ -18,7 +18,7 @@ _PLAN_KEYS = ("capexCr", "capexPeriod", "capacityAddPct", "capacityNote",
               "revenueTargetCr", "revenueTargetFY", "growthTargetPct",
               "confidence", "demand", "marginOutlook", "guidedGrowthNextYearPct",
               "guidedGrowthMultiYearPct", "positives", "concerns", "qaDirectness")
-VERSION = 3  # 2: management outlook; 3: Q&A directness
+VERSION = 4  # 2: management outlook; 3: Q&A directness; 4: notes were empty (summary.en)
 
 PROMPT = """From each company's concall notes below, pull out its forward plans
 in numbers. Use only what the notes say; leave a field null when not stated.
@@ -48,9 +48,15 @@ SCHEMA = {"type": "ARRAY", "items": {
 }}
 
 
+def summary_of(call: Dict) -> Dict:
+    """The summary's fields: stored under summary.en (older docs: summary)."""
+    s = call.get("summary") or {}
+    return s.get("en") if isinstance(s.get("en"), dict) else s
+
+
 def notes(call: Dict) -> str:
     """Compact text of the summary parts that carry forward plans."""
-    s = call.get("summary") or {}
+    s = summary_of(call)
     parts = []
     for key in ("guidance", "outlook", "capex", "highlights", "risks", "redFlags", "financials"):
         for line in s.get(key) or []:
@@ -65,7 +71,7 @@ def notes(call: Dict) -> str:
 
 def from_call(call: Dict) -> Dict:
     """callNumbers from one concall doc; 'needsAi' when growthPlan is missing."""
-    s = call.get("summary") or {}
+    s = summary_of(call)
     out: Dict = {"callId": call.get("id") or call.get("period"), "date": call.get("date"),
                  "period": call.get("period")}
     ob = s.get("orderBook") or {}

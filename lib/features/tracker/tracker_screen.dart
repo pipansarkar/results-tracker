@@ -643,8 +643,10 @@ class _ThemeBodyState extends ConsumerState<_ThemeBody> {
           child: Text(
             'Guidance and sector numbers come from each company\'s latest '
             'concall (NA = not said). Sales growth and margins are from the '
-            'latest results. The winner delivered its guidance and grew '
-            'faster than its peers, with guidance not cut.',
+            'latest results. The app\'s pick weighs 12-month sales growth '
+            'and the yearly growth management targets most, then EBITDA '
+            'margin, capex / new capacity, order book, the latest quarter and '
+            'guidance delivery. Guidance cut or under 15% growth can\'t win.',
             style: text.bodySmall,
           ),
         ),
@@ -854,6 +856,10 @@ const _featureNames = {
   'credibility': 'promises kept',
   'ttm_growth': '12-month sales growth',
   'size': 'company size',
+  'target': 'yearly growth target',
+  'margin': 'EBITDA margin',
+  'order_book': 'order book',
+  'capex': 'capex / new capacity',
 };
 
 /// What the app learned from your winner picks, and how well it does.

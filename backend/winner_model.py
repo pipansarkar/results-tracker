@@ -19,7 +19,7 @@ from typing import Dict, List, Optional, Tuple
 
 # name: how to read it from a screener row
 FEATURES = ("growth", "vs_guide", "margin_vs_guide", "raised", "cut", "tone", "margin_trend",
-            "profit_growth", "credibility", "ttm_growth", "size")
+            "profit_growth", "credibility", "ttm_growth", "size", "target", "margin", "order_book", "capex")
 MIN_SECTORS = 8  # with fewer labelled sectors, don't trust a model
 
 
@@ -41,6 +41,10 @@ def raw(r: Dict) -> Dict[str, Optional[float]]:
         "credibility": r.get("cr"),
         "ttm_growth": r.get("rgt"),
         "size": math.log10(r["mc"]) if r.get("mc") else None,
+        "target": r.get("gr") if r.get("gr") is not None else r.get("tg"),
+        "margin": r.get("ebm"),
+        "order_book": r.get("ob"),
+        "capex": max(r.get("cx") or 0, r.get("ce") or 0) or None,
     }
 
 
@@ -130,9 +134,8 @@ def evaluate(sectors) -> Dict:
         return predict(fit(X, y), rows)
 
     def rule_scores(sid, rows):
-        gs = [g for g in (_g(r) for r in rows) if g is not None]
-        mid = median(gs) if gs else 0.0
-        return [trk.win_score({**r, "del": trk.delivered_from_numbers(r) or "NA"}, mid) for r in rows]
+        peers = trk.peer_stats(rows)
+        return [trk.win_score({**r, "del": trk.delivered_from_numbers(r) or "NA"}, peers) for r in rows]
 
     m_hit, tot = _hits(usable, model_scores)
     r_hit, _ = _hits(usable, rule_scores)
@@ -147,7 +150,8 @@ def weights(model) -> Dict[str, float]:
     return {f: round(float(c), 2) for f, c in zip(FEATURES, m.coef_[0])}
 
 
-SNAP_KEYS = ("s", "mc", "rg", "rgt", "gr", "ebm", "gm", "gup", "gd", "tn", "mt", "pg", "pgt", "cr")
+SNAP_KEYS = ("s", "mc", "rg", "rgt", "gr", "ebm", "gm", "gup", "gd", "tn", "mt", "pg", "pgt", "cr",
+             "npm", "ob", "obg", "cx", "ce", "tg")
 MARGIN = 3  # extra winners found (over the rule, in the leave-one-out test) before the model is used
 
 

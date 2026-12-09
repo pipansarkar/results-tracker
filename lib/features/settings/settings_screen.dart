@@ -35,12 +35,7 @@ const _tools = [
         'Tailwinds and headwinds',
         '/sectors',
       ),
-      (
-        Icons.compare_arrows,
-        'Compare stocks',
-        'Side by side',
-        '/compare',
-      ),
+      (Icons.compare_arrows, 'Compare stocks', 'Side by side', '/compare'),
     ],
   ),
   (
@@ -65,12 +60,7 @@ const _tools = [
         '/orders',
       ),
       (Icons.rocket_launch_outlined, 'IPOs', 'Open and upcoming', '/ipos'),
-      (
-        Icons.handshake_outlined,
-        'Big deals',
-        'Bulk and block deals',
-        '/deals',
-      ),
+      (Icons.handshake_outlined, 'Big deals', 'Bulk and block deals', '/deals'),
       (
         Icons.star_outline,
         'Well-known investors',

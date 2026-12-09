@@ -2760,7 +2760,7 @@ class Pipeline:
             cuts = [g for g in gdiff if g["direction"] in ("cut", "dropped")]
             if filed >= self.today - timedelta(days=2):
                 self.counters["summaries"] = self.counters.get("summaries", 0) + 1
-                tops = [h for h in ((result.get("summary") or {}).get("highlights") or [])[:2] if h]
+                tops = [h for h in (((result.get("summary") or {}).get("en") or {}).get("highlights") or [])[:2] if h]
                 body = (" • ".join(t[:110] for t in tops) if tops else "Detailed summary, guidance and Q&A") \
                     + (f" · {n_flags} red flags" if n_flags else "")
                 if cuts:
@@ -3023,10 +3023,10 @@ def main() -> None:
                 import picks as _pk
                 # Rebuild now (not only on a new trading day) when the screener
                 # or the picking rules changed, so new picks appear right away.
-                first = (pipe.state.get("screenerV") != 8 or pipe.state.get("picksRules") != _pk.RULES) \
+                first = (pipe.state.get("screenerV") != 9 or pipe.state.get("picksRules") != _pk.RULES) \
                     and pipe.budget_ok("screener rebuild", read_limit=READ_SOFT - 5000)
                 pipe.process_screener(force=first)
-                pipe.state["screenerV"] = 8  # 8: + winner model, NSE SME
+                pipe.state["screenerV"] = 9  # 9: tracker reads concall notes, new winner pick
             except Exception as e:  # ratios must never block results/summaries
                 log.warning("screener failed: %s", e)
         if not symbols:
