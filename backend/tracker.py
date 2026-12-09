@@ -1,0 +1,359 @@
+"""Sector Tracker: follow each sector the way a growth investor does every
+quarter. For each theme (Hospitals, Jewellery retail, Housing finance ...):
+  - a handful of peers (the leaders by size + the fastest growers),
+  - the 2-4 numbers that drive that sector (beds & ARPOB for hospitals, store
+    expansion & same-store growth for retailers, AUM & asset quality for
+    lenders), read from the latest concall by Gemini Flash-Lite,
+  - sales growth and EBITDA margin guidance, "guidance delivered?",
+    a one-line remark on the plan,
+  - actual sales growth and margin from the results,
+  - this quarter's winner(s), chosen by a clear rule.
+
+Everything comes from company concalls and results, never from anyone's
+slides. Stored in one doc, meta/tracker (one read for the app). Per-company
+extracted numbers live at companies/{sym}.tracker, redone only after a newer
+concall.
+"""
+from __future__ import annotations
+
+import os
+import re
+from statistics import median
+from typing import Dict, Iterable, List, Optional, Tuple
+
+from summarize import QuotaExceeded, generate_json
+
+VERSION = 1
+BATCH = 8
+PEERS = 6           # per theme: leaders by size + fastest growers
+MAX_CALL_AGE = 200  # days: older concalls don't describe the current plan
+
+_ORDER = ("orderBook", "Order book (₹ Cr / years of sales)")
+_CAPACITY = ("capacity", "Capacity expansion")
+_CAPEX = ("capex", "Capex status")
+_STORES = ("storeAdd", "Store expansion")
+_SSSG = ("sssg", "Same-store sales growth")
+_AUM = ("aum", "AUM / loan growth")
+_ASSET = ("asset", "Asset quality trend")
+_ROE = ("roe", "ROE / ROA trend")
+_CREDIT = ("creditCost", "Credit cost")
+_CLIENTS = ("clients", "New clients / orders")
+_EXPORTS = ("exports", "Exports share / growth")
+
+# id, name, tag shown on the sector (None = from data), industry words
+# (lower-case regex on the company's industry), lender, KPIs.
+THEMES: List[Dict] = [
+    dict(id="jewellery-retail", name="Jewellery Retailing", words=r"jewel.*retail|retail.*jewel",
+         kpis=[_STORES, _SSSG, ("hedge", "Gold hedging %"), ("stud", "Studded share")]),
+    dict(id="jewellery-mfg", name="Jewellery Manufacturing", words=r"jewel.*(manufactur|export|design)|gems",
+         kpis=[_CAPACITY, _EXPORTS, _CLIENTS]),
+    dict(id="value-fashion", name="Value Fashion Retailing",
+         words=r"value retail|fashion retail|apparel retail|value fashion|department store|hypermarket",
+         kpis=[_STORES, _SSSG, ("area", "Retail area growth")]),
+    dict(id="watch-retail", name="Watch & Lifestyle Retailing", words=r"watch|luxury retail|lifestyle retail",
+         kpis=[_STORES, _SSSG]),
+    dict(id="electronics-retail", name="Electronics Retailing", words=r"electronics retail|consumer durables retail",
+         kpis=[_STORES, ("stores", "Current store count"), _SSSG]),
+    dict(id="fmcg-brands", name="FMCG – Own Brands",
+         words=r"packaged food|fmcg|personal care|beverage|snack|food products|consumer food|home care",
+         kpis=[("volume", "Volume growth"), ("reach", "Distribution reach"), _CAPEX]),
+    dict(id="fmcg-contract", name="FMCG – Contract Manufacturing & Exports",
+         words=r"contract manufactur|private label|coffee|food export|agri.*export|food ingredient|feed ingredient",
+         kpis=[_CAPACITY, _CAPEX, _CLIENTS]),
+    dict(id="dairy", name="Dairy", words=r"dairy|milk", kpis=[("milk", "Milk procurement"), ("vap", "Value-added share")]),
+    dict(id="hospitals", name="Hospitals", words=r"hospital(?!ity)|healthcare deliver|healthcare service",
+         kpis=[("beds", "Bed capacity expansion"), ("arpob", "ARPOB growth"), ("occupancy", "Occupancy")]),
+    dict(id="diagnostics", name="Diagnostics", words=r"diagnostic|patholog",
+         kpis=[("volume", "Test / patient volume"), ("centres", "Centre expansion"), ("pricing", "Price per test")]),
+    dict(id="paint", name="Paints", words=r"paint|coating",
+         kpis=[("volume", "Volume growth"), _CAPACITY, ("pricing", "Price changes")]),
+    dict(id="pharma", name="Pharma", words=r"pharma(?!cy)|formulation|api manufactur|\bapi\b|drug",
+         kpis=[("us", "US / export growth"), ("launches", "New launches"), ("fda", "USFDA status")]),
+    dict(id="wires-cables", name="Wires & Cables", words=r"^(?!.*(steel|broadband|dth|\btv\b)).*(cable|wire)",
+         kpis=[_CAPACITY, ("b2c", "Retail (B2C) share"), _EXPORTS]),
+    dict(id="data-centre", name="AI & Data Centre Ancillary", words=r"data cent|cooling|hvac|server|ups\b|power backup",
+         kpis=[_ORDER, _CAPACITY, ("dc", "Data-centre share")]),
+    dict(id="casting-forging", name="Casting & Forging", words=r"\bcastings?\b|forging|foundr",
+         kpis=[_ORDER, _CAPACITY, _EXPORTS]),
+    dict(id="cnc", name="CNC & Machine Tools", words=r"machine tool|cnc", kpis=[_ORDER, _CAPACITY]),
+    dict(id="precision", name="Precision Engineering", words=r"precision|engineered component|aerospace component",
+         kpis=[_ORDER, _CAPACITY, _CLIENTS]),
+    dict(id="auto-components", name="Automobile Components", words=r"auto component|auto ancillar|automotive component",
+         kpis=[("content", "New products / content per vehicle"), ("ev", "EV share"), _CAPACITY]),
+    dict(id="ev", name="EV", words=r"electric vehicle|\bev\b|electric two|e-mobility",
+         kpis=[("units", "Units sold / target"), _CAPACITY, ("share", "Market share")]),
+    dict(id="power-ancillary", name="Transformers & Power Ancillary",
+         words=r"transformer|switchgear|power equipment|electrical equipment|transmission|smart meter",
+         kpis=[_ORDER, _CAPACITY, ("btb", "Book-to-bill")]),
+    dict(id="ems", name="EMS (Electronics Manufacturing)", words=r"electronics manufactur|\bems\b|pcb",
+         kpis=[_ORDER, _CAPACITY, _CLIENTS]),
+    dict(id="it-services", name="IT Services", words=r"it services|software services|it consult|digital engineering",
+         kpis=[("deals", "Deal wins (TCV)"), ("cc", "Dollar / constant-currency growth"), ("attrition", "Attrition")]),
+    dict(id="saas", name="SaaS / IT Products", words=r"saas|software product|cloud software|it product",
+         kpis=[("arr", "ARR growth"), ("nrr", "Net revenue retention"), _CLIENTS]),
+    dict(id="capital-markets", name="Capital Markets – Broking, AMC, Wealth",
+         words=r"broking|asset manag|wealth|capital market|stock exchange|depositor|registrar|mutual fund",
+         kpis=[_AUM, ("share", "Market share"), ("clients", "Active clients")], tag="Cyclical business"),
+    dict(id="banks", name="Banks", words=r"private bank|public sector bank|^bank|commercial bank", lender=True,
+         kpis=[("loans", "Loan growth"), ("nim", "NIM trend"), _ASSET, _ROE]),
+    dict(id="nbfc", name="Universal NBFC", words=r"^nbfc$|non.banking|consumer finance|vehicle finance|gold loan",
+         lender=True, kpis=[_AUM, _ASSET, _ROE, _CREDIT]),
+    dict(id="msme-lenders", name="MSME Lenders", words=r"msme|sme lend|business loan|loan against property",
+         lender=True, kpis=[_AUM, _ASSET, _ROE, _CREDIT]),
+    dict(id="housing-finance", name="Housing Finance", words=r"housing finance|home loan|mortgage",
+         lender=True, kpis=[_AUM, _ASSET, _ROE, _CREDIT]),
+    dict(id="microfinance", name="Microfinance", words=r"microfinance|micro.finance", lender=True,
+         kpis=[_AUM, _ASSET, _CREDIT]),
+    dict(id="sfb", name="Small Finance Banks", words=r"small finance bank", lender=True,
+         kpis=[("loans", "Loan growth"), _ASSET, _ROE]),
+    dict(id="new-age", name="New Age Tech / Consumer Tech",
+         words=r"internet|e.commerce|online|platform|quick commerce|fintech|marketplace|food delivery",
+         kpis=[("gmv", "GMV / orders growth"), ("profit", "Path to profit"), ("users", "Users / customers")]),
+]
+MICROCAP = dict(id="microcap", name="Microcaps (very high risk)", words=None, tag="Ultra high risk",
+                kpis=[_ORDER, _CAPACITY, _CAPEX])
+
+DELIVERED = ["Overachieved", "Yes", "On track", "Margin missed", "Missed slightly", "Missed", "NA"]
+_DEL_PTS = {"Overachieved": 3, "Yes": 2.5, "On track": 2, "Margin missed": 0.8, "Missed slightly": 0.6,
+            "Missed": 0, "NA": 1}
+
+
+def all_themes() -> List[Dict]:
+    return THEMES + [MICROCAP]
+
+
+def theme_of(industry: str) -> Optional[Dict]:
+    ind = (industry or "").lower()
+    if not ind:
+        return None
+    for t in THEMES:
+        if re.search(t["words"], ind):
+            return t
+    return None
+
+
+def members(rows: Iterable[Dict]) -> Dict[str, List[Dict]]:
+    """{theme id: [rows]}: per theme the leaders by market cap plus the
+    fastest growers, among companies with a recent concall (their plan must be
+    on record). Microcaps: under ₹1,000 Cr growing 30%+, with a recent call."""
+    by: Dict[str, List[Dict]] = {}
+    micro = []
+    for r in rows:
+        if r.get("lc") is None or r["lc"] > MAX_CALL_AGE or not r.get("mc"):
+            continue
+        t = theme_of(r.get("ind") or "")
+        if t:
+            by.setdefault(t["id"], []).append(r)
+        elif r["mc"] <= 1000 and (r.get("rgt") or r.get("rg") or 0) >= 30:
+            micro.append(r)
+    out = {}
+    for tid, rs in by.items():
+        lead = sorted(rs, key=lambda r: -r["mc"])[: PEERS // 2]
+        rest = [r for r in rs if r not in lead]
+        fast = sorted(rest, key=lambda r: -(_growth(r) or -99))[: PEERS - len(lead)]
+        out[tid] = lead + fast
+    if micro:
+        out[MICROCAP["id"]] = sorted(micro, key=lambda r: -(_growth(r) or -99))[:8]
+    return out
+
+
+def _growth(r: Dict) -> Optional[float]:
+    return r.get("rg") if r.get("rg") is not None else r.get("rgt")
+
+
+PROMPT = """For each Indian listed company below you get notes from its latest
+earnings call and the sector numbers to track. Use only the notes; write "NA"
+when something isn't stated. Keep every value short (max 12 words), with the
+number and the period, e.g. "24% (2,550 to 7,500 beds in 5 yrs)", "8-10%",
+"30+ DPD slightly up".
+- kpis: one value per requested key.
+- revGuide: sales / revenue growth guidance (e.g. "30-40% FY27"); for lenders,
+  AUM / loan growth guidance. "1.5x industry" stays a multiple, not a %.
+- marginGuide: EBITDA margin guidance (lenders: ROA / ROE guidance).
+- delivered: did the company deliver on what it guided before, per the notes:
+  "Overachieved", "Yes", "On track", "Margin missed", "Missed slightly",
+  "Missed", or "NA" if unclear.
+- remark: one line (max 25 words) on the key plan or issue: capacity, new
+  plants, targets, one-offs, e.g. "3x beds in 5 years; 2 hospitals open in H2".
+
+COMPANIES:
+{companies}
+"""
+
+SCHEMA = {"type": "ARRAY", "items": {
+    "type": "OBJECT",
+    "properties": {
+        "symbol": {"type": "STRING"},
+        "kpis": {"type": "ARRAY", "items": {"type": "OBJECT", "properties": {
+            "key": {"type": "STRING"}, "value": {"type": "STRING"}}, "required": ["key", "value"]}},
+        "revGuide": {"type": "STRING"},
+        "marginGuide": {"type": "STRING"},
+        "delivered": {"type": "STRING", "enum": DELIVERED},
+        "remark": {"type": "STRING"},
+    },
+    "required": ["symbol", "delivered"],
+}}
+
+
+def _clean(v) -> Optional[str]:
+    v = (str(v) if v is not None else "").strip()
+    return None if not v or v.upper() in ("NA", "N/A", "NULL", "NONE", "-") else v[:90]
+
+
+def extract(asks: List[Dict], api_key: Optional[str] = None) -> Dict[str, Dict]:
+    """asks: [{symbol, name, theme, kpis: [(key, label)], notes}] -> {symbol: tracker}."""
+    key = api_key or os.environ.get("GEMINI_API_KEY")
+    if not key:
+        raise QuotaExceeded("GEMINI_API_KEY is not set")
+    client = __import__("summarize").make_client(key)
+    blocks = []
+    for a in asks:
+        wanted = "; ".join(f"{k} = {label}" for k, label in a["kpis"])
+        blocks.append(f"- {a['symbol']} ({a['name']}, sector: {a['theme']})\n  track: {wanted}\n{a['notes']}")
+    rows, _ = generate_json(client, PROMPT.format(companies="\n\n".join(blocks)), SCHEMA, lite=True)
+    by = {a["symbol"]: a for a in asks}
+    out = {}
+    for r in rows:
+        a = by.get(r.get("symbol"))
+        if not a:
+            continue
+        keys = {k for k, _ in a["kpis"]}
+        kp = {x["key"]: _clean(x.get("value")) for x in r.get("kpis") or [] if x.get("key") in keys}
+        out[a["symbol"]] = {
+            "k": {k: v for k, v in kp.items() if v},
+            "rev": _clean(r.get("revGuide")), "mgn": _clean(r.get("marginGuide")),
+            "del": r.get("delivered") if r.get("delivered") in DELIVERED else "NA",
+            "rem": (_clean(r.get("remark")) or "")[:200] or None,
+        }
+    return out
+
+
+def win_score(row: Dict, peer_growth: float) -> float:
+    """Who won the quarter: delivered what they promised, grew fastest,
+    margins held, guidance raised, confident management."""
+    s = _DEL_PTS.get(row.get("del") or "NA", 1) * 2
+    g = _growth(row)
+    if g is not None:
+        s += max(-2.0, min(3.0, (g - peer_growth) / 10))
+    if (row.get("gup") or 0) > 0:
+        s += 1
+    if row.get("gd") == -1:
+        s -= 2
+    if row.get("tn") == 1:
+        s += 0.5
+    elif row.get("tn") == -1:
+        s -= 1
+    if row.get("mt") is not None and row["mt"] < 0:
+        s -= 0.5
+    return round(s, 2)
+
+
+def winners(rows: List[Dict]) -> Tuple[List[str], Dict[str, str]]:
+    """Up to 2 winners per theme, each with a reason; none if nobody delivered."""
+    gs = [g for g in (_growth(r) for r in rows) if g is not None]
+    mid = median(gs) if gs else 0.0
+    scored = sorted(((win_score(r, mid), r) for r in rows), key=lambda x: -x[0])
+    out, why = [], {}
+    for sc, r in scored:
+        if len(out) == 2 or sc < 5.5 or r.get("del") in ("Missed", "Margin missed", "Missed slightly"):
+            continue
+        if out and sc < scored[0][0] - 1.5:
+            break
+        g = _growth(r)
+        bits = [{"Overachieved": "beat its guidance", "Yes": "delivered its guidance",
+                 "On track": "on track with guidance"}.get(r.get("del") or "", "")]
+        if g is not None:
+            bits.append(f"sales {'+' if g >= 0 else ''}{g:.0f}% vs peers' {mid:.0f}%")
+        if (r.get("gup") or 0) > 0:
+            bits.append("guidance raised")
+        if r.get("tn") == 1:
+            bits.append("confident management")
+        out.append(r["s"])
+        why[r["s"]] = ", ".join(b for b in bits if b)
+    return out, why
+
+
+def sector_tag(theme: Dict, rows: List[Dict]) -> Optional[str]:
+    """'Strong headwind' / 'Competition rising' / theme's own tag from the data."""
+    if theme.get("tag"):
+        return theme["tag"]
+    if any(r.get("thr") == 2 for r in rows):
+        return "Big new competitor"
+    labels = [r.get("secl") for r in rows if r.get("secl")]
+    if labels and labels.count("Headwind") * 2 > len(labels):
+        return "Strong headwind"
+    if any(r.get("cyl") or r.get("cyc") for r in rows):
+        return "Cyclical"
+    if labels and labels.count("Tailwind") * 2 > len(labels):
+        return "Tailwind"
+    return None
+
+
+_ROW_KEYS = ("s", "mc", "rg", "rgt", "ebm", "npm", "gr", "gm", "cr", "gup", "gd", "tn", "mt", "lc", "pe")
+
+
+def build(rows: List[Dict], companies: Dict[str, Dict], names: Dict[str, str], today: str) -> Dict:
+    """meta/tracker: every theme's table."""
+    groups = members(rows)
+    themes = []
+    for t in all_themes():
+        rs = groups.get(t["id"]) or []
+        if len(rs) < 2:
+            continue
+        table = []
+        for r in rs:
+            tr = (companies.get(r["s"]) or {}).get("tracker") or {}
+            row = {k: r[k] for k in _ROW_KEYS if r.get(k) is not None}
+            row["n"] = names.get(r["s"]) or r["s"]
+            if tr.get("theme") == t["id"]:
+                row.update({k: tr[k] for k in ("k", "rev", "mgn", "del", "rem", "period") if tr.get(k)})
+            table.append(row)
+        theme = {"id": t["id"], "name": t["name"], "tag": sector_tag(t, rs), "lender": bool(t.get("lender")),
+                 "kpis": [{"k": k, "l": label} for k, label in t["kpis"]], "rows": table}
+        themes.append(pick_winners(theme))
+    return {"date": today, "v": VERSION, "themes": themes}
+
+
+def pick_winners(theme: Dict) -> Dict:
+    for row in theme["rows"]:
+        row.pop("win", None)
+    win, why = winners(theme["rows"])
+    for row in theme["rows"]:
+        if row["s"] in why:
+            row["win"] = why[row["s"]]
+    theme["winners"] = win
+    return theme
+
+
+def merge(doc: Dict, sym: str, tid: str, data: Dict) -> bool:
+    """Put freshly extracted numbers into meta/tracker without a full rebuild."""
+    for theme in doc.get("themes") or []:
+        if theme.get("id") != tid:
+            continue
+        for row in theme["rows"]:
+            if row.get("s") == sym:
+                for k in ("k", "rev", "mgn", "del", "rem", "period"):
+                    row.pop(k, None)
+                    if data.get(k):
+                        row[k] = data[k]
+                pick_winners(theme)
+                return True
+    return False
+
+
+def queue(rows: List[Dict], companies: Dict[str, Dict], call_ids: Dict[str, str]) -> List[Tuple[str, str]]:
+    """(symbol, theme id) whose tracker numbers are missing or from an older call."""
+    out = []
+    themes = {t["id"]: t for t in all_themes()}
+    for tid, rs in members(rows).items():
+        if tid not in themes:
+            continue
+        for r in rs:
+            tr = (companies.get(r["s"]) or {}).get("tracker") or {}
+            if tr.get("theme") != tid or tr.get("callId") != call_ids.get(r["s"]) or tr.get("v") != VERSION:
+                out.append((r["s"], tid))
+    return out
+
+
+def theme_by_id(tid: str) -> Optional[Dict]:
+    return next((t for t in all_themes() if t["id"] == tid), None)

@@ -481,6 +481,7 @@ class _QuickActions extends StatelessWidget {
         () => context.go('/watchlist'),
       ),
       (Icons.auto_awesome, 'Picks', () => context.push('/picks')),
+      (Icons.table_chart_outlined, 'Tracker', () => context.push('/tracker')),
       (Icons.pie_chart_outline, 'Sectors', () => context.push('/sectors')),
       (Icons.star_outline, 'Investors', () => context.push('/superstars')),
       (Icons.rocket_launch_outlined, 'IPOs', () => context.push('/ipos')),

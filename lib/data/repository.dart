@@ -54,6 +54,9 @@ abstract class Repository {
   /// Sector Potential for every sector (one doc).
   Future<List<SectorInfo>> sectors();
 
+  /// Sector Tracker: peers, sector numbers, guidance vs delivery (one doc).
+  Future<TrackerBoard> tracker();
+
   /// Market mood: breadth and trend across all stocks (one doc).
   Future<MarketMood?> marketMood();
 

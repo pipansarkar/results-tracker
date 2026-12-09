@@ -280,6 +280,51 @@ void main() {
     expect(find.text('Find a stock'), findsOneWidget);
   });
 
+  testWidgets('Sector Tracker: table, winner, my tracker and notes', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+    final link = find.text('Tracker').first;
+    await tester.ensureVisible(link);
+    await tester.pumpAndSettle();
+    await tester.tap(link);
+    await tester.pumpAndSettle();
+    expect(find.text('Sector Tracker'), findsOneWidget);
+    expect(find.text('Hospitals'), findsOneWidget);
+    expect(
+      find.textContaining('Q2 FY27 winner: Yatharth Hospital'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Hospitals'));
+    await tester.pumpAndSettle();
+    expect(find.text('Q2 FY27 winner'), findsOneWidget);
+    expect(find.text('Overachieved'), findsOneWidget);
+    expect(find.text('Bed capacity expansion'), findsOneWidget);
+    expect(find.text('24% a year'), findsOneWidget);
+    // Your own note on a stock.
+    await tester.ensureVisible(find.text('+ Add').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('+ Add').first);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Watch new beds in Q3');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(find.text('Watch new beds in Q3'), findsOneWidget);
+    // Your own tracker.
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('My tracker'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Defence');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(find.text('Defence'), findsOneWidget);
+    expect(
+      find.text('Add stocks with + to start tracking them.'),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('Multibagger Picks: list and live track record', (tester) async {
     await pumpApp(tester);
     await tester.tap(find.text('Screener').last);
@@ -372,7 +417,13 @@ void main() {
     });
     expect(fi.vsGuidance, 'Behind 20% guidance');
     expect(fi.story.first, 'Behind 20% guidance');
-    final sm = StockMetrics.fromMap({'s': 'X', 'pcf': 'quality,record', 'gup': 3, 'gdel': -4.5, 'fpe': 22.0});
+    final sm = StockMetrics.fromMap({
+      's': 'X',
+      'pcf': 'quality,record',
+      'gup': 3,
+      'gdel': -4.5,
+      'fpe': 22.0,
+    });
     expect(sm.failedChecks, ['quality', 'record']);
     expect(sm.guidanceRaises, 3);
     expect(sm.forwardPe, 22.0);
@@ -384,7 +435,12 @@ void main() {
       'said': ['Raises FY27 growth outlook to 20-25%'],
       'gg': 22.5,
       'items': [
-        {'t': 'Lumax Auto raises FY27 outlook', 'src': 'Autocar', 'url': 'https://x', 'd': '2026-11-05'},
+        {
+          't': 'Lumax Auto raises FY27 outlook',
+          'src': 'Autocar',
+          'url': 'https://x',
+          'd': '2026-11-05',
+        },
       ],
     })!;
     expect(nv.tone, 1);
@@ -402,7 +458,12 @@ void main() {
     });
     expect(g.target, '1.2–1.5x');
     expect(g.status, GuidanceStatus.pending);
-    final pctG = GuidanceItem.fromMap({'statement': 'EBITDA margin 29-30%', 'target': '29–30%', 'low': 29, 'high': 30});
+    final pctG = GuidanceItem.fromMap({
+      'statement': 'EBITDA margin 29-30%',
+      'target': '29–30%',
+      'low': 29,
+      'high': 30,
+    });
     expect(pctG.target, '29–30%');
     // Thesis rules and trailing stop.
     const m = StockMetrics(
@@ -464,10 +525,16 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Portfolio'), findsWidgets);
     expect(find.text('Portfolio quality'), findsOneWidget);
-    await tester.scrollUntilVisible(find.text('Sector mix'), 200, scrollable: find.byType(Scrollable).last);
+    await tester.scrollUntilVisible(
+      find.text('Sector mix'),
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
     expect(find.text('Sector mix'), findsOneWidget);
     await tester.scrollUntilVisible(
-      find.textContaining(RegExp(r'^(Add more|Hold|Review|Consider exiting)$')).first,
+      find
+          .textContaining(RegExp(r'^(Add more|Hold|Review|Consider exiting)$'))
+          .first,
       200,
       scrollable: find.byType(Scrollable).last,
     );
@@ -477,7 +544,9 @@ void main() {
     );
   });
 
-  testWidgets('Explain this stock, earnings preview, daily briefing', (tester) async {
+  testWidgets('Explain this stock, earnings preview, daily briefing', (
+    tester,
+  ) async {
     await pumpApp(tester);
     await tester.tap(find.text('HDFC Bank'));
     await tester.pumpAndSettle();

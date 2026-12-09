@@ -206,6 +206,12 @@ class FirestoreRepository implements Repository {
   }
 
   @override
+  Future<TrackerBoard> tracker() async {
+    final doc = await _db.collection('meta').doc('tracker').get();
+    return TrackerBoard.fromMap(doc.data());
+  }
+
+  @override
   Future<IpoBoard> ipos() async {
     final doc = await _db.collection('meta').doc('ipos').get();
     final data = doc.data();

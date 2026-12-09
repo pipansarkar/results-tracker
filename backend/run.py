@@ -1825,6 +1825,15 @@ class Pipeline:
             near.sort(key=lambda r: (r.get("mb") is None, -(r.get("gs") or 0)))
             self.state["newsQueue"] = [r["s"] for r in near[:150]]
             self.state["threatQueue"] = list(dict.fromkeys(r["ind"] for r in near[:150] if r.get("ind")))
+            try:  # Sector Tracker: peers, sector numbers, guidance delivered, winners
+                import tracker as trk
+                names = {s_: (u.get("name") or s_) for s_, u in self.universe.items()}
+                call_ids = {s_: ((d.get("callInfo") or {}).get("id") or "") for s_, d in companies.items()}
+                self.store.set("meta/tracker", trk.build(rows, companies, names, t))
+                self.state["trackerQueue"] = [[s_, tid, call_ids.get(s_, "")]
+                                              for s_, tid in trk.queue(rows, companies, call_ids)]
+            except Exception as e:
+                log.warning("sector tracker failed: %s", e)
             # 7. AI bull/bear write-ups: top candidates, refreshed monthly.
             import thesis as th
             cut = (self.today - timedelta(days=30)).isoformat()
@@ -2001,6 +2010,55 @@ class Pipeline:
                 n += 1
         self.state["newsDone"] = {s: d for s, d in done.items() if d >= (self.today - timedelta(days=60)).isoformat()}
         log.info("news views: %d companies updated, %d still queued", n, len(queue))
+
+    def process_tracker(self, minutes: float = 3) -> None:
+        """Sector Tracker numbers (beds, stores, AUM ...) from each peer's
+        latest concall, queued by the screener build; merged into meta/tracker."""
+        import call_numbers as cn
+        import time as _t
+
+        import tracker as trk
+        from summarize import QuotaExceeded
+
+        queue = self.state.get("trackerQueue") or []
+        if not queue:
+            return
+        deadline, done = _t.time() + minutes * 60, 0
+        doc = None
+        while queue and _t.time() < deadline:
+            batch, queue = queue[:trk.BATCH], queue[trk.BATCH:]
+            asks, meta = [], {}
+            for sym, tid, cid in batch:
+                theme = trk.theme_by_id(tid)
+                call = self.store.get(f"companies/{sym}/concalls/{cid}") if cid and theme else None
+                if not call:
+                    continue
+                meta[sym] = (tid, cid, call.get("period"))
+                asks.append({"symbol": sym, "name": (self.universe.get(sym) or {}).get("name", sym),
+                             "theme": theme["name"], "kpis": theme["kpis"], "notes": cn.notes(call)})
+            if not asks:
+                continue
+            try:
+                got = trk.extract(asks)
+            except QuotaExceeded as e:
+                log.warning("sector tracker paused (quota): %s", str(e)[:100])
+                queue = batch + queue
+                break
+            except Exception as e:
+                log.warning("sector tracker batch failed: %s", e)
+                continue
+            if doc is None:
+                doc = self.store.get("meta/tracker") or {}
+            for sym, data in got.items():
+                tid, cid, period = meta[sym]
+                data.update(theme=tid, callId=cid, period=period, v=trk.VERSION)
+                self.store.set(f"companies/{sym}", {"tracker": data}, merge=True)
+                trk.merge(doc, sym, tid, data)
+                done += 1
+        self.state["trackerQueue"] = queue
+        if doc is not None and done:
+            self.store.set("meta/tracker", doc)
+        log.info("sector tracker: %d companies updated, %d queued", done, len(queue))
 
     def process_call_numbers(self, minutes: float = 2) -> None:
         """Order book, capex, capacity and targets from each company's latest
@@ -2849,6 +2907,12 @@ def main() -> None:
             except Exception as e:
                 log.warning("industry threats failed: %s", e)
             pipe.save_state()
+        if not symbols and pipe.budget_ok("sector tracker"):
+            try:
+                pipe.process_tracker(min(float(os.environ.get("TRACKER_MINUTES", "3")), left() - 18))
+            except Exception as e:
+                log.warning("sector tracker failed: %s", e)
+            pipe.save_state()
         if not args.skip_transcripts and not symbols and pipe.budget_ok("Q&A", write_limit=WRITE_SOFT + 4000):
             try:
                 pipe.process_qa(min(float(os.environ.get("QA_MINUTES", "8")), left() - 20))
@@ -2927,10 +2991,10 @@ def main() -> None:
                 import picks as _pk
                 # Rebuild now (not only on a new trading day) when the screener
                 # or the picking rules changed, so new picks appear right away.
-                first = (pipe.state.get("screenerV") != 5 or pipe.state.get("picksRules") != _pk.RULES) \
+                first = (pipe.state.get("screenerV") != 6 or pipe.state.get("picksRules") != _pk.RULES) \
                     and pipe.budget_ok("screener rebuild", read_limit=READ_SOFT - 5000)
                 pipe.process_screener(force=first)
-                pipe.state["screenerV"] = 5
+                pipe.state["screenerV"] = 6  # 6: + Sector Tracker
             except Exception as e:  # ratios must never block results/summaries
                 log.warning("screener failed: %s", e)
         if not symbols:

@@ -1079,6 +1079,50 @@ class SeedRepository implements Repository {
   ];
 
   @override
+  Future<TrackerBoard> tracker() async => TrackerBoard.fromMap({
+    'date': '2026-12-09',
+    'themes': [
+      {
+        'id': 'hospitals',
+        'name': 'Hospitals',
+        'tag': 'Tailwind',
+        'kpis': [
+          {'k': 'beds', 'l': 'Bed capacity expansion'},
+          {'k': 'arpob', 'l': 'ARPOB growth'},
+        ],
+        'winners': ['YATHARTH'],
+        'rows': [
+          {
+            's': 'YATHARTH',
+            'n': 'Yatharth Hospital',
+            'rg': 34,
+            'ebm': 24,
+            'k': {'beds': '24% a year', 'arpob': '8-10%'},
+            'rev': '30-40%',
+            'mgn': '23-24%',
+            'del': 'Overachieved',
+            'rem': '3x beds in 5 years',
+            'period': 'Q2FY27',
+            'win': "beat its guidance, sales +34% vs peers' 22%",
+          },
+          {
+            's': 'MAXHEALTH',
+            'n': 'Max Healthcare',
+            'rg': 18,
+            'ebm': 26,
+            'k': {'beds': '13-15%', 'arpob': '4-5%'},
+            'rev': '15-20%',
+            'mgn': '26-27%',
+            'del': 'On track',
+            'rem': '65% more beds in 4 years',
+            'period': 'Q2FY27',
+          },
+        ],
+      },
+    ],
+  });
+
+  @override
   Future<List<SectorInfo>> sectors() async => const [
     SectorInfo(
       name: 'Information Technology',

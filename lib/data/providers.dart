@@ -90,6 +90,85 @@ final sectorsProvider = FutureProvider<List<SectorInfo>>(
   (ref) => ref.watch(repositoryProvider).sectors(),
 );
 
+final trackerProvider = FutureProvider<TrackerBoard>(
+  (ref) => ref.watch(repositoryProvider).tracker(),
+);
+
+/// Your own trackers (name + stocks), saved on the phone.
+class MyTrackersNotifier extends Notifier<List<MyTracker>> {
+  static const _key = 'myTrackers';
+
+  @override
+  List<MyTracker> build() {
+    final raw = ref.read(prefsProvider).getString(_key);
+    if (raw == null) return const [];
+    try {
+      return [
+        for (final e in jsonDecode(raw) as List)
+          MyTracker.fromMap(Map<String, dynamic>.from(e as Map)),
+      ];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<void> _save(List<MyTracker> next) async {
+    state = next;
+    await ref
+        .read(prefsProvider)
+        .setString(_key, jsonEncode([for (final t in next) t.toMap()]));
+  }
+
+  Future<String> create(String name, List<String> symbols) async {
+    final id = 'my-${DateTime.now().millisecondsSinceEpoch}';
+    await _save([...state, MyTracker(id, name, symbols)]);
+    return id;
+  }
+
+  Future<void> update(MyTracker t) async =>
+      _save([for (final x in state) x.id == t.id ? t : x]);
+
+  Future<void> remove(String id) async =>
+      _save(state.where((x) => x.id != id).toList());
+}
+
+final myTrackersProvider =
+    NotifierProvider<MyTrackersNotifier, List<MyTracker>>(
+      MyTrackersNotifier.new,
+    );
+
+/// Your own one-line notes per stock in the tracker (saved on the phone).
+class TrackerNotesNotifier extends Notifier<Map<String, String>> {
+  static const _key = 'trackerNotes';
+
+  @override
+  Map<String, String> build() {
+    final raw = ref.read(prefsProvider).getString(_key);
+    if (raw == null) return const {};
+    try {
+      return Map<String, String>.from(jsonDecode(raw) as Map);
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  Future<void> set(String symbol, String note) async {
+    final next = {...state};
+    if (note.trim().isEmpty) {
+      next.remove(symbol);
+    } else {
+      next[symbol] = note.trim();
+    }
+    state = next;
+    await ref.read(prefsProvider).setString(_key, jsonEncode(next));
+  }
+}
+
+final trackerNotesProvider =
+    NotifierProvider<TrackerNotesNotifier, Map<String, String>>(
+      TrackerNotesNotifier.new,
+    );
+
 final picksProvider = FutureProvider<PicksBoard>(
   (ref) => ref.watch(repositoryProvider).picks(),
 );

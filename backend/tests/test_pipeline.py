@@ -1642,3 +1642,53 @@ def test_threat_level_capped_for_broad_industries():
     assert th.effective_level("Financial Services", {"level": 2}) == 1
     assert th.effective_level("Cables and Wires", {"level": 2}) == 2
     assert th.effective_level("Logistics", None) == 0
+
+
+def test_sector_tracker_peers_numbers_and_winners(tmp_path, monkeypatch):
+    import run
+    import tracker as trk
+    from store import LocalStore
+    assert trk.theme_of("Hospitals")["id"] == "hospitals"
+    assert trk.theme_of("Hospitality") is None
+    assert trk.theme_of("Broadcasting") is None
+    assert trk.theme_of("Cables and Wires")["id"] == "wires-cables"
+    assert trk.theme_of("Steel Wires") is None
+    hosp = lambda s, mc, rg: {"s": s, "ind": "Hospitals", "mc": mc, "rg": rg, "lc": 30}
+    rows = [hosp("MAX", 90000, 18), hosp("MEDANTA", 30000, 22), hosp("PARK", 6000, 28),
+            hosp("YATHARTH", 5000, 35), hosp("OLD", 4000, 50) | {"lc": 400},   # no recent concall: left out
+            {"s": "TINY", "ind": "Widgets", "mc": 500, "rg": 60, "lc": 20}]
+    groups = trk.members(rows)
+    assert [r["s"] for r in groups["hospitals"]] == ["MAX", "MEDANTA", "PARK", "YATHARTH"]
+    assert [r["s"] for r in groups["microcap"]] == ["TINY"]
+    # Winner: delivered guidance and grew fastest; a miss never wins.
+    table = [{**r, "del": d} for r, d in zip(groups["hospitals"], ["Yes", "On track", "Missed", "Overachieved"])]
+    win, why = trk.winners(table)
+    assert win[0] == "YATHARTH" and "beat its guidance" in why["YATHARTH"]
+    assert "PARK" not in win
+    # Pipeline: queue from the screener build, extract, merge into meta/tracker.
+    st = LocalStore(tmp_path)
+    companies = {r["s"]: {"callInfo": {"id": "Q2FY27"}} for r in rows}
+    for s in companies:
+        st.set(f"companies/{s}/concalls/Q2FY27", {"period": "Q2FY27", "summary": {"guidance": ["30% growth"]}})
+    names = {r["s"]: r["s"].title() for r in rows}
+    st.set("meta/tracker", trk.build(rows, companies, names, "2026-12-09"))
+    p = run.Pipeline(st, None, None, {s: {"name": s} for s in companies}, 1)
+    p.state["trackerQueue"] = [[s, tid, "Q2FY27"] for s, tid in trk.queue(rows, companies, {s: "Q2FY27" for s in companies})]
+    assert ["YATHARTH", "hospitals", "Q2FY27"] in p.state["trackerQueue"]
+
+    def fake_extract(asks):
+        assert asks[0]["kpis"][0][0] == "beds"
+        return {a["symbol"]: {"k": {"beds": "24%"}, "rev": "30-40%", "mgn": "23-24%",
+                              "del": "Overachieved" if a["symbol"] == "YATHARTH" else "Yes", "rem": "3x beds"}
+                for a in asks}
+    monkeypatch.setattr(trk, "extract", fake_extract)
+    p.process_tracker()
+    doc = st.get("meta/tracker")
+    h = next(t for t in doc["themes"] if t["id"] == "hospitals")
+    y = next(r for r in h["rows"] if r["s"] == "YATHARTH")
+    assert y["k"]["beds"] == "24%" and y["rev"] == "30-40%" and h["winners"][0] == "YATHARTH"
+    assert st.get("companies/YATHARTH")["tracker"]["callId"] == "Q2FY27"
+    assert p.state["trackerQueue"] == []
+    # Nothing new: not queued again.
+    companies = {s: {**c, "tracker": (st.get(f"companies/{s}") or {}).get("tracker")} for s, c in companies.items()}
+    assert trk.queue(rows, companies, {s: "Q2FY27" for s in companies}) == []

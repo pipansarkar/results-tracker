@@ -23,6 +23,7 @@ import 'features/search/search_screen.dart';
 import 'features/season/season_screen.dart';
 import 'features/settings/settings_screen.dart';
 import 'features/today/today_screen.dart';
+import 'features/tracker/tracker_screen.dart';
 import 'features/portfolio/portfolio_screen.dart';
 
 GoRouter buildRouter() => GoRouter(
@@ -79,6 +80,11 @@ GoRouter buildRouter() => GoRouter(
     GoRoute(path: '/briefing', builder: (_, _) => const BriefingScreen()),
     GoRoute(path: '/holdings', builder: (_, _) => const HoldingsScreen()),
     GoRoute(path: '/sectors', builder: (_, _) => const SectorsScreen()),
+    GoRoute(path: '/tracker', builder: (_, _) => const TrackerScreen()),
+    GoRoute(
+      path: '/tracker/:id',
+      builder: (_, s) => TrackerThemeScreen(id: s.pathParameters['id']!),
+    ),
     GoRoute(path: '/superstars', builder: (_, _) => const SuperstarsScreen()),
     GoRoute(path: '/ipos', builder: (_, _) => const IpoScreen()),
     GoRoute(

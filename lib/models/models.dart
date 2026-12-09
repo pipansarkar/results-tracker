@@ -1,4 +1,6 @@
 import 'dart:math' as math;
+
+export 'tracker.dart';
 // Data models. Field names match the Firestore documents written by the
 // Python pipeline in backend/ (see backend/firestore_io.py).
 // All money values are in ₹ crore.
