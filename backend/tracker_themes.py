@@ -3,7 +3,8 @@ Q2 FY27 winners from the course slides you follow (Dec 2026). The app fills
 every number from each company's own concalls and results, and picks its own
 winner each new quarter; your Q2 list is kept alongside.
 
-Companies not in the app (SME-exchange listings) are listed by name only.
+NSE SME companies are tracked like the rest (half-yearly results). Companies
+listed only on BSE / BSE SME aren't in the app and are listed by name only.
 """
 from __future__ import annotations
 
@@ -52,7 +53,7 @@ SECTORS: List[Dict] = [
     dict(id="electronics-retail", name="Electronics Retailing", kpis=[STORES, STORE_COUNT],
          symbols=["SSRETAIL", "EMIL", "AVL"], winners=["SSRETAIL"]),
     dict(id="fmcg-domestic", name="FMCG – Domestic", kpis=[CAPEX],
-         symbols=["KRISHIVAL", "ANNAPURNA"], others=["HOAC Foods (SME)"], winners=[],
+         symbols=["KRISHIVAL", "ANNAPURNA", "HOACFOODS"], winners=[],
          note="Both missed Q2 guidance; watch Q3-Q4 FY27. HOAC Foods (SME) keeps growing 60-70%."),
     dict(id="fmcg-exports", name="FMCG – Exports", kpis=[CAPEX],
          symbols=["VINCOFE", "MANORAMA"], winners=["VINCOFE", "MANORAMA"],
@@ -67,12 +68,12 @@ SECTORS: List[Dict] = [
     dict(id="pharma-cdmo", name="Pharma – CDMO & Peptide", tag="Heavy capex", kpis=[CAPEX],
          symbols=["KPL", "SAKAR", "ONESOURCE", "SENORES", "INNOVACAP"], winners=["KPL", "SAKAR", "ONESOURCE"]),
     dict(id="wires-cables", name="Wires & Cables", tag="Temporary headwinds", kpis=[VOLUME],
-         symbols=["POLYCAB", "KEI", "RRKABEL"], others=["V-Marc India (SME)"], winners=["V-Marc India (SME)"]),
+         symbols=["POLYCAB", "KEI", "RRKABEL", "VMARCIND"], winners=["VMARCIND"]),
     dict(id="data-centre", name="AI & Data Centre Ancillary", tag="Huge capex going on", kpis=[CAPEX],
          symbols=["STLTECH", "HFCL", "AEROFLEX", "E2E", "NETWEB"],
          winners=["STLTECH", "HFCL", "AEROFLEX", "E2E", "NETWEB"]),
     dict(id="casting-forging", name="Casting & Forging", kpis=[EXPORTS],
-         symbols=["KARAMTARA"], others=["Simplex Castings (BSE)"], winners=["KARAMTARA"]),
+         symbols=["KARAMTARA"], others=["Simplex Castings (BSE only)"], winners=["KARAMTARA"]),
     dict(id="cnc", name="CNC Machines", kpis=[CAPACITY],
          symbols=["JYOTICNC", "MACPOWER"], winners=["MACPOWER"],
          note="Macpower's new capex must be live by Q2 FY28 to sustain growth."),
@@ -81,7 +82,8 @@ SECTORS: List[Dict] = [
     dict(id="auto-components", name="Automobile Components", kpis=[CAPACITY],
          symbols=["KROSS", "LUMAXTECH", "SJS", "SONACOMS"], winners=["KROSS", "SONACOMS", "LUMAXTECH"]),
     dict(id="ev", name="EV", kpis=[UNITS, CAPACITY],
-         symbols=["ATHERENERG"], others=["Zelio E-Mobility (SME)"], winners=["ATHERENERG", "Zelio E-Mobility (SME)"]),
+         symbols=["ATHERENERG"], others=["Zelio E-Mobility (BSE SME)"],
+         winners=["ATHERENERG", "Zelio E-Mobility (BSE SME)"]),
     dict(id="power-ancillary", name="Transformers & Power Ancillary", kpis=[ORDER],
          symbols=["ATLANTAELE", "KANOHAR", "TARIL"], winners=["KANOHAR"]),
     dict(id="ems", name="EMS", kpis=[ORDER],
@@ -90,8 +92,7 @@ SECTORS: List[Dict] = [
     dict(id="it-services", name="IT Services", tag="Strong headwind", kpis=[DEALS],
          symbols=["COFORGE", "PERSISTENT", "TATATECH"], winners=["COFORGE", "TATATECH"]),
     dict(id="saas", name="SaaS (own IP products)", kpis=[("arr", "Recurring revenue growth")],
-         symbols=["RATEGAIN", "NPST"], others=["Virtual Galaxy Infotech (SME)"],
-         winners=["RATEGAIN", "NPST", "Virtual Galaxy Infotech (SME)"]),
+         symbols=["RATEGAIN", "NPST", "VGINFOTECH"], winners=["RATEGAIN", "NPST", "VGINFOTECH"]),
     dict(id="amc", name="Capital Market – AMC", tag="Cyclical business", lender=True, kpis=[AUM, SHARE],
          symbols=["ICICIAMC", "NAM-INDIA", "HDFCAMC", "SBIFUNDS"], winners=["NAM-INDIA"],
          note="Keep tracking in the coming quarters."),
@@ -122,14 +123,12 @@ SECTORS: List[Dict] = [
          winners=["PAYTM", "ETERNAL", "SHADOWFAX", "LENSKART", "PWL", "RENTOMOJO"],
          note="All doing well; your choices can differ."),
     dict(id="microcap", name="Microcaps", tag="Ultra high risk", kpis=[CAPEX],
-         symbols=[], winners=[],
-         others=["Shree Refrigerations (SME)", "LT Elevator (SME)", "Grand Continent Hotels (SME)",
-                 "Chandan Healthcare (SME)", "Indo SMC (SME)", "Prime Cable Industries (SME)",
-                 "Susan Electricals (SME)", "Osel Devices (SME)", "Brandman Retail (SME)",
-                 "Anondita Medicare (SME)", "Chatterbox Technologies (SME)", "Zappfresh (SME)",
-                 "Exato Technologies (SME)", "Airfloa Rail Technology (SME)", "MSafe Equipments (SME)",
-                 "Concord Control Systems (SME)", "OBSC Perfection (SME)", "HOAC Foods (SME)",
-                 "Purple United Sales (SME)"]),
+         symbols=["GCHOTELS", "CHANDAN", "PRIMECAB", "OSELDEVICE", "BRANDMAN", "ANONDITA", "OBSCP",
+                  "PURPLEUTED"], winners=[],
+         others=["Shree Refrigerations (BSE SME)", "LT Elevator (BSE SME)", "Indo SMC (BSE SME)",
+                 "Susan Electricals (BSE SME)", "Chatterbox Technologies (BSE SME)", "Zappfresh (BSE SME)",
+                 "Exato Technologies (BSE SME)", "Airfloa Rail Technology (BSE SME)",
+                 "MSafe Equipments (BSE SME)", "Concord Control Systems (BSE SME)"]),
     dict(id="misc", name="Miscellaneous", kpis=[],
          symbols=["THOMASCOTT", "CPPLUS", "ZAGGLE", "JSLL"], winners=[]),
 ]
@@ -139,3 +138,10 @@ YOUR_QUARTER = "Q2FY27"
 def by_symbol() -> Dict[str, str]:
     """{symbol: sector id} for your sectors."""
     return {s: t["id"] for t in SECTORS for s in t["symbols"]}
+
+
+# Names for NSE SME companies, shown before their first results load.
+NAMES = {"HOACFOODS": "Hoac Foods India", "VMARCIND": "V-Marc India", "VGINFOTECH": "Virtual Galaxy Infotech",
+         "GCHOTELS": "Grand Continent Hotels", "CHANDAN": "Chandan Healthcare", "PRIMECAB": "Prime Cable Industries",
+         "OSELDEVICE": "Osel Devices", "BRANDMAN": "Brandman Retail", "ANONDITA": "Anondita Medicare",
+         "OBSCP": "OBSC Perfection", "PURPLEUTED": "Purple United Sales"}

@@ -275,7 +275,7 @@ class Pipeline:
         default), with names, sectors and the Nifty 500 flag. Automatic."""
         last = self.state.get("universeRefreshed")
         fresh = last and date.fromisoformat(last) > self.today - timedelta(days=UNIVERSE_REFRESH_DAYS)
-        rule = f"{MIN_MCAP}/{TOP_N}/cap1/ml{ML_EXTRA_MCAP}"
+        rule = f"{MIN_MCAP}/{TOP_N}/cap1/ml{ML_EXTRA_MCAP}/sme"
         if not force and fresh and self.state.get("universeRule") == rule:
             return
         try:
@@ -301,20 +301,22 @@ class Pipeline:
             uni[s] = {"symbol": s, "name": extra.get("name") or eq[s]["name"],
                       "sector": extra.get("sector") or self.state.get("aiSectors", {}).get(s, ""),
                       "n500": "1" if s in n500 else "",
-                      "mcap": round(caps[s]), "cap": _cap_class(rank)}
+                      "mcap": round(caps[s]), "cap": _cap_class(rank),
+                      **({"sme": "1"} if eq[s].get("sme") else {})}
         self.universe = uni
         self.state["universeRefreshed"] = self.today.isoformat()
         self.state["universeRule"] = rule
         # Only the tracked universe matters for history loading.
         self.backfilled &= set(uni)
-        log.info("universe: %d companies with market cap ≥ ₹%.0f Cr, %d in Nifty 500",
-                 len(uni), MIN_MCAP, sum(1 for s in uni if uni[s]["n500"]))
+        log.info("universe: %d companies with market cap ≥ ₹%.0f Cr, %d in Nifty 500, %d on NSE SME",
+                 len(uni), MIN_MCAP, sum(1 for s in uni if uni[s]["n500"]), sum(1 for s in uni if uni[s].get("sme")))
 
     def sync_company_list(self) -> None:
         items = [{"symbol": s, "name": r["name"], "sector": r.get("sector", ""),
                   **({"n500": True} if r.get("n500") else {}),
                   **({"mcap": r["mcap"]} if r.get("mcap") else {}),
-                  **({"cap": r["cap"]} if r.get("cap") else {})}
+                  **({"cap": r["cap"]} if r.get("cap") else {}),
+                  **({"sme": True} if r.get("sme") else {})}
                  for s, r in sorted(self.universe.items())]
         h = _hash(items)
         if self.state.get("universeHash") != h:
@@ -1716,6 +1718,8 @@ class Pipeline:
                         m["ngg"] = nv["gg"]
                 except ValueError:
                     pass
+            if info.get("sme"):
+                m["sme"] = 1  # NSE SME platform: half-yearly results
             rows.append({"s": sym, **m})
             nums = doc.get("callNumbers") or {}
             if (ci or {}).get("date") and (not nums or nums.get("needsAi") or nums.get("v", 1) < 3
@@ -1829,7 +1833,22 @@ class Pipeline:
                 import tracker as trk
                 names = {s_: (u.get("name") or s_) for s_, u in self.universe.items()}
                 call_ids = {s_: ((d.get("callInfo") or {}).get("id") or "") for s_, d in companies.items()}
-                self.store.set("meta/tracker", trk.build(rows, companies, names, t))
+                model, report = None, None
+                try:  # learn how you pick winners (tracker_themes), test it
+                    import tracker_themes as tt
+                    import winner_model as wm
+                    snaps = self.state.setdefault("winnerSnaps", {})
+                    if tt.YOUR_QUARTER not in snaps:  # freeze the numbers you judged on
+                        by_sym = {r["s"]: r for r in rows}
+                        snaps[tt.YOUR_QUARTER] = wm.snapshot(
+                            by_sym, {s_ for x in tt.SECTORS for s_ in x["symbols"]})
+                    model, report = wm.train_and_test(wm.labelled_sectors(snaps, {tt.YOUR_QUARTER: tt.SECTORS}))
+                    log.info("winner model: found %d of %d of your winners (rule %d, chance %.0f) in %d sectors; %s",
+                             report["model"], report["winners"], report["rule"], report["chance"],
+                             report["sectors"], "used" if report["used"] else "not used yet")
+                except Exception as e:
+                    log.warning("winner model failed: %s", e)
+                self.store.set("meta/tracker", trk.build(rows, companies, names, t, model, report))
                 self.state["trackerQueue"] = [[s_, tid, call_ids.get(s_, "")]
                                               for s_, tid in trk.queue(rows, companies, call_ids)]
             except Exception as e:
@@ -2788,7 +2807,7 @@ def load_universe(store: Store) -> Dict[str, Dict[str, str]]:
     if doc and doc.get("items"):
         return {i["symbol"]: {"symbol": i["symbol"], "name": i["name"], "sector": i.get("sector", ""),
                               "n500": "1" if i.get("n500") else "", "mcap": i.get("mcap"),
-                              "cap": i.get("cap")}
+                              "cap": i.get("cap"), **({"sme": "1"} if i.get("sme") else {})}
                 for i in doc["items"]}
     return load_csv_universe()
 
@@ -2991,10 +3010,10 @@ def main() -> None:
                 import picks as _pk
                 # Rebuild now (not only on a new trading day) when the screener
                 # or the picking rules changed, so new picks appear right away.
-                first = (pipe.state.get("screenerV") != 7 or pipe.state.get("picksRules") != _pk.RULES) \
+                first = (pipe.state.get("screenerV") != 8 or pipe.state.get("picksRules") != _pk.RULES) \
                     and pipe.budget_ok("screener rebuild", read_limit=READ_SOFT - 5000)
                 pipe.process_screener(force=first)
-                pipe.state["screenerV"] = 7  # 7: your sectors in the Sector Tracker
+                pipe.state["screenerV"] = 8  # 8: + winner model, NSE SME
             except Exception as e:  # ratios must never block results/summaries
                 log.warning("screener failed: %s", e)
         if not symbols:

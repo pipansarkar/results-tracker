@@ -364,7 +364,8 @@ def eligible(r: Dict, history: bool = False) -> bool:
     """history: a past snapshot for the backtest, where concall data can't be
     reconstructed, so the management requirement is skipped (all else applies)."""
     g = r.get
-    return (g("gs") is not None and g("gs") >= 55 and (g("evf") or 0) == 0 and red_flags(r) <= 1
+    return (not g("sme")  # SME: half-yearly results don't fit the quarterly checks
+            and g("gs") is not None and g("gs") >= 55 and (g("evf") or 0) == 0 and red_flags(r) <= 1
             and growing_now(r) and durable_growth(r, history) and quality_ok(r, history) and (history or forward_ok(r))
             and not cyclical_by_numbers(r) and proven_record(r, history)
             and not is_holding(g("ind") or "") and not management_negative(r)

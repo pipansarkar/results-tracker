@@ -92,6 +92,19 @@ def quarter_label(end: date) -> str:
     return f"Q{q}FY{fy % 100:02d}"
 
 
+def half_label(end: date) -> str:
+    """SME half-years: Apr-Sep = H1, Oct-Mar = H2 of the fiscal year."""
+    h = {9: 1, 3: 2}.get(end.month)
+    if h is None:
+        raise ValueError(f"not a half-year end: {end}")
+    fy = end.year if end.month == 3 else end.year + 1
+    return f"H{h}FY{fy % 100:02d}"
+
+
+def is_half(period: str) -> bool:
+    return bool(period) and period[0] == "H"
+
+
 def _local(tag: str) -> str:
     return tag.rsplit("}", 1)[-1]
 
@@ -329,6 +342,14 @@ def parse_xbrl(content: bytes) -> List[Quarter]:
         days = (end - start).days
         if 85 <= days <= 95:
             by_end.setdefault(end, []).append(cid)
+    # SME companies report half-yearly: use ~6-month contexts only when the
+    # filing has no quarter at all (main-board filings also carry 6-month
+    # year-to-date figures, which must not be read as a period).
+    half = not by_end
+    if half:
+        for cid, (start, end, dims) in ctxs.items():
+            if not dims and start is not None and 175 <= (end - start).days <= 190:
+                by_end.setdefault(end, []).append(cid)
 
     quarters = []
     for end in sorted(by_end, reverse=True):
@@ -395,7 +416,7 @@ def parse_xbrl(content: bytes) -> List[Quarter]:
         )
 
         try:
-            label = quarter_label(end)
+            label = half_label(end) if half else quarter_label(end)
         except ValueError:
             continue
         quarters.append(Quarter(

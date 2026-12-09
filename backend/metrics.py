@@ -16,14 +16,18 @@ from typing import Dict, List, Optional
 
 
 def _ttm(quarters: List[Dict], key: str, start: int) -> Optional[float]:
-    """Sum of 4 consecutive quarters starting at index `start` (0 = latest)."""
-    qs = quarters[start:start + 4]
-    if len(qs) < 4:
+    """Sum of 4 consecutive quarters starting at index `start` (0 = latest,
+    4 = a year earlier). SME half-years: 2 halves, start in quarters / 2."""
+    half = bool(quarters) and (quarters[0].get("period") or "").startswith("H")
+    n, lo, hi = (2, 170, 195) if half else (4, 80, 100)
+    start = start // 2 if half else start
+    qs = quarters[start:start + n]
+    if len(qs) < n:
         return None
-    # Quarters must be consecutive (~3 months apart).
+    # Periods must be consecutive (~3 or ~6 months apart).
     for a, b in zip(qs, qs[1:]):
         gap = (date.fromisoformat(a["endDate"]) - date.fromisoformat(b["endDate"])).days
-        if not 80 <= gap <= 100:
+        if not lo <= gap <= hi:
             return None
     vals = [q.get(key) for q in qs]
     if any(v is None for v in vals):
@@ -175,7 +179,7 @@ def long_run(quarters: List[Dict]) -> List[Dict]:
     years: Dict[str, Dict[str, Dict]] = {}
     for q in quarters:
         per = q.get("period") or ""
-        if len(per) >= 6 and per[0] == "Q" and per[2:4] == "FY":
+        if len(per) >= 6 and per[0] in "QH" and per[2:4] == "FY":
             years.setdefault(per[2:], {}).setdefault(per[:2], q)
     out = []
     for y, qs in years.items():
@@ -211,7 +215,8 @@ def year_stats(quarters: List[Dict], n: int = 3) -> List[Dict]:
         vals = [x.get(key) for x in qs.values()]
         return sum(vals) if all(v is not None for v in vals) else None
 
-    full = {y: qs for y, qs in years.items() if len(qs) == 4}
+    full = {y: qs for y, qs in years.items()
+            if len(qs) == 4 and all(k[0] == "Q" for k in qs) or len(qs) == 2 and all(k[0] == "H" for k in qs)}
     out = []
     for y in sorted(full, key=lambda y: int(y[2:]) if y[2:].isdigit() else 0, reverse=True)[:n]:
         qs = full[y]
@@ -248,7 +253,7 @@ def latest_prices(nse, today: date, lookback: int = 7):
         text = z.read(z.namelist()[0]).decode("utf-8", errors="replace")
         prices = {}
         for r in csv.DictReader(io.StringIO(text)):
-            if r.get("SctySrs") in ("EQ", "BE", "BZ") and r.get("ClsPric"):
+            if r.get("SctySrs") in ("EQ", "BE", "BZ", "SM", "ST") and r.get("ClsPric"):
                 try:
                     prices[r["TckrSymb"]] = float(r["ClsPric"])
                 except ValueError:

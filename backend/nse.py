@@ -21,6 +21,8 @@ log = logging.getLogger(__name__)
 
 BASE = "https://www.nseindia.com"
 EQUITY_CSV = "https://nsearchives.nseindia.com/content/equities/EQUITY_L.csv"
+SME_CSV = "https://nsearchives.nseindia.com/emerge/corporates/content/SME_EQUITY_L.csv"
+SME_SERIES = ("SM", "ST")
 NIFTY500_CSV ="https://nsearchives.nseindia.com/content/indices/ind_nifty500list.csv"
 HEADERS = {
     "User-Agent": (
@@ -140,7 +142,12 @@ class NseClient:
                 params.update(from_date=nse_date(start), to_date=nse_date(end))
             if symbol:
                 params["symbol"] = symbol
-            data = self.get_json("/api/corporates-financial-results", params)
+            try:
+                data = self.get_json("/api/corporates-financial-results", params)
+            except Exception:
+                if not out:
+                    raise
+                data = []  # e.g. an SME symbol: its integrated filings are enough
             rows = data if isinstance(data, list) else data.get("data", [])
             out += [{
                 "symbol": r.get("symbol"),
@@ -153,7 +160,19 @@ class NseClient:
 
     def _integrated(self, start: Optional[date], end: Optional[date],
                     symbol: Optional[str], page_size: int = 200) -> List[Dict[str, Any]]:
-        params: Dict[str, Any] = {"index": "equities", "type": "Integrated Filing- Financials",
+        """Main board, then the SME platform (for one symbol: SME only when
+        the main board has nothing)."""
+        rows = self._integrated_index("equities", start, end, symbol, page_size)
+        if not symbol or not rows:
+            try:
+                rows += self._integrated_index("sme", start, end, symbol, page_size)
+            except Exception:
+                pass
+        return rows
+
+    def _integrated_index(self, index: str, start: Optional[date], end: Optional[date],
+                          symbol: Optional[str], page_size: int) -> List[Dict[str, Any]]:
+        params: Dict[str, Any] = {"index": index, "type": "Integrated Filing- Financials",
                                   "size": page_size}
         if start and end:
             params.update(from_date=nse_date(start), to_date=nse_date(end))
@@ -187,7 +206,7 @@ class NseClient:
         rows = ((d or {}).get("total") or {}).get("data") or []
         out: Dict[str, float] = {}
         for r in rows:
-            if r.get("series") in ("EQ", "BE", "BZ") and r.get("totalMarketCapcsv"):
+            if r.get("series") in ("EQ", "BE", "BZ") + SME_SERIES and r.get("totalMarketCapcsv"):
                 try:
                     out[r["symbol"]] = float(r["totalMarketCapcsv"])
                 except (TypeError, ValueError):
@@ -205,6 +224,15 @@ class NseClient:
                 continue
             out.append({"symbol": row["SYMBOL"], "name": row["NAME OF COMPANY"],
                         "sector": "", "isin": row.get("ISIN NUMBER", "")})
+        try:  # NSE SME (Emerge) platform: half-yearly reporters
+            text = self.download(SME_CSV).decode("utf-8-sig", errors="replace")
+            for row in csv.DictReader(io.StringIO(text)):
+                row = {k.strip(): (v or "").strip() for k, v in row.items() if k}
+                if row.get("SERIES") in SME_SERIES and row.get("SYMBOL"):
+                    out.append({"symbol": row["SYMBOL"], "name": row.get("NAME_OF_COMPANY", row["SYMBOL"]),
+                                "sector": "", "isin": row.get("ISIN_NUMBER", ""), "sme": "1"})
+        except Exception:
+            pass  # main board still works without the SME list
         return out
 
     def nifty500(self) -> List[Dict[str, str]]:

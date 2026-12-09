@@ -45,6 +45,7 @@ class TrackerScreen extends ConsumerWidget {
                 style: text.bodySmall?.copyWith(fontSize: 13),
               ),
             ),
+            if (b.model != null) _ModelCard(b.model!),
             if (mine.isNotEmpty) ...[
               const SectionHeader('My trackers'),
               for (final t in mine)
@@ -756,7 +757,7 @@ class _Table extends ConsumerWidget {
                           ),
                         Expanded(
                           child: Text(
-                            r.name,
+                            r.sme ? '${r.name} (SME)' : r.name,
                             maxLines: 3,
                             overflow: TextOverflow.ellipsis,
                             style: text.bodySmall?.copyWith(
@@ -830,6 +831,80 @@ class _Table extends ConsumerWidget {
               ],
             ),
         ],
+      ),
+    );
+  }
+}
+
+const _featureNames = {
+  'growth': 'sales growth vs peers',
+  'vs_guide': 'growth vs guidance',
+  'margin_vs_guide': 'margin vs guidance',
+  'raised': 'guidance raised',
+  'cut': 'guidance cut',
+  'tone': 'confident management',
+  'margin_trend': 'margin trend',
+  'profit_growth': 'profit growth',
+  'credibility': 'promises kept',
+  'ttm_growth': '12-month sales growth',
+  'size': 'company size',
+};
+
+/// What the app learned from your winner picks, and how well it does.
+class _ModelCard extends StatelessWidget {
+  const _ModelCard(this.r);
+  final WinnerModelReport r;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final top = r.weights.entries.where((e) => e.value.abs() >= 0.15).toList()
+      ..sort((a, b) => b.value.abs().compareTo(a.value.abs()));
+    final likes = [
+      for (final e in top.take(4))
+        '${e.value > 0 ? '+' : '−'} ${_featureNames[e.key] ?? e.key}',
+    ];
+    return Card(
+      margin: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.psychology_outlined),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text('Learning your picks', style: text.titleSmall),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Tested on ${r.sectors} sectors (one hidden at a time): it found '
+              '${r.model} of your ${r.winners} winners. The simple rule finds '
+              '${r.rule}, picking at random finds about '
+              '${r.chance.toStringAsFixed(0)}. ',
+              style: text.bodySmall?.copyWith(fontSize: 13),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              r.used
+                  ? 'It beats the rule, so it now chooses the app\'s pick.'
+                  : 'Not better than chance yet, so the app\'s pick still uses '
+                        'the rule. Each quarter of your winners teaches it more.',
+              style: text.bodySmall?.copyWith(fontWeight: FontWeight.w600),
+            ),
+            if (likes.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text(
+                'Your winners so far tend to have: ${likes.join(', ')}',
+                style: text.bodySmall,
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }

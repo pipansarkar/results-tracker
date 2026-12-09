@@ -23,6 +23,9 @@ class TrackerRow {
   /// Shown first (leaders, fastest growers, winners); the rest under "Show all".
   final bool top;
 
+  /// Listed on the NSE SME platform (half-yearly results).
+  final bool sme;
+
   /// "Guidance delivered?" worked out from results vs guidance (the concall
   /// didn't say, or isn't read yet).
   final bool calculated;
@@ -46,6 +49,7 @@ class TrackerRow {
     this.winReason,
     this.top = true,
     this.calculated = false,
+    this.sme = false,
   });
 
   bool get isWinner => winReason != null;
@@ -72,6 +76,7 @@ class TrackerRow {
     winReason: _s(m['win']),
     top: m['top'] == 1 || m['top'] == true,
     calculated: m['dc'] == 1 || m['dc'] == true,
+    sme: m['sme'] == 1 || m['sme'] == true,
   );
 
   /// Revenue guidance: the concall's words, else the guided % we track.
@@ -198,10 +203,45 @@ class TrackerTheme {
   List<String> get winnerNames => [for (final w in winners) _nameOf(w)];
 }
 
+/// How well the app has learned your winner picks (leave-one-sector-out test).
+class WinnerModelReport {
+  final int sectors, winners, model, rule;
+  final double chance;
+  final bool used;
+  final Map<String, double> weights;
+  const WinnerModelReport({
+    required this.sectors,
+    required this.winners,
+    required this.model,
+    required this.rule,
+    required this.chance,
+    required this.used,
+    this.weights = const {},
+  });
+
+  static WinnerModelReport? fromMap(dynamic v) {
+    if (v is! Map) return null;
+    int i(String k) => (v[k] as num?)?.toInt() ?? 0;
+    return WinnerModelReport(
+      sectors: i('sectors'),
+      winners: i('winners'),
+      model: i('model'),
+      rule: i('rule'),
+      chance: (v['chance'] as num?)?.toDouble() ?? 0,
+      used: v['used'] == true,
+      weights: {
+        for (final e in ((v['weights'] as Map?) ?? const {}).entries)
+          if (e.value is num) '${e.key}': (e.value as num).toDouble(),
+      },
+    );
+  }
+}
+
 class TrackerBoard {
   final String? date;
   final List<TrackerTheme> themes;
-  const TrackerBoard({this.date, this.themes = const []});
+  final WinnerModelReport? model;
+  const TrackerBoard({this.date, this.themes = const [], this.model});
 
   factory TrackerBoard.fromMap(Map<String, dynamic>? m) => m == null
       ? const TrackerBoard()
@@ -211,6 +251,7 @@ class TrackerBoard {
             for (final t in (m['themes'] as List? ?? const []))
               TrackerTheme.fromMap(Map<String, dynamic>.from(t as Map)),
           ],
+          model: WinnerModelReport.fromMap(m['model']),
         );
 
   /// The tracked row for a stock in any sector (for your own trackers).

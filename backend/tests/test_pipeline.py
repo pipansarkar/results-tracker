@@ -1684,7 +1684,8 @@ def test_sector_tracker_your_sectors_numbers_and_winners(tmp_path, monkeypatch):
     assert hosp["mine"] == 1 and hosp["yq"] == tt.YOUR_QUARTER
     assert hosp["yw"] == ["YATHARTH", "PARKHOSPS", "MEDANTA"]
     wires = next(t for t in doc["themes"] if t["id"] == "wires-cables")
-    assert wires["tag"] == "Temporary headwinds" and "V-Marc India (SME)" in wires["others"]
+    assert wires["tag"] == "Temporary headwinds" and wires["yw"] == ["VMARCIND"]
+    assert next(r for r in wires["rows"] if r["s"] == "VMARCIND")["n"] == "V-Marc India"   # SME, no data yet
     st.set("meta/tracker", doc)
     p = run.Pipeline(st, None, None, {s: {"name": s} for s in companies}, 1)
     call_ids = {s: "Q2FY27" for s in companies}
@@ -1731,3 +1732,43 @@ def test_sector_tracker_fills_gaps_without_ai():
     assert l29["del"] == "Yes" and "dc" not in l29 and l29["rem"] == "New labs"
     trk.merge(doc, "L29", "auto-diagnostics", {"del": "NA"})
     assert next(r for r in d["rows"] if r["s"] == "L29")["dc"] == 1
+
+
+
+def test_nse_sme_half_years():
+    import metrics
+    import picks as pk
+    from datetime import date
+    from xbrl import half_label, is_half
+    assert half_label(date(2026, 9, 30)) == "H1FY27" and half_label(date(2027, 3, 31)) == "H2FY27"
+    assert is_half("H1FY27") and not is_half("Q2FY27")
+    halves = [{"period": "H1FY27", "endDate": "2026-09-30", "revenue": 150, "pat": 15, "ebitda": 24},
+              {"period": "H2FY26", "endDate": "2026-03-31", "revenue": 130, "pat": 12, "ebitda": 20},
+              {"period": "H1FY26", "endDate": "2025-09-30", "revenue": 100, "pat": 10, "ebitda": 16},
+              {"period": "H2FY25", "endDate": "2025-03-31", "revenue": 90, "pat": 8, "ebitda": 14}]
+    m = metrics.compute(halves, 100.0)
+    assert m["rg"] == 50.0                       # H1FY27 vs H1FY26
+    assert m["rev"] == 280 and m["rgt"] == round((280 / 190 - 1) * 100, 1)   # last 2 halves vs the 2 before
+    assert pk.score({**QUAL, "s": "S", "gs": 90, "mc": 500, "rgt": 40, "pgt": 40, "rg": 40, "pg": 40,
+                     "sme": 1}) == {}       # SME: not in the multibagger picker
+
+
+def test_winner_model_learns_your_picks_and_is_gated():
+    import random
+    import winner_model as wm
+    random.seed(1)
+    # 14 sectors where you always pick the fastest grower: the model should find them.
+    sectors = []
+    for k in range(14):
+        rows = [{"s": f"S{k}_{i}", "mc": 1000 + 100 * i, "rg": random.uniform(0, 60), "gr": 25,
+                 "tn": random.choice([0, 1]), "rgt": random.uniform(0, 40)} for i in range(5)]
+        best = max(rows, key=lambda r: r["rg"])["s"]
+        sectors.append((f"q:{k}", rows, {best}))
+    model, rep = wm.train_and_test(sectors)
+    assert rep["sectors"] == 14 and rep["model"] >= 10 and rep["model"] > rep["chance"]
+    assert rep["weights"]["growth"] > 0
+    # Too few sectors: never used, however well it scores.
+    model, rep = wm.train_and_test(sectors[:5])
+    assert model is None and not rep["used"]
+    snaps = {"Q2FY27": wm.snapshot({"A": {"s": "A", "rg": 10, "x": 1}}, ["A", "B"])}
+    assert snaps["Q2FY27"] == {"A": {"s": "A", "rg": 10}}

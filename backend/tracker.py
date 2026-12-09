@@ -307,7 +307,10 @@ def winners(rows: List[Dict]) -> Tuple[List[str], Dict[str, str]]:
     """Up to 2 winners per theme, each with a reason; none if nobody delivered."""
     gs = [g for g in (_growth(r) for r in rows) if g is not None]
     mid = median(gs) if gs else 0.0
-    scored = sorted(((win_score(r, mid), r) for r in rows), key=lambda x: -x[0])
+    if any(r.get("ml") is not None for r in rows):  # your-winner model passed its test
+        scored = sorted(((8 * (r.get("ml") or 0), r) for r in rows), key=lambda x: -x[0])
+    else:
+        scored = sorted(((win_score(r, mid), r) for r in rows), key=lambda x: -x[0])
     out, why = [], {}
     for sc, r in scored:
         if len(out) == 2 or sc < 5.5 or r.get("del") in ("Missed", "Margin missed", "Missed slightly"):
@@ -347,7 +350,8 @@ def sector_tag(theme: Dict, rows: List[Dict]) -> Optional[str]:
 _ROW_KEYS = ("s", "mc", "rg", "rgt", "ebm", "npm", "gr", "gm", "cr", "gup", "gd", "tn", "mt", "lc", "pe", "gdel")
 
 
-def build(rows: List[Dict], companies: Dict[str, Dict], names: Dict[str, str], today: str) -> Dict:
+def build(rows: List[Dict], companies: Dict[str, Dict], names: Dict[str, str], today: str,
+          model=None, report: Optional[Dict] = None) -> Dict:
     """meta/tracker: every theme's table."""
     groups = members(rows)
     themes = []
@@ -360,7 +364,10 @@ def build(rows: List[Dict], companies: Dict[str, Dict], names: Dict[str, str], t
             doc = companies.get(r["s"]) or {}
             tr = doc.get("tracker") or {}
             row = {k: r[k] for k in _ROW_KEYS if r.get(k) is not None}
-            row["n"] = names.get(r["s"]) or r["s"]
+            import tracker_themes as tt
+            row["n"] = names.get(r["s"]) or tt.NAMES.get(r["s"]) or r["s"]
+            if r.get("sme"):
+                row["sme"] = 1
             if i < PEERS or t.get("mine"):
                 row["top"] = 1
             if tr.get("theme") == t["id"]:
@@ -374,8 +381,16 @@ def build(rows: List[Dict], companies: Dict[str, Dict], names: Dict[str, str], t
             import tracker_themes as tt
             theme.update(mine=1, yq=tt.YOUR_QUARTER, yw=list(t.get("winners") or []),
                          yn=t.get("note"), others=list(t.get("others") or []))
+        if model is not None and t.get("mine"):
+            import winner_model as wm
+            data = [r for r in rs if r.get("mc")]
+            for r, p in zip(data, wm.predict(model, data)):
+                next(x for x in table if x["s"] == r["s"])["ml"] = round(p, 3)
         themes.append(pick_winners(theme))
-    return {"date": today, "v": VERSION, "themes": themes}
+    out = {"date": today, "v": VERSION, "themes": themes}
+    if report:
+        out["model"] = report
+    return out
 
 
 def fill_gaps(row: Dict, r: Dict, doc: Dict) -> None:
