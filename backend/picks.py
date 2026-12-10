@@ -30,19 +30,21 @@ PARTS = ("growth", "compound", "smart", "undiscovered", "price", "mgmt", "sector
 # signals (management 18 + visibility 7) are a quarter of the score.
 # Results surprise, compounding, under-discovered and smart money are not
 # scored (your choice, 2026-12-09): growth and management's outlook lead.
-REMOVED = ("compound", "smart", "undiscovered", "surprise")
+# Value (PE / PEG) and price trend aren't scored either (your call,
+# 2026-12-10: fast growers carry high PEs); PEG is still shown.
+REMOVED = ("compound", "smart", "undiscovered", "surprise", "value", "price")
 # Your call (2026-12-10): future growth, PEG / PE, EBITDA margin, capex and
 # order book matter most. "growth" now blends past growth with the forward
 # growth estimate (forward()); "value" is PEG on that estimate plus PE;
 # "visibility" is order book, capex / new capacity and targets.
-WEIGHTS = {"growth": 30, "compound": 0, "smart": 0, "undiscovered": 0, "price": 3, "mgmt": 12, "sector": 5,
-           "visibility": 18, "surprise": 0, "value": 20, "margin": 12}
+WEIGHTS = {"growth": 35, "compound": 0, "smart": 0, "undiscovered": 0, "price": 0, "mgmt": 17, "sector": 8,
+           "visibility": 25, "surprise": 0, "value": 0, "margin": 15}
 MIN_W, MAX_W = 3, 60
 # Never tuned below these.
-FLOORS = {"growth": 28.0, "value": 18.0, "visibility": 16.0, "margin": 10.0, "mgmt": 10.0}
+FLOORS = {"growth": 30.0, "visibility": 20.0, "margin": 12.0, "mgmt": 12.0}
 N_PICKS = 25
 # Bump when the picking rules change: the current month's list is then remade.
-RULES = "2026-12-10 v35 separate ML picker; forward growth, PEG / PE, EBITDA margin, capex, order book"
+RULES = "2026-12-10 v36 no value / price weight, no concall isn't punished, ML picker takes SME"
 LESSON_DAYS = 180
 PART_LABELS = {"growth": "growth", "compound": "compounding", "smart": "smart-money buying",
                "undiscovered": "under-discovered", "price": "price strength", "mgmt": "management",
@@ -315,7 +317,7 @@ def quality_ok(r: Dict, history: bool = False) -> bool:
 
 
 MGMT_RECENT_DAYS = 200
-NO_MGMT_SCORE = 40         # management part for companies that say nothing
+NO_MGMT_SCORE = None       # no concall: management left out of the score (not punished; your call)
 
 
 def exceptional(r: Dict) -> bool:
@@ -455,10 +457,12 @@ def eligible(r: Dict, history: bool = False) -> bool:
 
 def ml_eligible(r: Dict) -> bool:
     """The ML picker chooses on its own score; only basic safety applies:
-    main board, no serious red flags, not a holding company, size cap."""
+    no serious red flags, not a holding company, size cap. SME stocks
+    included (your call), with a lower liquidity bar."""
     g = r.get
-    return (g("ml") is not None and not g("sme") and (g("evf") or 0) == 0 and red_flags(r) <= 1
-            and not is_holding(g("ind") or "") and size_ok(r))
+    liq_ok = g("liq") is None or g("liq") >= (0.2 if g("sme") else 1.0)
+    return (g("ml") is not None and (g("evf") or 0) == 0 and red_flags(r) <= 1
+            and not is_holding(g("ind") or "") and g("mc") is not None and g("mc") <= MAX_MCAP and liq_ok)
 
 
 CHECKS = ("growth", "lasting", "quality", "mgmt", "cyclical", "threat", "safety", "size")
@@ -503,10 +507,9 @@ def score(r: Dict, weights: Optional[Dict[str, float]] = None, history: bool = F
     w = weights or WEIGHTS
     p = parts(r)
     if not history and (p["mgmt"] is None or r.get("lc") is None or r["lc"] > MGMT_RECENT_DAYS):
-        # No recent call: silence counts against it; news headlines quoting
-        # management lift (or lower) that a little.
-        news = news_part(r)
-        p["mgmt"] = NO_MGMT_SCORE if news is None else round((NO_MGMT_SCORE + news) / 2)
+        # No recent call: not punished - management is left out and the other
+        # parts decide; news headlines quoting management count if there are any.
+        p["mgmt"] = news_part(r)
     have = [(v, w.get(k, 0)) for k, v in p.items() if v is not None and w.get(k, 0) > 0]
     if not have:
         return {}

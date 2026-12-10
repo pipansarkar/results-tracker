@@ -29,7 +29,8 @@ YEARS = 10
 NEW_FORMAT_FROM = date(2024, 7, 8)
 NEW_URL = "https://nsearchives.nseindia.com/content/cm/BhavCopy_NSE_CM_0_0_0_{d}_F_0000.csv.zip"
 OLD_URL = "https://nsearchives.nseindia.com/content/historical/EQUITIES/{y}/{mon}/cm{dd}{mon}{y}bhav.csv.zip"
-SERIES = ("EQ", "BE", "BZ")
+SME_SERIES = ("SM", "ST")
+SERIES = ("EQ", "BE", "BZ") + SME_SERIES  # SME too (ML picker), since 2026-12
 ADJ_MIN = 0.03
 
 
@@ -40,7 +41,7 @@ def day_url(d: date) -> str:
     return OLD_URL.format(y=d.year, mon=mon, dd=d.strftime("%d"))
 
 
-def parse_day(raw: bytes) -> Dict[str, Tuple[str, float, float, float]]:
+def parse_day(raw: bytes, series_ok: Tuple[str, ...] = SERIES) -> Dict[str, Tuple[str, float, float, float]]:
     """{key: (symbol, close, value ₹ lakh, adjusted prev close)} for both file formats."""
     z = zipfile.ZipFile(io.BytesIO(raw))
     text = z.read(z.namelist()[0]).decode("utf-8", errors="replace")
@@ -48,7 +49,7 @@ def parse_day(raw: bytes) -> Dict[str, Tuple[str, float, float, float]]:
     for r in csv.DictReader(io.StringIO(text)):
         new = "TckrSymb" in r
         series = r.get("SctySrs") if new else (r.get("SERIES") or "").strip()
-        if series not in SERIES:
+        if series not in series_ok:
             continue
         isin = (r.get("ISIN") or "").strip()
         if len(isin) < 9:
@@ -135,6 +136,22 @@ def add_week(doc: Dict, week_end: str, rows: Dict[str, list], names: Dict[str, s
         col.extend([0] * (n - len(col)))
         col.append(rows.get(key, 0))
     doc["names"].update(names)
+
+
+def merge_week(doc: Dict, week_end: str, rows: Dict[str, list], names: Dict[str, str]) -> bool:
+    """Put rows (stocks missing from that week, e.g. SME) into a stored week."""
+    if week_end not in doc["weeks"]:
+        return False
+    i, n = doc["weeks"].index(week_end), len(doc["weeks"])
+    changed = False
+    for key, row in rows.items():
+        col = doc["data"].setdefault(key, [0] * n)
+        col.extend([0] * (n - len(col)))
+        if not col[i]:
+            col[i] = row
+            changed = True
+    doc["names"].update({k: v for k, v in names.items() if k in rows})
+    return changed
 
 
 class Weekly:

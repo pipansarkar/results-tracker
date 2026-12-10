@@ -1388,6 +1388,64 @@ class Pipeline:
             st["last"] = dict(builder.last)
         log.info("weekly prices: %d weeks added (%d stored), next %s", weeks_done, st.get("weeks", 0), st["next"])
 
+    def process_sme_weekly(self, minutes: float = 4, years: int = 2) -> None:
+        """One-time: weekly prices of SME stocks (SM / ST series, left out of
+        the 10-year build before) for the last 2 years, merged into the
+        stored weeks, so the ML model can score SME stocks. New weeks
+        include them already (weekly.SERIES)."""
+        import requests
+        import time as _t
+        import weekly as wk
+
+        st = self.state.setdefault("pwSme", {})
+        if st.get("finished"):
+            return
+        main_next = (self.state.get("pw") or {}).get("next")
+        if not main_next:
+            return
+        if not st.get("next"):
+            start = self.today.replace(year=self.today.year - years)
+            st.update(next=(start - timedelta(days=start.weekday())).isoformat(), last={})
+        # Up to the week the main build had reached when SME series were added.
+        days = [d for d in wk.pending_days(date.fromisoformat(st["next"]), self.today)
+                if d.isoformat() < st.setdefault("until", main_next)]
+        if not days:
+            st["finished"] = True
+            log.info("SME weekly prices: finished")
+            return
+        deadline = _t.time() + minutes * 60
+        builder = wk.WeekBuilder(st.get("last"))
+        docs: Dict[str, Dict] = {}
+        i = added = 0
+        while i < len(days) and _t.time() < deadline:
+            monday = days[i]
+            week = [d for d in days[i:i + 5] if d - monday < timedelta(days=5)]
+            for d in week:
+                try:
+                    rows = wk.parse_day(self.nse.download(wk.day_url(d)), wk.SME_SERIES)
+                except requests.HTTPError as e:
+                    if e.response is not None and e.response.status_code == 404:
+                        continue
+                    log.warning("SME weekly prices: NSE unreachable at %s", d)
+                    return
+                except Exception:
+                    log.warning("SME weekly prices: NSE unreachable at %s", d)
+                    return
+                builder.add_day(d, rows)
+            done = builder.finish()
+            if done:
+                week_end, rows, names = done
+                did = wk.doc_id(date.fromisoformat(week_end))
+                if did not in docs:
+                    docs[did] = wk.unpack(self.store.get(f"pricesWeekly/{did}"))
+                if wk.merge_week(docs[did], week_end, rows, names):
+                    self.store.set(f"pricesWeekly/{did}", wk.pack(docs[did]))
+                    added += 1
+            i += len(week)
+            st["next"] = (monday + timedelta(days=7)).isoformat()
+            st["last"] = dict(builder.last)
+        log.info("SME weekly prices: %d weeks merged, next %s", added, st["next"])
+
     ML_CACHE = Path(__file__).resolve().parent / ".mlcache" / "ml.pkl"
 
     def _ml_train(self, companies: Dict[str, Dict], sector_of: Dict[str, str]):
@@ -1413,7 +1471,8 @@ class Pipeline:
             h = hist.get(s) or {}
             qs = ml.all_quarters(companies.get(s) or {}, h)
             if qs:
-                stocks[s] = {"quarters": qs, "holding": h.get("holding") or (companies.get(s) or {}).get("holding")}
+                stocks[s] = {"quarters": qs, "holding": h.get("holding") or (companies.get(s) or {}).get("holding"),
+                             "oh": (companies.get(s) or {}).get("oh")}
         import flows as fl
         flows_ = fl.Flows.load(self.store)
         snaps, labels = ml.build(stocks, w, sector_of, self.today, flows=flows_)
@@ -1532,7 +1591,7 @@ class Pipeline:
             if not key or not c.get("quarters"):
                 continue
             f = ml.features_asof(ml.all_quarters(c, {}), c.get("holding") or [], w.series(key), t, s, flows_,
-                                 long_run=c.get("longRun"))
+                                 long_run=c.get("longRun"), oh=c.get("oh"))
             if f:
                 rows[s] = f
         ml.add_cross_section(rows, sector_of)
@@ -1866,6 +1925,10 @@ class Pipeline:
                                               for s_, tid in trk.queue(rows, companies, call_ids)]
             except Exception as e:
                 log.warning("sector tracker failed: %s", e)
+            try:  # outlook history for the ML model (one entry per concall)
+                self._record_outlook(rows, companies)
+            except Exception as e:
+                log.warning("outlook history failed: %s", e)
             # 7. AI bull/bear write-ups: top candidates, refreshed monthly.
             import thesis as th
             cut = (self.today - timedelta(days=30)).isoformat()
@@ -1913,6 +1976,107 @@ class Pipeline:
             self._saved_screens(rows)
         except Exception as e:
             log.warning("saved screens failed: %s", e)
+
+    OH_KEYS = ("gr", "ob", "cx", "ce", "tg")
+
+    def _record_outlook(self, rows: List[Dict], companies: Dict[str, Dict]) -> None:
+        """companies/{sym}.oh: management's outlook per concall date (guided
+        growth, order book, capex, capacity, target), so the ML model sees
+        what was known on each past date. Written only when it changes."""
+        n = 0
+        for r in rows:
+            doc = companies.get(r["s"]) or {}
+            d = ((doc.get("callInfo") or {}).get("date") or "")[:10]
+            entry = {k: r[k] for k in self.OH_KEYS if r.get(k) is not None}
+            if not d or not entry:
+                continue
+            oh = list(doc.get("oh") or [])
+            new = {"d": d, **entry}
+            if oh and oh[-1].get("d") == d:
+                if oh[-1] == new:
+                    continue
+                oh[-1] = new  # numbers for that call arrived later
+            elif oh and oh[-1].get("d", "") > d:
+                continue
+            else:
+                oh.append(new)
+            self.store.set(f"companies/{r['s']}", {"oh": oh[-16:]}, merge=True)
+            n += 1
+        if n:
+            log.info("outlook history: %d companies updated", n)
+
+    def process_outlook_backfill(self, minutes: float = 2, per_day: int = 150) -> None:
+        """One-time: outlook entries for older concalls (guided growth from the
+        guidance items of each call; order book / capex / targets read from
+        each call's notes by Flash-Lite), after the latest calls are done."""
+        import call_numbers as cn
+        import growth as gw
+        import guidance as gd
+        import metrics
+        import time as _t
+        from summarize import QuotaExceeded
+
+        st = self.state.setdefault("ohFill", {"done": []})
+        if st.get("finished") or self.state.get("numbersQueue"):
+            return  # latest calls first
+        day = self.today.isoformat()
+        if st.get("day") != day:
+            st.update(day=day, n=0)
+        done = set(st["done"])
+        todo = [s for s in sorted(self.universe) if s not in done]
+        if not todo:
+            st["finished"] = True
+            log.info("outlook backfill: finished")
+            return
+        deadline = _t.time() + minutes * 60
+        while todo and _t.time() < deadline and st["n"] < per_day:
+            batch, todo = todo[:cn.BATCH], todo[cn.BATCH:]
+            asks, pending = [], {}
+            for sym in batch:
+                doc = self.store.get(f"companies/{sym}") or {}
+                have = {e.get("d") for e in doc.get("oh") or []}
+                calls = [c for _, c in self.store.list(f"companies/{sym}/concalls")
+                         if c.get("v", 1) >= 2 and c.get("date") and (c["date"][:10] not in have)]
+                if not calls:
+                    continue
+                items = [x for _, x in self.store.list(f"companies/{sym}/guidance")]
+                for c in sorted(calls, key=lambda c: c["date"])[-8:]:
+                    cid = c.get("id") or c.get("period")
+                    gv = [m for m in (gd._mid(i) for i in items if i.get("metric") == "revenue_growth_yoy"
+                                      and (i.get("callId") or i.get("madeIn")) == cid) if m is not None]
+                    key = f"{sym}|{cid}"
+                    nums = cn.from_call(c)
+                    pending[key] = (sym, c["date"][:10], max(gv) if gv else None, nums, doc)
+                    if nums.get("needsAi"):
+                        asks.append({"symbol": key, "name": self.universe[sym]["name"], "notes": cn.notes(c)})
+            plans: Dict[str, Dict] = {}
+            for i in range(0, len(asks), cn.BATCH):
+                try:
+                    plans.update(cn.extract(asks[i:i + cn.BATCH]))
+                except QuotaExceeded as e:
+                    log.warning("outlook backfill paused (quota): %s", str(e)[:120])
+                    return  # this batch isn't marked done: redone next time
+                except Exception as e:
+                    log.warning("outlook backfill batch failed: %s", e)
+            by_sym: Dict[str, List[Dict]] = {}
+            for key, (sym, d, gr, nums, doc) in pending.items():
+                nums = {**nums, **plans.get(key, {})}
+                qs = [q for q in doc.get("quarters") or [] if q.get("endDate", "9") < d]
+                rev = metrics._ttm(qs, "revenue", 0) if qs else None
+                e = {"d": d, **({"gr": round(gr, 1)} if gr is not None else {}),
+                     **gw.visibility(nums, qs, {"rev": rev})}
+                e = {k: v for k, v in e.items() if k == "d" or k in self.OH_KEYS}
+                if len(e) > 1:
+                    by_sym.setdefault(sym, []).append(e)
+            for sym, es in by_sym.items():
+                doc = pending[next(k for k in pending if k.startswith(sym + "|"))][4]
+                merged = {e["d"]: e for e in (doc.get("oh") or [])}
+                for e in es:
+                    merged.setdefault(e["d"], e)
+                self.store.set(f"companies/{sym}", {"oh": [merged[d] for d in sorted(merged)][-16:]}, merge=True)
+            st["done"] += batch
+            st["n"] += len(batch)
+        log.info("outlook backfill: %d/%d companies", len(st["done"]), len(self.universe))
 
     def _update_call_info(self, sym: str, items: Optional[List[Dict]] = None,
                           calls: Optional[List[Dict]] = None) -> Dict:
@@ -2956,6 +3120,18 @@ def main() -> None:
                 pipe.process_call_numbers(min(float(os.environ.get("NUMBERS_MINUTES", "2")), left() - 18))
             except Exception as e:
                 log.warning("concall numbers failed: %s", e)
+            pipe.save_state()
+        if not symbols and pipe.budget_ok("outlook backfill", read_limit=READ_SOFT - 8000):
+            try:  # one-time: older calls' outlook for the ML model
+                pipe.process_outlook_backfill(min(2.0, left() - 18))
+            except Exception as e:
+                log.warning("outlook backfill failed: %s", e)
+            pipe.save_state()
+        if not symbols and pipe.budget_ok("SME weekly prices"):
+            try:  # one-time: 2 years of SME weekly prices for the ML picker
+                pipe.process_sme_weekly(min(4.0, left() - 18))
+            except Exception as e:
+                log.warning("SME weekly prices failed: %s", e)
             pipe.save_state()
         if not symbols and pipe.budget_ok("guidance repair", read_limit=READ_SOFT - 6000):
             try:  # one-time: multiples like "1.5x industry growth" were stored as %

@@ -58,7 +58,14 @@ FEATURES: List[Tuple[str, int]] = [
     ("sue", 1), ("eacc", 0),
     # macro / global: sector sensitivity x the last 6 months' move (macro.py)
     ("xcrude", 0), ("xinr", 0), ("xus10", 0), ("xin10", 0), ("srel", 0),
+    # management's outlook as it stood then (companies/{sym}.oh, one entry per
+    # concall): guided growth, order book (years of sales), capex (% of fixed
+    # assets), capacity added (%), growth target; the forward growth estimate
+    # and PEG on it (picks.forward). Missing before calls were summarised -
+    # the trees learn from where they exist.
+    ("gr", 0), ("ob", 0), ("cx", 0), ("ce", 0), ("tg", 0), ("fg", 0), ("peg", 0),
 ]
+OUTLOOK_DAYS = 200  # an outlook older than this (no newer call) doesn't count
 DOUBLE_WEEKS = 104
 GATE_2X = {"folds": 6, "lift": 1.5, "beats_base": 0.8}
 NAMES = [f for f, _ in FEATURES]
@@ -148,8 +155,19 @@ def _holding_change(holding: List[Dict], t: str) -> Dict:
     return out
 
 
+def outlook_asof(oh: Optional[List[Dict]], t: str) -> Dict:
+    """The latest outlook entry known on t (call date <= t, not too old)."""
+    cut = (date.fromisoformat(t) - timedelta(days=OUTLOOK_DAYS)).isoformat()
+    known = [e for e in oh or [] if cut <= (e.get("d") or "") <= t]
+    if not known:
+        return {}
+    e = max(known, key=lambda e: e["d"])
+    return {k: e[k] for k in ("gr", "ob", "cx", "ce", "tg") if e.get(k) is not None}
+
+
 def features_asof(quarters: List[Dict], holding: List[Dict], series, t: str,
-                  sym: Optional[str] = None, flows=None, long_run: Optional[List[Dict]] = None) -> Optional[Dict]:
+                  sym: Optional[str] = None, flows=None, long_run: Optional[List[Dict]] = None,
+                  oh: Optional[List[Dict]] = None) -> Optional[Dict]:
     """Features for one stock as of t (YYYY-MM-DD), or None if it can't be priced."""
     ds, cl, val = series
     qs = _asof(quarters, t)
@@ -199,6 +217,9 @@ def features_asof(quarters: List[Dict], holding: List[Dict], series, t: str,
     f.update({k: q.get(k) for k in ("cc", "rdd", "idd", "dil3", "iroce", "gyrs", "inst", "pld", "r3y", "p3y")})
     if flows is not None and sym:
         f.update(flows.signals(sym, t, m["mc"]))
+    import picks as pk
+    f.update(outlook_asof(oh, t))
+    f.update(pk.forward({**f, "pe": m.get("pe")}))
     return f
 
 
@@ -277,7 +298,7 @@ def build(stocks: Dict[str, Dict], weekly, sector_of: Dict[str, str], today: dat
     for t in month_ends(weekly.weeks, start, today.isoformat()):
         rows = {}
         for s, d in stocks.items():
-            f = features_asof(d["quarters"], d.get("holding") or [], series[s], t, s, flows)
+            f = features_asof(d["quarters"], d.get("holding") or [], series[s], t, s, flows, oh=d.get("oh"))
             if f and f["mc"] >= MIN_MCAP_THEN:
                 rows[s] = f
         if len(rows) < 100:

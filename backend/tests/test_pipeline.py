@@ -1326,8 +1326,8 @@ def test_picker_wants_good_businesses_with_durable_growth_and_a_clear_outlook():
     assert pk.score({**good, "spk": 60}) == {}                          # one quarter = most of the year
     # No recent word from management: kept, but ranked lower. A negative word excludes.
     silent = pk.score({**good, "lc": None})
-    assert 0 < silent["mb"] < pk.score(good)["mb"] and silent["mbx"][5] == pk.NO_MGMT_SCORE
-    assert pk.score({**good, "lc": 400})["mbx"][5] == pk.NO_MGMT_SCORE  # an old view counts as none
+    assert 0 < silent["mb"] and silent["mbx"][5] is None   # no concall: not punished
+    assert pk.score({**good, "lc": 400})["mbx"][5] is None  # an old view counts as none
     # Fresh money raised, not yet invested (Yatharth): ROCE 10%+ is enough with strong margins.
     assert pk.score({**good, "roce": 9, "dil3": 25, "ebm": 23})["mb"] > 0   # flex bar 8%
     assert pk.score({**good, "roce": 9, "dil3": 2, "ebm": 23}) == {}       # normal bar 10%
@@ -1412,7 +1412,8 @@ def test_news_headlines_quoting_management(tmp_path, monkeypatch):
     assert pk.news_part({"nt": -1, "nd": 5}) == 15
     good = {**QUAL, "s": "G", "gs": 80, "mc": 2000, "rgt": 30, "pgt": 30, "rg": 20, "pg": 15, "lc": None}
     quiet, upbeat = pk.score(good), pk.score({**good, "nt": 1, "nd": 5})
-    assert upbeat["mbx"][5] == 60 and quiet["mbx"][5] == pk.NO_MGMT_SCORE and upbeat["mb"] > quiet["mb"]
+    # No concall isn't punished: management is left out; upbeat news counts.
+    assert upbeat["mbx"][5] == 80 and quiet["mbx"][5] is None and quiet["mb"] > 0
     # Pipeline step: fetch, judge, store; refreshed weekly.
     st = LocalStore(tmp_path)
     p = run.Pipeline(st, None, None, {"LUMAXTECH": {"name": "Lumax Auto Technologies Ltd"}}, 1)
@@ -1835,4 +1836,23 @@ def test_picker_values_forward_growth_peg_margin_capex_order_book():
     assert pk.parts({**base, "ob": 3, "cx": 50})["visibility"] > pk.parts({**base, "ob": 0.5})["visibility"]
     assert pk.parts({"rgt": 30})["value"] is None                     # no PE on record: unknown
     w = pk.with_floors(pk.WEIGHTS)
-    assert w["value"] >= 18 and w["visibility"] >= 16 and w["margin"] >= 10
+    assert w["value"] == 0 and w["price"] == 0                       # fast growers carry high PEs: not scored
+    assert w["visibility"] >= 20 and w["margin"] >= 12
+    # The ML picker takes SME stocks (lower liquidity bar).
+    assert pk.ml_eligible({"ml": 70, "sme": 1, "mc": 300, "liq": 0.3})
+    assert not pk.ml_eligible({"ml": 70, "mc": 300, "liq": 0.3})
+
+
+def test_ml_sees_the_outlook_known_then_and_sme_weeks_merge():
+    import ml
+    import weekly as wk
+    oh = [{"d": "2025-05-20", "gr": 25, "ob": 2.5}, {"d": "2025-08-14", "gr": 30, "cx": 40}]
+    assert ml.outlook_asof(oh, "2025-07-31") == {"gr": 25, "ob": 2.5}   # only what was known then
+    assert ml.outlook_asof(oh, "2025-09-30") == {"gr": 30, "cx": 40}
+    assert ml.outlook_asof(oh, "2026-06-30") == {}                       # too old
+    assert {"gr", "ob", "cx", "fg", "peg"} <= set(ml.NAMES)
+    doc = {"weeks": ["2025-01-03", "2025-01-10"], "names": {}, "data": {"A": [[10, 5], [11, 5]]}}
+    assert wk.merge_week(doc, "2025-01-10", {"S": [50, 1]}, {"S": "SMESTK"})
+    assert doc["data"]["S"] == [0, [50, 1]] and doc["names"]["S"] == "SMESTK"
+    assert not wk.merge_week(doc, "2025-02-07", {"S": [50, 1]}, {})
+    assert "SM" in wk.SERIES and "ST" in wk.SERIES
