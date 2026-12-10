@@ -94,7 +94,6 @@ void main() {
     expect(find.text("Today's Results"), findsOneWidget);
     expect(find.textContaining('Sample data'), findsOneWidget);
     expect(find.text('HDFC Bank'), findsOneWidget);
-    expect(find.text('results today'), findsOneWidget);
     expect(find.text('Screener'), findsWidgets); // quick actions
     await tester.scrollUntilVisible(
       find.text('Profit up'),
@@ -120,6 +119,18 @@ void main() {
     expect(find.text('Key ratios'), findsOneWidget);
     expect(find.text('Share price reaction to these results'), findsOneWidget);
     expect(find.textContaining('at a glance'), findsOneWidget);
+    // Secondary sections are folded under "More details".
+    await tester.scrollUntilVisible(
+      find.text('More details'),
+      300,
+      scrollable: find
+          .byWidgetPredicate(
+            (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+          )
+          .first,
+    );
+    await tester.tap(find.text('More details'));
+    await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
       find.text('Quarterly history'),
       300,
@@ -154,13 +165,25 @@ void main() {
         .last;
     for (final f in [
       find.text('Status'),
+      find.text('Management confidence'),
+      find.text('ML outlook (12 months)'),
+    ]) {
+      await tester.scrollUntilVisible(f, 200, scrollable: growthList);
+      expect(f, findsOneWidget);
+    }
+    await tester.scrollUntilVisible(
+      find.text('More details'),
+      200,
+      scrollable: growthList,
+    );
+    await tester.tap(find.text('More details'));
+    await tester.pumpAndSettle();
+    for (final f in [
       find.text('Good entry zone'),
       find.text('Bull case vs bear case'),
-      find.text('Management confidence'),
       find.text('Score history (weekly)'),
       find.text('Peers'),
       find.text('Safety, compounding & smart money'),
-      find.text('ML outlook (12 months)'),
       find.text('sales growth'),
       find.text('What drives the score'),
       find.textContaining('Business momentum'),
@@ -190,8 +213,10 @@ void main() {
     );
     expect(find.textContaining('Block deal'), findsWidgets);
 
-    // Guidance tab: credibility + latest guidance changes (diff).
-    await tapTab('Guidance');
+    // Concalls tab, Guidance view: credibility + latest guidance changes (diff).
+    await tapTab('Concalls');
+    await tester.tap(find.text('Guidance'));
+    await tester.pumpAndSettle();
     expect(find.text('Management credibility'), findsOneWidget);
     expect(find.text('Cut'), findsWidgets);
 
@@ -208,6 +233,8 @@ void main() {
 
     // Concalls: earnings call + analyst meet, each labelled.
     await tapTab('Concalls');
+    await tester.tap(find.text('Calls'));
+    await tester.pumpAndSettle();
     expect(find.text('Earnings call'), findsWidgets);
     expect(find.text('Analyst meet'), findsOneWidget);
     await tester.tap(find.text('Earnings call').first);
@@ -237,8 +264,7 @@ void main() {
 
   testWidgets('Season scoreboard and big deals', (tester) async {
     await pumpApp(tester);
-    await tester.tap(find.textContaining('season').first);
-    await tester.pumpAndSettle();
+    await openMore(tester, 'Results season');
     expect(find.textContaining('companies have reported'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('Biggest profit growth'),
@@ -300,8 +326,8 @@ void main() {
     );
     await tester.tap(find.text('Hospitals'));
     await tester.pumpAndSettle();
-    expect(find.text('Q2 FY27 winner (your list)'), findsOneWidget);
-    expect(find.text("App's pick (Q2 FY27 results)"), findsOneWidget);
+    expect(find.textContaining('Q2 FY27 winner: '), findsOneWidget);
+    expect(find.textContaining("App's pick (Q2 FY27): "), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('Some SME Hospital (SME)'),
       300,
@@ -556,6 +582,13 @@ void main() {
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
     expect(find.text('Portfolio'), findsWidgets);
+    await tester.scrollUntilVisible(
+      find.text('Portfolio analysis'),
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.tap(find.text('Portfolio analysis'));
+    await tester.pumpAndSettle();
     expect(find.text('Portfolio quality'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('Sector mix'),
@@ -585,6 +618,17 @@ void main() {
     final tab = find.widgetWithText(Tab, 'Growth').first;
     await tester.ensureVisible(tab);
     await tester.tap(tab);
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('More details'),
+      200,
+      scrollable: find
+          .byWidgetPredicate(
+            (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+          )
+          .last,
+    );
+    await tester.tap(find.text('More details'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Explain this stock'));
     await tester.pumpAndSettle();
@@ -636,25 +680,27 @@ void main() {
     await tester.tap(find.text('Value')); // clear preset
     await tester.pumpAndSettle();
 
-    // Quarter and financial-year chips come from the data.
-    expect(find.text('Latest quarter'), findsOneWidget);
-    final qChip = find.textContaining(RegExp(r'^Q\d FY\d\d$'));
-    expect(qChip, findsWidgets);
-    final qLabel = tester.widget<Text>(qChip.at(1)).data!;
-    await tester.ensureVisible(find.text(qLabel));
+    // Quarter and financial-year choices come from the data (one chip, a menu).
+    expect(find.text('Latest quarter ▾'), findsOneWidget);
+    await tester.tap(find.text('Latest quarter ▾'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text(qLabel));
+    final qItem = find.textContaining(RegExp(r'^Q\d FY\d\d$'));
+    expect(qItem, findsWidgets);
+    final qLabel = tester.widget<Text>(qItem.first).data!;
+    await tester.tap(qItem.first);
     await tester.pumpAndSettle();
     expect(find.textContaining('$qLabel results'), findsOneWidget);
-    final fyChip = find.textContaining(RegExp(r'^FY\d\d$'));
-    expect(fyChip, findsWidgets);
-    await tester.ensureVisible(fyChip.first);
+    await tester.tap(find.text('$qLabel ▾'));
     await tester.pumpAndSettle();
-    final fyLabel = tester.widget<Text>(fyChip.first).data!;
-    await tester.tap(find.text(fyLabel));
+    final fyItem = find.textContaining(RegExp(r'^FY\d\d$'));
+    expect(fyItem, findsWidgets);
+    final fyLabel = tester.widget<Text>(fyItem.first).data!;
+    await tester.tap(fyItem.first);
     await tester.pumpAndSettle();
     expect(find.textContaining('$fyLabel results'), findsOneWidget);
-    await tester.tap(find.text(fyLabel)); // tap again = back to latest
+    await tester.tap(find.text('$fyLabel ▾'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Latest quarter').last); // back to latest
     await tester.pumpAndSettle();
     expect(find.textContaining('20 stocks'), findsOneWidget);
 
@@ -692,9 +738,11 @@ void main() {
     // Company: Events tab with order book, orders, ratings, dividends.
     await tester.tap(find.text('HDFC Bank'));
     await tester.pumpAndSettle();
-    final events = find.widgetWithText(Tab, 'Events');
+    final events = find.widgetWithText(Tab, 'News');
     await tester.ensureVisible(events);
     await tester.tap(events);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Filings'));
     await tester.pumpAndSettle();
     expect(find.text('Order book'), findsWidgets);
     expect(find.text('Order wins'), findsOneWidget);

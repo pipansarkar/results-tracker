@@ -30,7 +30,7 @@ class CompanyScreen extends ConsumerWidget {
     final sector = company.value?.sector ?? lite?.sector ?? '';
 
     return DefaultTabController(
-      length: 8,
+      length: 6,
       child: Scaffold(
         appBar: AppBar(
           title: Column(
@@ -63,11 +63,9 @@ class CompanyScreen extends ConsumerWidget {
             tabs: [
               Tab(text: 'Results'),
               Tab(text: 'Growth'),
+              Tab(text: 'Concalls'),
               Tab(text: 'Financials'),
               Tab(text: 'Ownership'),
-              Tab(text: 'Events'),
-              Tab(text: 'Concalls'),
-              Tab(text: 'Guidance'),
               Tab(text: 'News'),
             ],
           ),
@@ -101,6 +99,25 @@ class CompanyScreen extends ConsumerWidget {
                   : _ResultsTab(c),
             ),
             GrowthTab(symbol: symbol, sector: sector),
+            SwitchView(
+              views: [
+                ('Calls', _ConcallsTab(symbol)),
+                (
+                  'Guidance',
+                  company.when(
+                    loading: () => loading,
+                    error: asyncError,
+                    data: (c) => c == null
+                        ? const EmptyState(
+                            icon: Icons.flag_outlined,
+                            message:
+                                'Guidance appears after the first concall summary.',
+                          )
+                        : _GuidanceTab(c),
+                  ),
+                ),
+              ],
+            ),
             company.when(
               loading: () => loading,
               error: asyncError,
@@ -121,29 +138,24 @@ class CompanyScreen extends ConsumerWidget {
                     )
                   : OwnershipTab(c),
             ),
-            company.when(
-              loading: () => loading,
-              error: asyncError,
-              data: (c) => c == null
-                  ? const EmptyState(
-                      icon: Icons.hourglass_top,
-                      message: 'Events are still loading.',
-                    )
-                  : EventsTab(c),
+            SwitchView(
+              views: [
+                ('News', NewsTab(symbol: symbol, name: name)),
+                (
+                  'Filings',
+                  company.when(
+                    loading: () => loading,
+                    error: asyncError,
+                    data: (c) => c == null
+                        ? const EmptyState(
+                            icon: Icons.hourglass_top,
+                            message: 'Events are still loading.',
+                          )
+                        : EventsTab(c),
+                  ),
+                ),
+              ],
             ),
-            _ConcallsTab(symbol),
-            company.when(
-              loading: () => loading,
-              error: asyncError,
-              data: (c) => c == null
-                  ? EmptyState(
-                      icon: Icons.flag_outlined,
-                      message:
-                          'Guidance appears after the first concall summary.',
-                    )
-                  : _GuidanceTab(c),
-            ),
-            NewsTab(symbol: symbol, name: name),
           ],
         ),
       ),
@@ -302,14 +314,6 @@ class _ResultsTabState extends State<_ResultsTab> {
           ),
         ),
         _Section(
-          title: 'Margins',
-          child: MarginLineChart(
-            labels: last8.map((e) => e.period).toList(),
-            ebitda: last8.map((e) => e.ebitdaMargin ?? 0).toList(),
-            pat: last8.map((e) => e.patMargin ?? 0).toList(),
-          ),
-        ),
-        _Section(
           title: 'Profit & loss',
           trailing: Text(
             '₹ Cr · ${q.consolidated ? 'Consolidated' : 'Standalone'}',
@@ -317,22 +321,34 @@ class _ResultsTabState extends State<_ResultsTab> {
           ),
           child: _PnlTable(q: q, prev: prev, ago: ago),
         ),
-        if (_costRows(q).isNotEmpty)
-          _Section(
-            title: 'Where each ₹100 of revenue went',
-            child: _CostBreakdown(q),
-          ),
-        if (q.segments.isNotEmpty)
-          _Section(
-            title: 'Revenue by segment',
-            trailing: Text(
-              q.period,
-              style: Theme.of(context).textTheme.bodySmall,
+        MoreDetails(
+          children: [
+            _Section(
+              title: 'Margins',
+              child: MarginLineChart(
+                labels: last8.map((e) => e.period).toList(),
+                ebitda: last8.map((e) => e.ebitdaMargin ?? 0).toList(),
+                pat: last8.map((e) => e.patMargin ?? 0).toList(),
+              ),
             ),
-            child: _Segments(q, ago),
-          ),
-        _Peers(widget.c),
-        _Section(title: 'Quarterly history', child: _QuarterTable(qs)),
+            if (_costRows(q).isNotEmpty)
+              _Section(
+                title: 'Where each ₹100 of revenue went',
+                child: _CostBreakdown(q),
+              ),
+            if (q.segments.isNotEmpty)
+              _Section(
+                title: 'Revenue by segment',
+                trailing: Text(
+                  q.period,
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+                child: _Segments(q, ago),
+              ),
+            _Peers(widget.c),
+            _Section(title: 'Quarterly history', child: _QuarterTable(qs)),
+          ],
+        ),
         const Padding(
           padding: EdgeInsets.fromLTRB(20, 4, 20, 8),
           child: Text(disclaimerText, style: TextStyle(fontSize: 11)),

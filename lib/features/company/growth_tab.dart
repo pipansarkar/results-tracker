@@ -106,59 +106,63 @@ class GrowthTab extends ConsumerWidget {
                   ],
                 ),
         ),
-        ExplainButton(symbol),
         _StatusCard(m, sector),
-        PickerChecksCard(m),
-        _EntryCard(m),
-        EarningsPreviewCard(symbol),
-        _ThesisCard(symbol),
         _OutlookCard(symbol, m),
-        NewsCard(symbol),
-        _HistoryCard(symbol),
-        _PeersCard(symbol, sector),
-        if (m.multibagger != null) _MbCard(m),
-        _ChecksCard(m),
+        PickerChecksCard(m),
         if (m.mlOutlook != null) _MlCard(m),
-        if (px.length >= 6)
-          _Card(
-            title: 'What drives the score',
-            child: Column(
-              children: [
-                for (final (i, p) in _pillars.indexed)
-                  if (i < px.length)
-                    _PillarRow(
-                      name: p.$1,
-                      weight: p.$2,
-                      score: px[i],
-                      reasons: _reasons(i, m, sector),
-                    ),
-              ],
+        MoreDetails(
+          children: [
+            ExplainButton(symbol),
+            if (m.multibagger != null) _MbCard(m),
+            _EntryCard(m),
+            EarningsPreviewCard(symbol),
+            _ThesisCard(symbol),
+            _HistoryCard(symbol),
+            _PeersCard(symbol, sector),
+            _ChecksCard(m),
+            if (px.length >= 6)
+              _Card(
+                title: 'What drives the score',
+                child: Column(
+                  children: [
+                    for (final (i, p) in _pillars.indexed)
+                      if (i < px.length)
+                        _PillarRow(
+                          name: p.$1,
+                          weight: p.$2,
+                          score: px[i],
+                          reasons: _reasons(i, m, sector),
+                        ),
+                  ],
+                ),
+              ),
+            _Card(
+              title: 'Growth signals',
+              child: Column(
+                children: [
+                  for (final k in _signalKeys)
+                    if (metricDef(k).get(m) != null)
+                      _SignalRow(metricDef(k), m),
+                ],
+              ),
             ),
-          ),
-        _Card(
-          title: 'Growth signals',
-          child: Column(
-            children: [
-              for (final k in _signalKeys)
-                if (metricDef(k).get(m) != null) _SignalRow(metricDef(k), m),
-            ],
-          ),
-        ),
-        const _Card(
-          title: 'How to read this',
-          child: Text(
-            'Steady sales and profit growth, improving margins and a growing '
-            'sector mattered most when we tested this on NSE stocks: '
-            'companies scoring 60+ did better over the next year than those '
-            'under 40, most clearly among small and mid caps. Assets growing '
-            'much faster than profits was a warning sign. It is a tilt in '
-            'the odds, not a forecast: many high scorers still fall, and '
-            'price matters too, so compare with P/E and PEG.\n\n'
-            'Each part is scored 0-100 from simple bands (for example sales '
-            'growth of 25%+ a year scores full marks), and parts without data '
-            'are left out. Updated daily.',
-            style: TextStyle(fontSize: 13),
-          ),
+            const _Card(
+              title: 'How to read this',
+              child: Text(
+                'Steady sales and profit growth, improving margins and a growing '
+                'sector mattered most when we tested this on NSE stocks: '
+                'companies scoring 60+ did better over the next year than those '
+                'under 40, most clearly among small and mid caps. Assets growing '
+                'much faster than profits was a warning sign. It is a tilt in '
+                'the odds, not a forecast: many high scorers still fall, and '
+                'price matters too, so compare with P/E and PEG.\n\n'
+                'Each part is scored 0-100 from simple bands (for example sales '
+                'growth of 25%+ a year scores full marks), and parts without data '
+                'are left out. Updated daily.',
+                style: TextStyle(fontSize: 13),
+              ),
+            ),
+          ],
         ),
         const Padding(
           padding: EdgeInsets.fromLTRB(20, 4, 20, 8),

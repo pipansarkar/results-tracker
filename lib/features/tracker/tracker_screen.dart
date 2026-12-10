@@ -32,20 +32,30 @@ class TrackerScreen extends ConsumerWidget {
           padding: const EdgeInsets.only(bottom: 96),
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
               child: Text(
-                'Your sectors and companies, tracked every quarter: the '
-                'numbers that drive each sector (stores, beds, AUM, order '
-                'book...), sales growth and margin guidance, whether it was '
-                'delivered, remarks, and who won the quarter. Filled '
-                'automatically from each company\'s concalls and results.\n\n'
-                'Nothing is buy & hold: a winner this quarter can drop out '
-                'next quarter. Sales growth can\'t stay at 30-50% forever; '
-                'when it slows, growth investors move on.',
+                'Your sectors, tracked every quarter from concalls and results.',
                 style: text.bodySmall?.copyWith(fontSize: 13),
               ),
             ),
-            if (b.model != null) _ModelCard(b.model!),
+            MoreDetails(
+              title: 'How it works',
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                  child: Text(
+                    'The numbers that drive each sector (stores, beds, AUM, '
+                    'order book...), sales growth and margin guidance, whether '
+                    'it was delivered, remarks, and who won the quarter. '
+                    'Nothing is buy & hold: a winner this quarter can drop out '
+                    'next quarter. Sales growth can\'t stay at 30-50% forever; '
+                    'when it slows, growth investors move on.',
+                    style: text.bodySmall,
+                  ),
+                ),
+                if (b.model != null) _ModelCard(b.model!),
+              ],
+            ),
             if (mine.isNotEmpty) ...[
               const SectionHeader('My trackers'),
               for (final t in mine)
@@ -512,97 +522,67 @@ class _ThemeBodyState extends ConsumerState<_ThemeBody> {
               child: _TagChip(theme.tag!),
             ),
           ),
-        if (theme.mine)
-          Card(
-            margin: const EdgeInsets.fromLTRB(16, 10, 16, 4),
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      const Icon(Icons.emoji_events, color: Color(0xFFD4A017)),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          '${theme.yourQuarterLabel ?? 'Your'} winner (your list)',
-                          style: text.titleSmall,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    theme.yourWinners.isEmpty
-                        ? 'No winner this quarter'
+        Card(
+          margin: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (theme.mine)
+                  _WinnerLine(
+                    label: '${theme.yourQuarterLabel ?? 'Your'} winner',
+                    names: theme.yourWinners.isEmpty
+                        ? 'None this quarter'
                         : theme.yourWinnerNames.join(', '),
-                    style: text.bodyMedium?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
                   ),
-                  if (theme.yourNote != null) ...[
-                    const SizedBox(height: 4),
-                    Text(
-                      theme.yourNote!,
-                      style: text.bodySmall?.copyWith(fontSize: 13),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ),
-        if (winners.isNotEmpty)
-          Card(
-            margin: const EdgeInsets.fromLTRB(16, 10, 16, 4),
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      const Icon(Icons.emoji_events, color: Color(0xFFD4A017)),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          theme.mine
-                              ? 'App\'s pick${q == null ? '' : ' ($q results)'}'
-                              : '${q ?? 'Quarter'} winner',
-                          style: text.titleSmall,
-                        ),
-                      ),
-                    ],
+                if (winners.isNotEmpty)
+                  _WinnerLine(
+                    label: theme.mine
+                        ? 'App\'s pick${q == null ? '' : ' ($q)'}'
+                        : '${q ?? 'Quarter'} winner',
+                    names: winners.map((w) => w.name).join(', '),
                   ),
-                  const SizedBox(height: 6),
-                  for (final w in winners)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 4),
-                      child: Text.rich(
-                        TextSpan(
-                          children: [
-                            TextSpan(
-                              text: '${w.name}: ',
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w600,
+                if (winners.isNotEmpty || theme.yourNote != null)
+                  Theme(
+                    data: Theme.of(
+                      context,
+                    ).copyWith(dividerColor: Colors.transparent),
+                    child: ExpansionTile(
+                      tilePadding: EdgeInsets.zero,
+                      dense: true,
+                      title: Text('Why', style: text.labelLarge),
+                      childrenPadding: const EdgeInsets.only(bottom: 4),
+                      expandedCrossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (theme.yourNote != null)
+                          Text(
+                            theme.yourNote!,
+                            style: text.bodySmall?.copyWith(fontSize: 13),
+                          ),
+                        for (final w in winners)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: Text.rich(
+                              TextSpan(
+                                children: [
+                                  TextSpan(
+                                    text: '${w.name}: ',
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  TextSpan(text: w.winReason),
+                                ],
                               ),
+                              style: text.bodySmall?.copyWith(fontSize: 13),
                             ),
-                            TextSpan(text: w.winReason),
-                          ],
-                        ),
-                        style: text.bodySmall?.copyWith(fontSize: 13),
-                      ),
+                          ),
+                      ],
                     ),
-                ],
-              ),
+                  ),
+              ],
             ),
-          ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
-          child: Text(
-            'Swipe sideways for all columns. Tap a company to open it; tap '
-            '"My note" to write your own remark.',
-            style: text.bodySmall,
           ),
         ),
         _Table(theme: theme, rows: shown, notes: notes, mine: mine),
@@ -635,41 +615,46 @@ class _ThemeBodyState extends ConsumerState<_ThemeBody> {
               ),
             ),
           ),
-        if (shown.any((r) => r.calculated))
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-            child: Text(
-              '* Worked out from the latest results vs the growth and '
-              'margin guided (the concall didn\'t say it directly, or it '
-              'isn\'t read yet).',
-              style: text.bodySmall,
+        MoreDetails(
+          title: 'Notes',
+          children: [
+            if (shown.any((r) => r.calculated))
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                child: Text(
+                  '* Worked out from the latest results vs the growth and '
+                  'margin guided (the concall didn\'t say it directly, or it '
+                  'isn\'t read yet).',
+                  style: text.bodySmall,
+                ),
+              ),
+            if (shown.any((r) => r.growthFromCall || r.growthHalfYear))
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                child: Text(
+                  '† Growth as management said it on the concall (newly listed: '
+                  'no year-ago quarter in the filings). (H) = half-year vs the '
+                  'year-ago half (moved from SME to quarterly results).',
+                  style: text.bodySmall,
+                ),
+              ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+              child: Text(
+                'Guidance and sector numbers come from each company\'s latest '
+                'concall (NA = not said). Sales growth and margins are from the '
+                'latest results. The app\'s pick weighs 12-month sales growth '
+                'and the yearly growth management targets most, then EBITDA '
+                'margin, capex / new capacity, order book, the latest quarter and '
+                'guidance delivery. Guidance cut or under 15% growth can\'t win.',
+                style: text.bodySmall,
+              ),
             ),
-          ),
-        if (shown.any((r) => r.growthFromCall || r.growthHalfYear))
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-            child: Text(
-              '† Growth as management said it on the concall (newly listed: '
-              'no year-ago quarter in the filings). (H) = half-year vs the '
-              'year-ago half (moved from SME to quarterly results).',
-              style: text.bodySmall,
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 12, 16, 8),
+              child: Text(disclaimerText, style: TextStyle(fontSize: 11)),
             ),
-          ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-          child: Text(
-            'Guidance and sector numbers come from each company\'s latest '
-            'concall (NA = not said). Sales growth and margins are from the '
-            'latest results. The app\'s pick weighs 12-month sales growth '
-            'and the yearly growth management targets most, then EBITDA '
-            'margin, capex / new capacity, order book, the latest quarter and '
-            'guidance delivery. Guidance cut or under 15% growth can\'t win.',
-            style: text.bodySmall,
-          ),
-        ),
-        const Padding(
-          padding: EdgeInsets.fromLTRB(16, 12, 16, 8),
-          child: Text(disclaimerText, style: TextStyle(fontSize: 11)),
+          ],
         ),
       ],
     );
@@ -687,6 +672,39 @@ Color? deliveredColor(String? d) => switch (d) {
 String _pct(double? v, {bool sign = false}) => v == null
     ? 'NA'
     : '${sign && v > 0 ? '+' : ''}${v.toStringAsFixed(v.abs() < 10 ? 1 : 0)}%';
+
+class _WinnerLine extends StatelessWidget {
+  const _WinnerLine({required this.label, required this.names});
+  final String label, names;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(Icons.emoji_events, size: 18, color: Color(0xFFD4A017)),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text.rich(
+              TextSpan(
+                children: [
+                  TextSpan(text: '$label: ', style: text.bodySmall),
+                  TextSpan(
+                    text: names,
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
 
 class _Table extends ConsumerWidget {
   const _Table({

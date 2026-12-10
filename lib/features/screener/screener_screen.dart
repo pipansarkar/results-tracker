@@ -283,6 +283,29 @@ class _ScreenerScreenState extends ConsumerState<ScreenerScreen> {
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
               children: [
+                for (final sc in ref.watch(savedScreensProvider))
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: GestureDetector(
+                      onLongPress: () => _deleteScreen(sc),
+                      child: ActionChip(
+                        avatar: const Icon(Icons.bookmark, size: 16),
+                        label: Text(sc.name),
+                        onPressed: () => setState(() {
+                          _filters = {
+                            for (final e in sc.filters.entries)
+                              e.key: (e.value[0], e.value[1]),
+                          };
+                          _sector = sc.sector;
+                          _n500 = sc.n500;
+                          _caps
+                            ..clear()
+                            ..addAll(sc.caps);
+                          _preset = null;
+                        }),
+                      ),
+                    ),
+                  ),
                 for (final p in _presets)
                   Padding(
                     padding: const EdgeInsets.only(right: 8),
@@ -296,53 +319,17 @@ class _ScreenerScreenState extends ConsumerState<ScreenerScreen> {
               ],
             ),
           ),
-          if (ref.watch(savedScreensProvider).isNotEmpty)
-            SizedBox(
-              height: 44,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 4,
-                ),
-                children: [
-                  for (final sc in ref.watch(savedScreensProvider))
-                    Padding(
-                      padding: const EdgeInsets.only(right: 8),
-                      child: GestureDetector(
-                        onLongPress: () => _deleteScreen(sc),
-                        child: ActionChip(
-                          avatar: const Icon(Icons.bookmark, size: 16),
-                          label: Text(sc.name),
-                          onPressed: () => setState(() {
-                            _filters = {
-                              for (final e in sc.filters.entries)
-                                e.key: (e.value[0], e.value[1]),
-                            };
-                            _sector = sc.sector;
-                            _n500 = sc.n500;
-                            _caps
-                              ..clear()
-                              ..addAll(sc.caps);
-                            _preset = null;
-                          }),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          _QuarterChips(
-            periods: _recentPeriods(screener.value ?? const []),
-            selected: _quarter,
-            onSelected: (p) => setState(() => _quarter = p),
-          ),
           SizedBox(
             height: 44,
             child: ListView(
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
               children: [
+                _QuarterChip(
+                  periods: _recentPeriods(screener.value ?? const []),
+                  selected: _quarter,
+                  onSelected: (p) => setState(() => _quarter = p),
+                ),
                 for (final e in capLabels.entries)
                   Padding(
                     padding: const EdgeInsets.only(right: 8),
@@ -602,8 +589,9 @@ class _ScreenerScreenState extends ConsumerState<ScreenerScreen> {
   }
 }
 
-class _QuarterChips extends StatelessWidget {
-  const _QuarterChips({
+/// One chip: "Latest quarter", or a past quarter picked from a menu.
+class _QuarterChip extends StatelessWidget {
+  const _QuarterChip({
     required this.periods,
     required this.selected,
     required this.onSelected,
@@ -615,31 +603,24 @@ class _QuarterChips extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (periods.isEmpty) return const SizedBox.shrink();
-    return SizedBox(
-      height: 44,
-      child: ListView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-        children: [
-          Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: ChoiceChip(
-              avatar: const Icon(Icons.event_note_outlined, size: 16),
-              label: const Text('Latest quarter'),
-              selected: selected == null,
-              onSelected: (_) => onSelected(null),
-            ),
-          ),
+    return Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: PopupMenuButton<String>(
+        tooltip: 'Results quarter',
+        onSelected: (p) => onSelected(p == '' ? null : p),
+        itemBuilder: (_) => [
+          const PopupMenuItem(value: '', child: Text('Latest quarter')),
           for (final p in periods)
-            Padding(
-              padding: const EdgeInsets.only(right: 8),
-              child: ChoiceChip(
-                label: Text(periodLabel(p)),
-                selected: selected == p,
-                onSelected: (_) => onSelected(selected == p ? null : p),
-              ),
-            ),
+            PopupMenuItem(value: p, child: Text(periodLabel(p))),
         ],
+        child: Chip(
+          avatar: const Icon(Icons.event_note_outlined, size: 16),
+          label: Text(
+            selected == null
+                ? 'Latest quarter ▾'
+                : '${periodLabel(selected!)} ▾',
+          ),
+        ),
       ),
     );
   }

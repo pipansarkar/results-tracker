@@ -378,3 +378,64 @@ Color sectorColor(String label) => switch (label) {
   'Headwind' => const Color(0xFFDC2626),
   _ => const Color(0xFF64748B),
 };
+
+/// Keeps screens short: secondary cards folded under one tappable line.
+class MoreDetails extends StatelessWidget {
+  const MoreDetails({
+    super.key,
+    required this.children,
+    this.title = 'More details',
+  });
+  final List<Widget> children;
+  final String title;
+
+  @override
+  Widget build(BuildContext context) {
+    final kids = [
+      for (final c in children)
+        if (c is! SizedBox || c.child != null) c,
+    ];
+    if (kids.isEmpty) return const SizedBox.shrink();
+    return Card(
+      margin: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+      child: ExpansionTile(
+        shape: const Border(),
+        title: Text(title),
+        childrenPadding: const EdgeInsets.only(bottom: 8),
+        children: kids,
+      ),
+    );
+  }
+}
+
+/// Two views in one tab, picked with a small switch at the top.
+class SwitchView extends StatefulWidget {
+  const SwitchView({super.key, required this.views});
+  final List<(String, Widget)> views;
+
+  @override
+  State<SwitchView> createState() => _SwitchViewState();
+}
+
+class _SwitchViewState extends State<SwitchView> {
+  int _i = 0;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+        child: SegmentedButton<int>(
+          showSelectedIcon: false,
+          segments: [
+            for (final (i, (label, _)) in widget.views.indexed)
+              ButtonSegment(value: i, label: Text(label)),
+          ],
+          selected: {_i},
+          onSelectionChanged: (s) => setState(() => _i = s.first),
+        ),
+      ),
+      Expanded(child: widget.views[_i].$2),
+    ],
+  );
+}

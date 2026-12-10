@@ -124,19 +124,6 @@ class HoldingsScreen extends ConsumerWidget {
                     ),
                   ]),
                 ),
-                _HealthCard(rows: rows, valueOf: valueOf, total: total),
-                _QualityCard(rows: rows, valueOf: valueOf, total: total),
-                _TaxCard(
-                  taxView(holdings, {
-                    for (final r in rows) r.$1.symbol: r.$2?.price,
-                  }, DateTime.now()),
-                ),
-                _SectorMix(
-                  bySector: bySector,
-                  total: total,
-                  rows: rows,
-                  valueOf: valueOf,
-                ),
                 for (final r in rows)
                   _HoldingTile(
                     holding: r.$1,
@@ -154,6 +141,24 @@ class HoldingsScreen extends ConsumerWidget {
                     ),
                     onEdit: () => _edit(context, ref, r.$1),
                   ),
+                MoreDetails(
+                  title: 'Portfolio analysis',
+                  children: [
+                    _HealthCard(rows: rows, valueOf: valueOf, total: total),
+                    _QualityCard(rows: rows, valueOf: valueOf, total: total),
+                    _TaxCard(
+                      taxView(holdings, {
+                        for (final r in rows) r.$1.symbol: r.$2?.price,
+                      }, DateTime.now()),
+                    ),
+                    _SectorMix(
+                      bySector: bySector,
+                      total: total,
+                      rows: rows,
+                      valueOf: valueOf,
+                    ),
+                  ],
+                ),
                 const Padding(
                   padding: EdgeInsets.fromLTRB(16, 12, 16, 8),
                   child: Text(
