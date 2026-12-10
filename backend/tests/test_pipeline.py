@@ -1789,3 +1789,32 @@ def test_picker_thinks_like_your_course():
     assert pk.score({**good, "yw": 1})["mb"] == min(100, base + pk.YOUR_WINNER_BONUS)
     assert pk.score({**good, "aw": 1})["mb"] == min(100, base + pk.APP_WINNER_BONUS)
     assert any("slowed" in b for b in pk.thesis_breaks({**good, "rgt": 18}))
+
+
+def test_missing_growth_filled_from_halves_and_the_call():
+    import metrics
+    import tracker as trk
+    # Moved from SME to quarterly: Q1+Q2 FY27 vs the year-ago half H1FY26.
+    qs = [{"period": "Q2FY27", "endDate": "2026-09-30", "revenue": 80, "pat": 8},
+          {"period": "Q1FY27", "endDate": "2026-06-30", "revenue": 70, "pat": 7},
+          {"period": "H2FY26", "endDate": "2026-03-31", "revenue": 130, "pat": 12},
+          {"period": "H1FY26", "endDate": "2025-09-30", "revenue": 100, "pat": 10},
+          {"period": "H2FY25", "endDate": "2025-03-31", "revenue": 90, "pat": 8}]
+    m = metrics.compute(qs, 100.0)
+    assert m["rg"] == 50.0 and m["rgh"] == 1          # 150 vs 100
+    assert m["rgt"] == round((280 - 190) / 190 * 100, 1)
+    # Q1 alone doesn't close a half: no guess.
+    assert metrics.compute(qs[1:], 100.0).get("rg") is None
+    # Plain quarterly companies are untouched.
+    plain = [{"period": "Q2FY27", "endDate": "2026-09-30", "revenue": 80},
+             {"period": "Q2FY26", "endDate": "2025-09-30", "revenue": 40}]
+    assert "rgh" not in metrics.compute(plain, 1.0) and metrics.compute(plain, 1.0)["rg"] == 100.0
+
+    # New listing: no year-ago quarter, so the growth said on the call.
+    row = {"s": "NEW"}
+    trk.said_growth(row, 42.0)
+    assert row["rg"] == 42.0 and row["rgc"] == 1
+    row = {"s": "OLD", "rg": 10.0}
+    trk.said_growth(row, 42.0)
+    assert row["rg"] == 10.0 and "rgc" not in row
+    assert trk._said_growth("abc") is None and trk._said_growth(5000) is None

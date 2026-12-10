@@ -35,6 +35,57 @@ def _ttm(quarters: List[Dict], key: str, start: int) -> Optional[float]:
     return sum(vals)
 
 
+_HALF_KEYS = ("revenue", "pat", "ebitda", "eps", "pbt", "financeCost")
+
+
+def as_halves(quarters: List[Dict]) -> List[Dict]:
+    """Companies that moved from SME (half-yearly) to quarterly reporting:
+    pair Q1+Q2 / Q3+Q4 of a year into H1 / H2 and keep the older halves, so
+    the latest half compares with the year-ago half. Newest first."""
+    out, by = [], {q["period"]: q for q in quarters}
+    for q in quarters:
+        p = q["period"]
+        if p.startswith("H"):
+            out.append(q)
+        elif p[:2] in ("Q2", "Q4"):
+            first = by.get(("Q1" if p[:2] == "Q2" else "Q3") + p[2:])
+            if first:
+                h = {"period": ("H1" if p[:2] == "Q2" else "H2") + p[2:], "endDate": q["endDate"]}
+                for k in _HALF_KEYS:
+                    a, b = q.get(k), first.get(k)
+                    h[k] = None if a is None or b is None else a + b
+                out.append(h)
+    seen, uniq = set(), []
+    for h in sorted(out, key=lambda h: h["endDate"], reverse=True):
+        if h["period"] not in seen:
+            seen.add(h["period"])
+            uniq.append(h)
+    return uniq
+
+
+def _half_growth(m: Dict, quarters: List[Dict]) -> None:
+    """Growth on a half-year basis when the year-ago quarter isn't on record
+    but the year-ago half is (ex-SME companies)."""
+    if quarters[0]["period"].startswith("H") or not any(q["period"].startswith("H") for q in quarters):
+        return
+    hv = as_halves(quarters)
+    if not hv or hv[0]["endDate"] != quarters[0]["endDate"]:
+        return  # the latest quarter doesn't close a half (Q1 / Q3)
+    h0 = hv[0]
+    ago = next((h for h in hv[1:] if h["period"][:2] == h0["period"][:2]), None)
+    if m["rg"] is None and ago:
+        m["rg"] = _r(_pct(h0.get("revenue"), ago.get("revenue")), 1)
+        m["pg"] = _r(_pct(h0.get("pat"), ago.get("pat")), 1)
+        if m["rg"] is not None:
+            m["rgh"] = 1  # half-year basis
+    if m["rgt"] is None:
+        rev, prev = _ttm(hv, "revenue", 0), _ttm(hv, "revenue", 4)
+        m["rgt"] = _r(_pct(rev, prev), 1)
+        m["pgt"] = _r(_pct(_ttm(hv, "pat", 0), _ttm(hv, "pat", 4)), 1)
+        if m["rev"] is None and rev is not None:
+            m["rev"] = _r(rev, 0)
+
+
 def _pct(now: Optional[float], before: Optional[float]) -> Optional[float]:
     if now is None or before is None or before <= 0:
         return None
@@ -96,6 +147,8 @@ def compute(quarters: List[Dict], price: Optional[float],
         "roe": _r(pat / avg_equity * 100 if pat is not None and avg_equity and avg_equity > 0 else None, 1),
         "bank": bank or None,
     }
+    if m["rg"] is None or m["rgt"] is None:
+        _half_growth(m, quarters)
     m["qs"] = quarter_stats(quarters) or None
     # Quarter-level record for companies with a short history on NSE: how many
     # quarters in a row (newest first) sales grew 10%+ year on year.

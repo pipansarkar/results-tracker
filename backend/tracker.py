@@ -23,7 +23,7 @@ from typing import Dict, Iterable, List, Optional, Tuple
 
 from summarize import QuotaExceeded, generate_json
 
-VERSION = 2  # 2: concall notes read from summary.en (were empty)
+VERSION = 3  # 2: concall notes read from summary.en (were empty); 3: growth said on the call
 BATCH = 8
 PEERS = 6           # shown first per theme: leaders by size + fastest growers
 MAX_PER_THEME = 25  # tracked per theme (the rest of the sector, by size)
@@ -226,6 +226,9 @@ number and the period, e.g. "24% (2,550 to 7,500 beds in 5 yrs)", "8-10%",
 - delivered: did the company deliver on what it guided before, per the notes:
   "Overachieved", "Yes", "On track", "Margin missed", "Missed slightly",
   "Missed", or "NA" if unclear.
+- salesGrowth: the latest quarter's revenue growth vs a year ago, in %, as
+  stated in the notes (a number only, e.g. 42; for lenders AUM growth); omit
+  if not stated.
 - remark: one line (max 25 words) on the key plan or issue: capacity, new
   plants, targets, one-offs, e.g. "3x beds in 5 years; 2 hospitals open in H2".
 
@@ -243,6 +246,7 @@ SCHEMA = {"type": "ARRAY", "items": {
         "marginGuide": {"type": "STRING"},
         "delivered": {"type": "STRING", "enum": DELIVERED},
         "remark": {"type": "STRING"},
+        "salesGrowth": {"type": "NUMBER"},
     },
     "required": ["symbol", "delivered"],
 }}
@@ -277,8 +281,17 @@ def extract(asks: List[Dict], api_key: Optional[str] = None) -> Dict[str, Dict]:
             "rev": _clean(r.get("revGuide")), "mgn": _clean(r.get("marginGuide")),
             "del": r.get("delivered") if r.get("delivered") in DELIVERED else "NA",
             "rem": (_clean(r.get("remark")) or "")[:200] or None,
+            "yg": _said_growth(r.get("salesGrowth")),
         }
     return out
+
+
+def _said_growth(v) -> Optional[float]:
+    try:
+        v = float(v)
+    except (TypeError, ValueError):
+        return None
+    return round(v, 1) if -90 < v < 1000 else None
 
 
 def _med(rows: List[Dict], f) -> Optional[float]:
@@ -413,7 +426,7 @@ def sector_tag(theme: Dict, rows: List[Dict]) -> Optional[str]:
 
 
 _ROW_KEYS = ("s", "mc", "rg", "rgt", "ebm", "npm", "gr", "gm", "cr", "gup", "gd", "tn", "mt", "lc", "pe", "gdel",
-             "ob", "obg", "cx", "ce", "tg")
+             "ob", "obg", "cx", "ce", "tg", "rgh")
 
 
 def build(rows: List[Dict], companies: Dict[str, Dict], names: Dict[str, str], today: str,
@@ -434,10 +447,13 @@ def build(rows: List[Dict], companies: Dict[str, Dict], names: Dict[str, str], t
             row["n"] = names.get(r["s"]) or tt.NAMES.get(r["s"]) or r["s"]
             if r.get("sme"):
                 row["sme"] = 1
+            if t.get("mine") and not doc.get("quarters") and not tr:
+                row["bse"] = 1  # no results on NSE (filed on BSE only): fill in by hand
             if i < PEERS or t.get("mine"):
                 row["top"] = 1
             if tr.get("theme") == t["id"]:
                 row.update({k: tr[k] for k in ("k", "rev", "mgn", "del", "rem", "period") if tr.get(k)})
+                said_growth(row, tr.get("yg"))
             fill_gaps(row, r, doc)
             table.append(row)
         theme = {"id": t["id"], "name": t["name"], "tag": sector_tag(t, [r for r in rs if r.get("mc")]),
@@ -457,6 +473,13 @@ def build(rows: List[Dict], companies: Dict[str, Dict], names: Dict[str, str], t
     if report:
         out["model"] = report
     return out
+
+
+def said_growth(row: Dict, yg: Optional[float]) -> None:
+    """New listings: no year-ago quarter on file, so use the growth
+    management stated on the call (marked rgc)."""
+    if yg is not None and row.get("rg") is None and row.get("rgt") is None:
+        row["rg"], row["rgc"] = yg, 1
 
 
 def fill_gaps(row: Dict, r: Dict, doc: Dict) -> None:
@@ -500,6 +523,7 @@ def merge(doc: Dict, sym: str, tid: str, data: Dict) -> bool:
                 for k in ("k", "rev", "mgn", "del", "rem", "period"):
                     if data.get(k):
                         row[k] = data[k]
+                said_growth(row, data.get("yg"))
                 fill_gaps(row, row, {})
                 pick_winners(theme)
                 return True

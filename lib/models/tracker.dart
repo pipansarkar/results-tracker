@@ -30,6 +30,13 @@ class TrackerRow {
   /// didn't say, or isn't read yet).
   final bool calculated;
 
+  /// Sales growth: as management said it on the concall (new listing, no
+  /// year-ago quarter on file), or on a half-year basis (ex-SME company).
+  final bool growthFromCall, growthHalfYear;
+
+  /// No results on NSE (filed on BSE only): filled in by hand.
+  final bool bseOnly;
+
   const TrackerRow({
     required this.symbol,
     required this.name,
@@ -50,6 +57,9 @@ class TrackerRow {
     this.top = true,
     this.calculated = false,
     this.sme = false,
+    this.growthFromCall = false,
+    this.growthHalfYear = false,
+    this.bseOnly = false,
   });
 
   bool get isWinner => winReason != null;
@@ -77,6 +87,9 @@ class TrackerRow {
     top: m['top'] == 1 || m['top'] == true,
     calculated: m['dc'] == 1 || m['dc'] == true,
     sme: m['sme'] == 1 || m['sme'] == true,
+    growthFromCall: m['rgc'] == 1 || m['rgc'] == true,
+    growthHalfYear: m['rgh'] == 1 || m['rgh'] == true,
+    bseOnly: m['bse'] == 1 || m['bse'] == true,
   );
 
   /// Revenue guidance: the concall's words, else the guided % we track.

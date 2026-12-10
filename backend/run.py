@@ -1684,7 +1684,10 @@ class Pipeline:
             if sym in prices and "p" not in m:
                 m["p"] = round(prices[sym], 2)
             ci = doc.get("callInfo")
-            stale_ci = ci is not None and ci.get("date") and ("calls12" not in ci or "id" not in ci)
+            # Also an empty {} left by old code (full writes always have "id",
+            # so a company really without calls isn't re-read every day).
+            stale_ci = ci is not None and "id" not in ci and (ci.get("date") or "credibility" in doc) \
+                or ci is not None and ci.get("date") and "calls12" not in ci
             # ~15 reads each, so at most 150 refreshes a day (free read quota).
             if (ci is None and "credibility" in doc or stale_ci) and backfill_ci < ci_budget:
                 backfill_ci += 1  # summarised before callInfo (or its newer fields) existed
@@ -3023,10 +3026,10 @@ def main() -> None:
                 import picks as _pk
                 # Rebuild now (not only on a new trading day) when the screener
                 # or the picking rules changed, so new picks appear right away.
-                first = (pipe.state.get("screenerV") != 9 or pipe.state.get("picksRules") != _pk.RULES) \
+                first = (pipe.state.get("screenerV") != 10 or pipe.state.get("picksRules") != _pk.RULES) \
                     and pipe.budget_ok("screener rebuild", read_limit=READ_SOFT - 5000)
                 pipe.process_screener(force=first)
-                pipe.state["screenerV"] = 9  # 9: tracker reads concall notes, new winner pick
+                pipe.state["screenerV"] = 10  # 10: half-year / concall growth for ex-SME and new listings
             except Exception as e:  # ratios must never block results/summaries
                 log.warning("screener failed: %s", e)
         if not symbols:

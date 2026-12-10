@@ -482,9 +482,15 @@ class _ThemeBodyState extends ConsumerState<_ThemeBody> {
   Widget build(BuildContext context) {
     final theme = widget.theme;
     final mine = widget.mine;
-    final tops = theme.rows.where((r) => r.top).toList();
-    final shown = all || theme.custom || tops.isEmpty ? theme.rows : tops;
-    final hidden = theme.rows.length - shown.length;
+    final rows = theme.rows.where((r) => !r.bseOnly).toList();
+    final byHand = [
+      for (final r in theme.rows)
+        if (r.bseOnly) r.name,
+      ...theme.others,
+    ];
+    final tops = rows.where((r) => r.top).toList();
+    final shown = all || theme.custom || tops.isEmpty ? rows : tops;
+    final hidden = rows.length - shown.length;
     final text = Theme.of(context).textTheme;
     final notes = ref.watch(trackerNotesProvider);
     final q = theme.quarter;
@@ -600,7 +606,7 @@ class _ThemeBodyState extends ConsumerState<_ThemeBody> {
           ),
         ),
         _Table(theme: theme, rows: shown, notes: notes, mine: mine),
-        if (theme.others.isNotEmpty) ...[
+        if (byHand.isNotEmpty) ...[
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 14, 16, 2),
             child: Text('BSE / BSE SME companies', style: text.titleSmall),
@@ -608,12 +614,13 @@ class _ThemeBodyState extends ConsumerState<_ThemeBody> {
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
             child: Text(
-              'BSE doesn\'t allow automatic downloads, so fill these in from '
-              'their results and concalls (tap a company). Saved on your phone.',
+              'Their results are filed on BSE, which doesn\'t allow automatic '
+              'downloads, so fill these in from their results and concalls '
+              '(tap a company). Saved on your phone.',
               style: text.bodySmall,
             ),
           ),
-          for (final name in theme.others) _ManualRow(name),
+          for (final name in byHand) _ManualRow(name),
         ],
         if (hidden > 0 || all && !theme.custom)
           Padding(
@@ -635,6 +642,16 @@ class _ThemeBodyState extends ConsumerState<_ThemeBody> {
               '* Worked out from the latest results vs the growth and '
               'margin guided (the concall didn\'t say it directly, or it '
               'isn\'t read yet).',
+              style: text.bodySmall,
+            ),
+          ),
+        if (shown.any((r) => r.growthFromCall || r.growthHalfYear))
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+            child: Text(
+              '† Growth as management said it on the concall (newly listed: '
+              'no year-ago quarter in the filings). (H) = half-year vs the '
+              'year-ago half (moved from SME to quarterly results).',
               style: text.bodySmall,
             ),
           ),
@@ -782,7 +799,12 @@ class _Table extends ConsumerWidget {
                 DataCell(cell(r.revenueGuidance)),
                 DataCell(
                   cell(
-                    _pct(r.salesGrowth, sign: true),
+                    _pct(r.salesGrowth, sign: true) +
+                        (r.growthFromCall
+                            ? ' †'
+                            : r.growthHalfYear
+                            ? ' (H)'
+                            : ''),
                     color: r.salesGrowth == null
                         ? null
                         : (r.salesGrowth! >= 20
