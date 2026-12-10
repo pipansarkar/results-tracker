@@ -1604,11 +1604,11 @@ class Pipeline:
 
         month = self.today.strftime("%Y-%m")
         if self.state.get("picksMonth") != month or self.state.get("picksRules") != pk.RULES:
+            # Two separate pickers: the rules (no ML in it) and the ML model alone.
             items = pk.choose(rows, "mb")
             if items:
-                kind = "blend" if any(r.get("mbr") is not None for r in rows) else "rules"
-                self.store.set(f"picks/{month}", {"date": self.today.isoformat(), "kind": kind, "items": items})
-            ml_items = pk.choose([r for r in rows if r.get("mb") is not None], "ml")
+                self.store.set(f"picks/{month}", {"date": self.today.isoformat(), "kind": "rules", "items": items})
+            ml_items = pk.choose([r for r in rows if pk.ml_eligible(r)], "ml")
             if ml_items and (self.state.get("mlEval") or {}).get("enabled"):
                 self.store.set(f"picks/{month}-ml", {"date": self.today.isoformat(), "kind": "ml", "items": ml_items})
             self.state["picksMonth"] = month
@@ -1810,11 +1810,8 @@ class Pipeline:
                     r["thrw"] = (tv or {}).get("why") or ""
                 if pk.is_cyclical(sector_of.get(r["s"]) or "", industry):
                     r["cyl"] = 1  # cyclical business: kept out of picks
+                r.update(pk.forward(r))  # forward growth estimate and PEG (shown for every stock)
                 r.update(pk.score(r, weights))
-                if r.get("mb") is not None and r.get("ml") is not None:
-                    # The ML model passed its out-of-sample test: blend it in.
-                    r["mbr"] = r["mb"]
-                    r["mb"] = round(pk.ML_SHARE * r["ml"] + (1 - pk.ML_SHARE) * r["mb"])
                 r.update(pk.health(r))
                 # Would the picker buy it today? (failed checks) and the management score.
                 r["pcf"] = pk.failed_checks(r)

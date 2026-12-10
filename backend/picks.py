@@ -23,27 +23,31 @@ from typing import Dict, List, Optional
 
 from growth import _avg, _band
 
-PARTS = ("growth", "compound", "smart", "undiscovered", "price", "mgmt", "sector", "visibility", "surprise")
+PARTS = ("growth", "compound", "smart", "undiscovered", "price", "mgmt", "sector", "visibility", "surprise",
+         "value", "margin")
 # Where the company is going matters more than where it has been: a recent
 # concall / analyst / investor meet is required (see forward_ok) and its
 # signals (management 18 + visibility 7) are a quarter of the score.
 # Results surprise, compounding, under-discovered and smart money are not
 # scored (your choice, 2026-12-09): growth and management's outlook lead.
 REMOVED = ("compound", "smart", "undiscovered", "surprise")
-WEIGHTS = {"growth": 50, "compound": 0, "smart": 0, "undiscovered": 0, "price": 5, "mgmt": 22, "sector": 8,
-           "visibility": 15, "surprise": 0}
+# Your call (2026-12-10): future growth, PEG / PE, EBITDA margin, capex and
+# order book matter most. "growth" now blends past growth with the forward
+# growth estimate (forward()); "value" is PEG on that estimate plus PE;
+# "visibility" is order book, capex / new capacity and targets.
+WEIGHTS = {"growth": 30, "compound": 0, "smart": 0, "undiscovered": 0, "price": 3, "mgmt": 12, "sector": 5,
+           "visibility": 18, "surprise": 0, "value": 20, "margin": 12}
 MIN_W, MAX_W = 3, 60
-# Never tuned below these: past growth and what management says are the core of the picker.
-FLOORS = {"growth": 45.0, "mgmt": 20.0, "visibility": 15.0}
+# Never tuned below these.
+FLOORS = {"growth": 28.0, "value": 18.0, "visibility": 16.0, "margin": 10.0, "mgmt": 10.0}
 N_PICKS = 25
-ML_SHARE = 0.5  # once the ML model passes its test, half of the score
 # Bump when the picking rules change: the current month's list is then remade.
-RULES = "2026-12-09 v33 no 3-year record, size ₹50k Cr, your winners may miss one soft rule"
+RULES = "2026-12-10 v35 separate ML picker; forward growth, PEG / PE, EBITDA margin, capex, order book"
 LESSON_DAYS = 180
 PART_LABELS = {"growth": "growth", "compound": "compounding", "smart": "smart-money buying",
                "undiscovered": "under-discovered", "price": "price strength", "mgmt": "management",
                "sector": "sector potential", "visibility": "order book / expansion visibility",
-               "surprise": "results surprise"}
+               "surprise": "results surprise", "value": "PEG / PE", "margin": "EBITDA margin"}
 
 
 def management_part(r: Dict) -> Optional[int]:
@@ -98,8 +102,41 @@ def management_negative(r: Dict) -> bool:
             or (g("dem") == -1 and g("mgo") == -1))
 
 
+def forward(r: Dict) -> Dict:
+    """Next-year sales growth estimate and PEG on it.
+    Management's yearly guidance (or multi-year target) weighs 60%, the last
+    12 months' growth 40% (fading: capped at 60%); a 2+ year order book or
+    big new capacity adds a little. {'fg': %, 'peg': PE / fg}."""
+    g = r.get
+    past = g("rgt") if g("rgt") is not None else g("rg")
+    guided = g("gr") if g("gr") is not None else g("tg")
+    if past is None and guided is None:
+        return {}
+    past_c = None if past is None else max(-20.0, min(past, 60.0))
+    if guided is not None and past_c is not None:
+        fg = 0.6 * guided + 0.4 * past_c
+    elif guided is not None:
+        fg = guided
+    else:
+        fg = 0.75 * past_c  # no guidance: assume growth fades
+    if g("gd") == -1:
+        fg -= 5              # guidance cut
+    if (g("ob") or 0) >= 2:
+        fg += 3              # 2+ years of sales already in the order book
+    if max(g("ce") or 0, g("cx") or 0) >= 30:
+        fg += 2              # big new capacity coming
+    fg = round(max(-20.0, min(fg, 60.0)), 1)
+    out = {"fg": fg}
+    pe = g("pe")
+    if pe is not None and pe > 0 and fg >= 5:
+        out["peg"] = round(pe / fg, 2)
+    return out
+
+
 def parts(r: Dict) -> Dict[str, Optional[int]]:
     g = r.get
+    fwd = forward(r)
+    fg, peg, pe = fwd.get("fg"), fwd.get("peg"), g("pe")
     gx = g("gx") or []
     smart_bits = [_band(g("pb12"), 0, 0.5), _band(g("inst6"), 0, 1), _band(g("star12"), 0, 0.5)]
     if g("nstar"):
@@ -109,8 +146,9 @@ def parts(r: Dict) -> Dict[str, Optional[int]]:
     return {
         # Profit jumping >100% on modest sales growth is mostly a recovery or
         # one-off, not growth that repeats: cap its credit.
-        "growth": (min(g("gs"), 70) if g("gs") is not None and (g("pg") or 0) > 100 and (g("rg") or 0) < 40
-                   else g("gs")),
+        # Past growth (Growth Score) and the forward growth estimate, equally.
+        "growth": _avg([(min(g("gs"), 70) if g("gs") is not None and (g("pg") or 0) > 100 and (g("rg") or 0) < 40
+                         else g("gs")), _band(fg, 10, 40)]),
         "compound": _avg([_band(g("iroce"), 10, 35), _band(g("gyrs"), 1, 6), _band(g("cc"), 0.5, 1.0),
                           _band(g("r5"), 5, 25)]),
         "smart": _avg(smart_bits),
@@ -120,9 +158,17 @@ def parts(r: Dict) -> Dict[str, Optional[int]]:
         "sector": g("secs"),
         # Forward visibility from the latest concall (order book, expansion, targets).
         "visibility": _avg([_band(g("ob"), 0.5, 3), _band(g("obg"), 0, 30), _band(g("ce"), 0, 50),
-                            _band(g("tg"), 10, 30)]),
+                            _band(g("cx"), 0, 50), _band(g("tg"), 10, 30)]),
         # Results surprise and earnings acceleration (post-results drift).
         "surprise": _avg([_band(g("sue"), 0, 2), _band(g("eacc"), 0, 2), _band(g("rx"), -3, 8)]),
+        # PEG counts double; PE alone guards against paying any price.
+        # Loss-making (no PE) or very slow growth (no PEG): low.
+        "value": (_avg([_band(peg, 2.5, 0.7), _band(peg, 2.5, 0.7), _band(pe, 90, 20)]) if peg is not None
+                  else _avg([_band(pe, 90, 20), 20]) if pe is not None and pe > 0
+                  else 10 if (pe is not None or (g("eps") is not None and g("eps") <= 0)) else None),
+        # EBITDA margin level and direction (lenders: net margin).
+        "margin": (_avg([_band(g("npm"), 5, 25), _band(g("mt"), -3, 3)]) if g("bank")
+                   else _avg([_band(g("ebm"), 6, 28), _band(g("mt"), -3, 3)])),
     }
 
 
@@ -407,6 +453,14 @@ def eligible(r: Dict, history: bool = False) -> bool:
     return soft_fails == 0 or (soft_fails == 1 and bool(g("yw")) and not history)
 
 
+def ml_eligible(r: Dict) -> bool:
+    """The ML picker chooses on its own score; only basic safety applies:
+    main board, no serious red flags, not a holding company, size cap."""
+    g = r.get
+    return (g("ml") is not None and not g("sme") and (g("evf") or 0) == 0 and red_flags(r) <= 1
+            and not is_holding(g("ind") or "") and size_ok(r))
+
+
 CHECKS = ("growth", "lasting", "quality", "mgmt", "cyclical", "threat", "safety", "size")
 
 
@@ -551,7 +605,8 @@ def choose(rows: List[Dict], key: str = "mb", n: int = N_PICKS,
     """Best first, but diversified: at most `max_sector` per sector and
     `max_industry` per industry, so one theme can't dominate the list."""
     ranked = sorted((r for r in rows if r.get(key) is not None), key=lambda r: -r[key])
-    keep = ("p", "gs", "mc", "pe", "mbx", "secl", "rfl", "pgt", "rgt", "sec", "ind", "nl")
+    keep = ("p", "gs", "mc", "pe", "mbx", "secl", "rfl", "pgt", "rgt", "sec", "ind", "nl", "why", "p10",
+            "fg", "peg", "ebm")
     per_sec: Dict[str, int] = {}
     per_ind: Dict[str, int] = {}
     out, fresh = [], 0

@@ -2542,8 +2542,22 @@ class Pick {
 
   /// Recently listed: judged on every quarter since listing, ranked a bit lower.
   final bool newListing;
+
+  /// ML picks: the model's main reasons ("rgt+,hi52+") and % odds of being
+  /// a top-10% stock over 12 months.
+  final String? mlWhy;
+  final double? topOdds;
+
+  /// PE, forward sales growth estimate (%), PEG on it, EBITDA margin.
+  final double? pe, forwardGrowth, peg, ebitdaMargin;
   const Pick(
     this.symbol, {
+    this.pe,
+    this.forwardGrowth,
+    this.peg,
+    this.ebitdaMargin,
+    this.mlWhy,
+    this.topOdds,
     this.price,
     this.score,
     this.growthScore,
@@ -2560,6 +2574,12 @@ class Pick {
     marketCap: _d(m['mc']),
     sector: m['sec'] as String?,
     newListing: m['nl'] == 1,
+    mlWhy: m['why'] is String ? m['why'] as String : null,
+    topOdds: _d(m['p10']),
+    pe: _d(m['pe']),
+    forwardGrowth: _d(m['fg']),
+    peg: _d(m['peg']),
+    ebitdaMargin: _d(m['ebm']),
   );
 }
 
@@ -2601,7 +2621,7 @@ class PickMonth {
   });
 
   factory PickMonth.fromMap(Map<String, dynamic> m) => PickMonth(
-    month: m['m'] as String,
+    month: (m['m'] as String).replaceAll('-ml', ''),
     date: m['date'] as String? ?? '',
     kind: m['kind'] as String? ?? 'rules',
     count: (m['n'] as num?)?.toInt() ?? 0,
@@ -2667,6 +2687,10 @@ class PicksBoard {
   final List<Pick> current;
   final List<PickMonth> history;
 
+  /// The ML picker's own list (separate from the rules picker).
+  final String? mlDate;
+  final List<Pick> ml;
+
   /// Current weights of the score's parts (learned weekly from what worked).
   final Map<String, double> weights;
 
@@ -2678,6 +2702,8 @@ class PicksBoard {
     this.history = const [],
     this.weights = const {},
     this.backtest = const [],
+    this.mlDate,
+    this.ml = const [],
   });
 }
 

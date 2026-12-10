@@ -7,10 +7,11 @@ import '../../core/theme.dart';
 import '../../data/providers.dart';
 import '../../models/models.dart';
 import '../../widgets/common.dart';
-import '../company/growth_tab.dart' show entryZoneText, convictionText;
+import '../company/growth_tab.dart' show mlReasonLabels;
 
-/// Multibagger Picks: this month's top 20 by Multibagger Potential and a
-/// live track record of every month's list since it was published.
+/// Two separate pickers, each with its own monthly list and track record:
+/// the rules picker (growth, management, visibility...) and the ML picker
+/// (a model trained on 8 years of NSE history).
 class PicksScreen extends ConsumerWidget {
   const PicksScreen({super.key});
 
@@ -22,76 +23,130 @@ class PicksScreen extends ConsumerWidget {
           in ref.watch(companiesProvider).value ?? const <CompanyLite>[])
         c.symbol: c.name,
     };
-    return Scaffold(
-      appBar: AppBar(title: const Text('Multibagger Picks')),
-      body: board.when(
-        loading: () => loading,
-        error: asyncError,
-        data: (b) => ListView(
-          padding: const EdgeInsets.only(bottom: 24),
-          children: [
-            const _Intro(),
-            if (b.backtest.isNotEmpty) _Backtest(b.backtest),
-            if (b.history.isNotEmpty) _TrackRecord(b.history),
-            _SectionTitle(
-              b.date == null
-                  ? 'This month\'s picks'
-                  : 'Picks of ${dayFormat.format(DateTime.parse(b.date!))}',
-            ),
-            if (b.current.isEmpty)
-              const Padding(
-                padding: EdgeInsets.all(20),
-                child: Text(
-                  'The first list is made on the next daily update. It '
-                  'refreshes on the first trading day of every month.',
-                ),
+    return DefaultTabController(
+      length: 2,
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('Multibagger Picks'),
+          bottom: const TabBar(
+            tabs: [
+              Tab(text: 'Rules picker'),
+              Tab(text: 'ML picker'),
+            ],
+          ),
+        ),
+        body: board.when(
+          loading: () => loading,
+          error: asyncError,
+          data: (b) => TabBarView(
+            children: [
+              _PickerTab(
+                intro:
+                    'Stocks that pass every rule (25%+ sales growth that lasts, '
+                    'clean books, not cyclical, management guiding 15%+), '
+                    'ranked by past and expected growth, PEG / PE, order book '
+                    'and capex, EBITDA margin and management.',
+                date: b.date,
+                picks: b.current,
+                months: [
+                  for (final m in b.history)
+                    if (m.kind != 'ml') m,
+                ],
+                names: names,
+                more: [
+                  if (b.weights.isNotEmpty) _Weights(b.weights),
+                  if (b.backtest.isNotEmpty) _Backtest(b.backtest),
+                  for (final m in b.history.where(
+                    (m) =>
+                        m.kind != 'ml' &&
+                        (m.winners.isNotEmpty || m.losers.isNotEmpty),
+                  ))
+                    _Lessons(m),
+                ],
               ),
-            for (final (i, p) in b.current.indexed)
-              _PickTile(rank: i + 1, pick: p, name: names[p.symbol]),
-            for (final m in b.history.where(
-              (m) => m.winners.isNotEmpty || m.losers.isNotEmpty,
-            ))
-              _Lessons(m),
-            if (b.weights.isNotEmpty) _Weights(b.weights),
-            ListTile(
-              leading: const Icon(Icons.pie_chart_outline),
-              title: const Text('Sector tailwinds & headwinds'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => context.push('/sectors'),
-            ),
-            const Padding(
-              padding: EdgeInsets.fromLTRB(20, 16, 20, 8),
-              child: Text(disclaimerText, style: TextStyle(fontSize: 11)),
-            ),
-          ],
+              _PickerTab(
+                intro:
+                    'Chosen only by the ML model, trained on 8 years of NSE '
+                    'results and prices. It ranks every stock by its odds of '
+                    'beating the market over 12 months; only basic safety '
+                    'filters apply (no red flags, main board, under ₹50,000 Cr).',
+                date: b.mlDate,
+                picks: b.ml,
+                months: [
+                  for (final m in b.history)
+                    if (m.kind == 'ml') m,
+                ],
+                names: names,
+                ml: true,
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
 }
 
-class _Intro extends StatelessWidget {
-  const _Intro();
+class _PickerTab extends StatelessWidget {
+  const _PickerTab({
+    required this.intro,
+    required this.date,
+    required this.picks,
+    required this.months,
+    required this.names,
+    this.more = const [],
+    this.ml = false,
+  });
+  final String intro;
+  final String? date;
+  final List<Pick> picks;
+  final List<PickMonth> months;
+  final Map<String, String> names;
+  final List<Widget> more;
+  final bool ml;
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Card(
-      margin: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-      color: scheme.secondaryContainer,
-      child: const Padding(
-        padding: EdgeInsets.all(16),
-        child: Text(
-          'The 25 stocks with the highest Multibagger Potential, chosen '
-          'automatically each month and spread across sectors (at most 2 per '
-          'sector, 2 per industry): fast, lasting sales growth, confident '
-          'management guidance, price strength, a sector in favour, and no '
-          'serious red flags. Every list is kept and tracked below, so you '
-          'can see how the picker really does. Most picks will not become '
-          'multibaggers; this improves the odds, it does not promise them.',
-          style: TextStyle(fontSize: 13),
+    final text = Theme.of(context).textTheme;
+    return ListView(
+      padding: const EdgeInsets.only(bottom: 24),
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
+          child: Text(intro, style: text.bodySmall),
         ),
-      ),
+        _SectionTitle(
+          date == null
+              ? 'This month\'s picks'
+              : 'Picks of ${dayFormat.format(DateTime.parse(date!))}',
+        ),
+        if (picks.isEmpty)
+          Padding(
+            padding: const EdgeInsets.all(20),
+            child: Text(
+              ml
+                  ? 'The ML list is made on the next daily update once the '
+                        'model has passed its test.'
+                  : 'The first list is made on the next daily update. It '
+                        'refreshes on the first trading day of every month.',
+            ),
+          ),
+        for (final (i, p) in picks.indexed)
+          _PickTile(rank: i + 1, pick: p, name: names[p.symbol], ml: ml),
+        if (months.isNotEmpty || more.isNotEmpty)
+          ExpansionTile(
+            title: const Text('Track record & how it works'),
+            children: [
+              if (months.isNotEmpty) _TrackRecord(months),
+              ...more,
+              const SizedBox(height: 12),
+            ],
+          ),
+        const Padding(
+          padding: EdgeInsets.fromLTRB(20, 16, 20, 8),
+          child: Text(disclaimerText, style: TextStyle(fontSize: 11)),
+        ),
+      ],
     );
   }
 }
@@ -192,10 +247,16 @@ class _TrackRecord extends StatelessWidget {
 }
 
 class _PickTile extends ConsumerWidget {
-  const _PickTile({required this.rank, required this.pick, this.name});
+  const _PickTile({
+    required this.rank,
+    required this.pick,
+    this.name,
+    this.ml = false,
+  });
   final int rank;
   final Pick pick;
   final String? name;
+  final bool ml;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -205,20 +266,23 @@ class _PickTile extends ConsumerWidget {
     final since = now != null && pick.price != null && pick.price! > 0
         ? (now / pick.price! - 1) * 100
         : null;
+    final reasons = [
+      for (final code in (pick.mlWhy ?? '').split(','))
+        if (code.endsWith('+') &&
+            mlReasonLabels.containsKey(code.substring(0, code.length - 1)))
+          mlReasonLabels[code.substring(0, code.length - 1)]!,
+    ];
     final bits = [
-      if (pick.newListing) 'New listing (short record)',
-      if (pick.sector != null && pick.sector!.isNotEmpty) pick.sector!,
+      if (ml && pick.sector != null && pick.sector!.isNotEmpty) pick.sector!,
       if (pick.marketCap != null) crore(pick.marketCap!),
-      if (m?.revCagr != null) 'Sales ${_pct(m!.revCagr)}/yr',
-      if (m?.incrementalRoce != null)
-        'Incr. ROCE ${m!.incrementalRoce!.toStringAsFixed(0)}%',
-      if ((m?.starBuyers ?? 0) > 0) 'Well-known investor bought',
-      if ((m?.promoterBuying ?? 0) > 0) 'Promoter buying',
-      if (m?.entryZone != null) entryZoneText[m!.entryZone]?.$1 ?? '',
-      if (m?.conviction != null)
-        '${convictionText[m!.conviction] ?? ''}${m.sizeHint != null ? ' (${m.sizeHint})' : ''}',
-      if ((m?.picksMonths ?? 0) > 1)
-        'In picks ${m!.picksMonths!.round()} months',
+      if (ml && reasons.isNotEmpty) reasons.take(2).join(', '),
+      if (!ml && pick.forwardGrowth != null)
+        'Next yr ~${pick.forwardGrowth!.round()}%',
+      if (!ml && pick.pe != null) 'PE ${pick.pe!.round()}',
+      if (!ml && pick.peg != null) 'PEG ${pick.peg!.toStringAsFixed(1)}',
+      if (!ml && pick.ebitdaMargin != null)
+        'EBITDA ${pick.ebitdaMargin!.round()}%',
+      if (pick.newListing) 'New listing',
     ];
     return ListTile(
       onTap: () => context.push('/company/${pick.symbol}'),
@@ -315,6 +379,8 @@ const _partNames = {
   'sector': 'Sector',
   'visibility': 'Visibility (concalls)',
   'surprise': 'Results surprise',
+  'value': 'Value (PEG, PE)',
+  'margin': 'EBITDA margin',
 };
 
 /// The score's current weights, re-learned weekly from what predicted winners.

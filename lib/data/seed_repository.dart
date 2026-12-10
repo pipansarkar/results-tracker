@@ -1012,7 +1012,28 @@ class SeedRepository implements Repository {
             marketCap: s.marketCap,
           ),
       ],
+      mlDate: '2026-11-02',
+      ml: [
+        for (final s in top.reversed.take(5))
+          Pick(
+            s.symbol,
+            price: s.price,
+            score: 80,
+            marketCap: s.marketCap,
+            mlWhy: 'rgt+,hi52+',
+            topOdds: 31,
+          ),
+      ],
       history: const [
+        PickMonth(
+          month: '2026-10',
+          date: '2026-10-01',
+          kind: 'ml',
+          count: 25,
+          avg: 6.1,
+          bench: 3.0,
+          beat: 15,
+        ),
         PickMonth(
           month: '2026-09',
           date: '2026-09-01',

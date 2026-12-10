@@ -928,7 +928,7 @@ def test_multibagger_score_gates_and_track_record():
     import picks as pk
     good = {**QUAL, "s": "A", "gs": 80, "gx": [80, 70, None, None, 60, None, 70, None], "mc": 2000, "liq": 2, "rgt": 25, "pgt": 30, "rg": 20, "pg": 15, 
             "iroce": 30, "gyrs": 5, "cc": 1.0, "pb12": 0.3, "inst": 4, "calls12": 1, "promise": 90}
-    assert 60 < pk.score(good)["mb"] <= 100
+    assert 50 < pk.score(good)["mb"] <= 100
     assert pk.score({**good, "evf": 1}) == {}       # auditor exit etc.
     assert pk.score({**good, "mc": 60000}) == {}     # too big to multiply easily
     assert pk.score({**good, "mc": 60000, "yw": 1})["mb"] > 0   # your sector winner may miss one soft rule
@@ -1342,7 +1342,8 @@ def test_picker_wants_good_businesses_with_durable_growth_and_a_clear_outlook():
     assert pk.score({**good, "sec": "Financial Services", "roce": None, "roe": 18, "npm": 15})["mb"] > 0
     assert pk.score({**good, "sec": "Financial Services", "roce": None, "roe": 9, "npm": 15}) == {}
     # Huge profit jump on modest sales growth gets limited growth credit.
-    assert pk.parts({**good, "gs": 95, "pg": 570, "rg": 25})["growth"] == 70
+    # one-off profit jump: past growth capped at 70 (then averaged with forward growth)
+    assert pk.parts({**good, "gs": 95, "pg": 570, "rg": 25})["growth"] < pk.parts({**good, "gs": 95})["growth"]
     # Backtests can't see old concalls: everything else still applies.
     assert pk.score({**good, "lc": None}, history=True)["mb"] > 0
     # Metrics: one-off share, latest-quarter spike, year-ago margin.
@@ -1818,3 +1819,20 @@ def test_missing_growth_filled_from_halves_and_the_call():
     trk.said_growth(row, 42.0)
     assert row["rg"] == 10.0 and "rgc" not in row
     assert trk._said_growth("abc") is None and trk._said_growth(5000) is None
+
+
+def test_picker_values_forward_growth_peg_margin_capex_order_book():
+    import picks as pk
+    base = {"rgt": 30, "gr": 30, "pe": 30, "ebm": 20, "mt": 0}
+    f = pk.forward(base)
+    assert f["fg"] == 30.0 and f["peg"] == 1.0
+    assert pk.forward({**base, "ob": 3, "ce": 40})["fg"] == 35.0     # order book + new capacity
+    assert pk.forward({**base, "gd": -1})["fg"] == 25.0              # guidance cut
+    assert pk.forward({"rgt": 40})["fg"] == 30.0                     # no guidance: growth fades
+    cheap, dear = pk.parts({**base, "pe": 20}), pk.parts({**base, "pe": 80})
+    assert cheap["value"] > dear["value"]                            # lower PEG / PE wins
+    assert pk.parts({**base, "ebm": 28})["margin"] > pk.parts({**base, "ebm": 8})["margin"]
+    assert pk.parts({**base, "ob": 3, "cx": 50})["visibility"] > pk.parts({**base, "ob": 0.5})["visibility"]
+    assert pk.parts({"rgt": 30})["value"] is None                     # no PE on record: unknown
+    w = pk.with_floors(pk.WEIGHTS)
+    assert w["value"] >= 18 and w["visibility"] >= 16 and w["margin"] >= 10

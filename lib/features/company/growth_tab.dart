@@ -376,7 +376,7 @@ List<String> _reasons(int i, StockMetrics m, String sector) {
 }
 
 /// Plain words for the ML model's reason codes (backend/ml.py FEATURES).
-const _mlReason = {
+const mlReasonLabels = {
   'rgt': 'sales growth',
   'pgt': 'profit growth',
   'rg': 'latest-quarter sales growth',
@@ -425,8 +425,11 @@ class _MlCard extends StatelessWidget {
     final why = [
       for (final code in (m.mlWhy ?? '').split(','))
         if (code.length > 1 &&
-            _mlReason.containsKey(code.substring(0, code.length - 1)))
-          (_mlReason[code.substring(0, code.length - 1)]!, code.endsWith('+')),
+            mlReasonLabels.containsKey(code.substring(0, code.length - 1)))
+          (
+            mlReasonLabels[code.substring(0, code.length - 1)]!,
+            code.endsWith('+'),
+          ),
     ];
     return _Card(
       title: 'ML outlook (12 months)',
@@ -650,6 +653,8 @@ const _mbParts = [
   'Sector',
   'Visibility',
   'Results surprise',
+  'Value (PEG, PE)',
+  'EBITDA margin',
 ];
 
 class _MbCard extends StatelessWidget {

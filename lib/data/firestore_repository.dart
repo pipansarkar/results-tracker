@@ -157,11 +157,12 @@ class FirestoreRepository implements Repository {
     ];
     // This month's list, else last month's (before the first run of a month).
     final now = DateTime.now();
-    Map<String, dynamic>? doc;
+    Map<String, dynamic>? doc, ml;
     for (final d in [now, DateTime(now.year, now.month - 1)]) {
       final id = '${d.year}-${d.month.toString().padLeft(2, '0')}';
-      doc = (await col.doc(id).get()).data();
-      if (doc != null) break;
+      doc ??= (await col.doc(id).get()).data();
+      ml ??= (await col.doc('$id-ml').get()).data();
+      if (doc != null && ml != null) break;
     }
     final bt = (await _db.collection('meta').doc('backtest').get()).data();
     return PicksBoard(
@@ -179,6 +180,11 @@ class FirestoreRepository implements Repository {
           Pick.fromMap(Map<String, dynamic>.from(e as Map)),
       ],
       history: history,
+      mlDate: ml?['date'] as String?,
+      ml: [
+        for (final e in (ml?['items'] as List? ?? []))
+          Pick.fromMap(Map<String, dynamic>.from(e as Map)),
+      ],
     );
   }
 

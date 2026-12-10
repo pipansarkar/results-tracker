@@ -363,37 +363,37 @@ void main() {
     await tester.tap(find.byTooltip('Multibagger Picks'));
     await tester.pumpAndSettle();
     expect(find.text('Multibagger Picks'), findsOneWidget);
-    expect(find.text('Backtest: picks from past Decembers'), findsOneWidget);
-    expect(find.text('Dec 2021'), findsOneWidget);
+    // Two separate pickers.
+    expect(find.text('Rules picker'), findsOneWidget);
+    expect(find.text('ML picker'), findsOneWidget);
+    expect(find.textContaining('Picks of'), findsOneWidget);
+    expect(find.byType(ListTile), findsWidgets);
+    // Track record and the rest stay folded away.
+    expect(find.text('Track record (live)'), findsNothing);
+    final more = find.text('Track record & how it works');
     await tester.scrollUntilVisible(
-      find.text('Track record (live)'),
+      more,
       300,
       scrollable: find.byType(Scrollable).first,
     );
+    await tester.tap(more);
+    await tester.pumpAndSettle();
     expect(find.text('Track record (live)'), findsOneWidget);
     expect(find.text('+14.2%'), findsOneWidget);
-    await tester.scrollUntilVisible(
-      find.textContaining('Picks of'),
-      300,
-      scrollable: find.byType(Scrollable).first,
-    );
-    expect(find.byType(ListTile), findsWidgets);
     await tester.scrollUntilVisible(
       find.text('Lessons from 2026-09'),
       300,
       scrollable: find.byType(Scrollable).first,
     );
     expect(find.text('What went wrong'), findsOneWidget);
-    await tester.scrollUntilVisible(
-      find.text('Sector tailwinds & headwinds'),
-      300,
-      scrollable: find.byType(Scrollable).first,
-    );
-    await tester.tap(find.text('Sector tailwinds & headwinds'));
+    // The ML picker: its own list and track record.
+    await tester.tap(find.text('ML picker'));
     await tester.pumpAndSettle();
-    expect(find.text('Sectors'), findsOneWidget);
-    expect(find.text('Headwind'), findsOneWidget);
-    expect(find.text('Tailwind'), findsOneWidget);
+    expect(find.textContaining('Chosen only by the ML model'), findsOneWidget);
+    await tester.tap(find.text('Track record & how it works').last);
+    await tester.pumpAndSettle();
+    expect(find.text('+6.1%'), findsOneWidget);
+    expect(find.text('+14.2%'), findsNothing);
   });
 
   testWidgets('Market mood, well-known investors, holdings import', (
