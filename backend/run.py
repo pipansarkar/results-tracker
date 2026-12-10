@@ -1722,7 +1722,7 @@ class Pipeline:
                 m["sme"] = 1  # NSE SME platform: half-yearly results
             rows.append({"s": sym, **m})
             nums = doc.get("callNumbers") or {}
-            if (ci or {}).get("date") and (not nums or nums.get("needsAi") or nums.get("v", 1) < 3
+            if (ci or {}).get("date") and (not nums or nums.get("needsAi") or nums.get("v", 1) < __import__("call_numbers").VERSION
                                            or (nums.get("date") or "") < ci["date"][:10]):
                 numbers_queue.append(sym)
                 if ci.get("id"):
