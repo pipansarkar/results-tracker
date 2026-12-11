@@ -246,6 +246,15 @@ class FirestoreRepository implements Repository {
   }
 
   @override
+  Future<Map<String, double>> fmv2018() async {
+    final d = (await _db.collection('meta').doc('fmv2018').get()).data();
+    return {
+      for (final e in ((d?['high'] as Map?) ?? const {}).entries)
+        e.key as String: (e.value as num).toDouble(),
+    };
+  }
+
+  @override
   Future<MarketMood?> marketMood() async => MarketMood.fromMap(
     (await _db.collection('meta').doc('market').get()).data(),
   );

@@ -62,6 +62,10 @@ abstract class Repository {
   /// (meta/indices + the few meta/pxw docs holding those stocks).
   Future<PriceHistory> priceHistory(Set<String> symbols);
 
+  /// Each stock's highest price on 31 Jan 2018 in today's shares (one doc),
+  /// for the tax grandfathering rule.
+  Future<Map<String, double>> fmv2018();
+
   /// Market mood: breadth and trend across all stocks (one doc).
   Future<MarketMood?> marketMood();
 

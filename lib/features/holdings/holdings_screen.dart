@@ -10,6 +10,7 @@ import '../../core/theme.dart';
 import '../../data/providers.dart';
 import '../../models/models.dart';
 import '../../widgets/common.dart';
+import '../portfolio/portfolio_tabs.dart' show SizingAlertsCard;
 
 /// My Holdings: the user's own portfolio (kept on the phone), checked daily
 /// with the same signals as the Multibagger picker.
@@ -129,6 +130,7 @@ class HoldingsScreen extends ConsumerWidget {
                     ),
                   ]),
                 ),
+                const SizingAlertsCard(),
                 for (final r in rows)
                   _HoldingTile(
                     holding: r.$1,

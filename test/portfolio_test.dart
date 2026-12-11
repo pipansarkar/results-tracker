@@ -62,13 +62,29 @@ void main() {
     expect(splitFactor('Bonus 1:1'), 2);
     expect(splitFactor('Bonus issue 2:1'), 3);
     expect(splitFactor('Dividend - Rs 5 Per Share'), 1);
+    final split = [CorpAction(d('2025-01-15'), 'Stock Split From Rs.10/- to Rs.2/-')];
+    // Split-adjusted price in Jan 2024 was about ₹100 (₹500 before the split).
+    double? priceAt(DateTime _) => 100;
     final h = adjustForSplits(
       Holding('ABC', [Lot(10, 500, d('2024-01-01')), Lot(4, 120, d('2025-06-01'))]),
-      [CorpAction(d('2025-01-15'), 'Stock Split From Rs.10/- to Rs.2/-')],
+      split,
+      priceAt: priceAt,
     );
     expect(h.lots[0].quantity, 50);
     expect(h.lots[0].price, 100);
     expect(h.lots[1].quantity, 4); // bought after the split
+    // Broker already reported post-split shares: left alone.
+    final broker = adjustForSplits(
+      Holding('ABC', [Lot(50, 100, d('2024-01-01'))]),
+      split,
+      priceAt: priceAt,
+    );
+    expect(broker.lots[0].quantity, 50);
+    // No price history: nothing changed.
+    expect(
+      adjustForSplits(Holding('ABC', [Lot(10, 500, d('2024-01-01'))]), split).lots[0].quantity,
+      10,
+    );
   });
 
   test('performance vs an index with the same money at the same times', () {
@@ -118,5 +134,65 @@ void main() {
     expect(r.pe, closeTo(20, 0.01)); // ₹4000 value / ₹200 earnings
     expect(r.inRulesPicks, ['TINY']);
     expect(r.warnings.any((w) => w.contains('BIG is 75%')), isTrue);
+  });
+
+  test('risk stats: drawdown, beta, Sharpe; correlated pairs; projection', () {
+    final weeks = [for (var i = 0; i < 30; i++) d('2026-01-02').add(Duration(days: 7 * i))];
+    // Index up 1% a week; portfolio moves twice as much, with one -10% week.
+    final ix = <double?>[1000];
+    final st = <double?>[100];
+    for (var i = 1; i < 30; i++) {
+      final r = i == 10 ? -0.05 : 0.01;
+      ix.add(ix.last! * (1 + r));
+      st.add(st.last! * (1 + 2 * r));
+    }
+    final px = PriceHistory(weeks, {'A': st, 'B': [for (final v in st) v! * 3]}, {'n50': ix});
+    final p = performance([Holding('A', [Lot(10, 100, d('2026-01-01'))])], px);
+    final r = riskStats(p)!;
+    expect(r.beta, closeTo(2, 0.01));
+    expect(r.maxDrawdown, closeTo(-10, 0.01));
+    expect(r.volatility, greaterThan(0));
+    final pairs = correlatedPairs(['A', 'B'], px, weeks: 20);
+    expect(pairs.single.$3, closeTo(1, 0.001));
+    final pr = projection(p.returns, 1000, years: 1, paths: 200)!;
+    expect(pr.$1 <= pr.$2 && pr.$2 <= pr.$3, isTrue);
+  });
+
+  test('sizing: trim over 12%, cut losers 8% down, add to growing winners', () {
+    final hs = [
+      Holding('BIG', [Lot(10, 100)]),
+      Holding('DOWN', [Lot(10, 100)]),
+      Holding('WIN', [Lot(1, 100)]),
+      Holding('REST', [Lot(100, 100)]),
+    ];
+    final a = sizingAlerts(hs, {
+      'BIG': const StockMetrics(symbol: 'BIG', price: 300),
+      'DOWN': const StockMetrics(symbol: 'DOWN', price: 90),
+      'WIN': const StockMetrics(symbol: 'WIN', price: 150, revGrowthTtm: 30),
+      'REST': const StockMetrics(symbol: 'REST', price: 100),
+    });
+    expect(a.map((x) => '${x.symbol}:${x.kind}'), containsAll(['REST:trim', 'BIG:trim', 'DOWN:loss', 'WIN:add']));
+  });
+
+  test('tax harvesting: losses to book, tax-free long-term gains, grandfathering', () {
+    final today = d('2027-02-01');
+    final hs = [
+      Holding('GAIN', [Lot(100, 100, d('2025-01-01'))], sales: []),
+      Holding('LOSS', [Lot(100, 500, d('2026-10-01'))]),
+      Holding('SOLD', [Lot(100, 100, d('2026-05-01'))], sales: [Lot(100, 600, d('2026-12-01'))]),
+      Holding('OLD', [Lot(10, 100, d('2017-06-01'))]),
+    ];
+    final plan = harvestPlan(hs, {'GAIN': 2100, 'LOSS': 300, 'OLD': 900}, today, fmv2018: {'OLD': 700});
+    expect(plan.realisedSt, 50000); // SOLD: short-term gain this year
+    expect(plan.losses.single.symbol, 'LOSS');
+    expect(plan.losses.single.gain, -20000);
+    expect(plan.taxSaved, closeTo(4000, 0.01)); // 20% of the ₹20k loss
+    // OLD gains only from the 31 Jan 2018 price (₹700): ₹2,000, tax-free.
+    final old = plan.gainsToBook.firstWhere((x) => x.symbol == 'OLD');
+    expect(old.gain, 2000);
+    expect(old.grandfathered, isTrue);
+    expect(plan.gainsToBook.fold(0.0, (a, x) => a + x.gain), lessThanOrEqualTo(125000));
+    expect(plan.daysLeft, 58);
+    expect(grandfatheredCost(100, 700, 500, d('2017-01-01')), 500); // capped at the sale price
   });
 }

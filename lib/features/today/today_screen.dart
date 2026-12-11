@@ -342,7 +342,7 @@ class _FeedCard extends StatelessWidget {
                         Wrap(
                           spacing: 6,
                           runSpacing: 6,
-                          children: [for (final b in item.story) StoryBadge(b)],
+                          children: [for (final b in item.story.take(2)) StoryBadge(b)],
                         ),
                       ],
                       const SizedBox(height: 10),

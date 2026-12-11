@@ -199,25 +199,51 @@ double splitFactor(String subject) {
 
 /// Lots and sales restated in today's shares after splits / bonuses that
 /// happened after them (quantity x factor, price / factor), so they match
-/// today's price and the split-adjusted price history.
-Holding adjustForSplits(Holding h, List<CorpAction> actions) {
+/// today's price and the split-adjusted price history. Brokers usually
+/// report holdings already adjusted, so a purchase is restated only when its
+/// price clearly matches the pre-split price then ([priceAt]: split-adjusted
+/// price on a date); without price history nothing is changed.
+Holding adjustForSplits(
+  Holding h,
+  List<CorpAction> actions, {
+  double? Function(DateTime d)? priceAt,
+}) {
   final events = [
     for (final a in actions)
       if (splitFactor(a.subject) != 1) (a.exDate, splitFactor(a.subject)),
   ];
-  if (events.isEmpty) return h;
+  if (events.isEmpty || priceAt == null) return h;
   Lot adj(Lot l) {
+    if (l.date == null) return l;
     var f = 1.0;
     for (final (d, k) in events) {
-      if (l.date != null && l.date!.isBefore(d)) f *= k;
+      if (l.date!.isBefore(d)) f *= k;
     }
-    return f == 1 ? l : Lot(l.quantity * f, l.price / f, l.date);
+    if (f == 1) return l;
+    final then = priceAt(l.date!);
+    // Entered at the pre-split price (about f x the adjusted price then)?
+    if (then == null || l.price / then < math.sqrt(f)) return l;
+    return Lot(l.quantity * f, l.price / f, l.date);
   }
 
   return h.copyWith(
     lots: [for (final l in h.lots) adj(l)],
     sales: [for (final s in h.sales) adj(s)],
   );
+}
+
+/// Split-adjusted price of a stock on or before a date, from weekly history.
+double? Function(DateTime) priceLookup(PriceHistory px, String symbol) {
+  final s = px.stocks[symbol];
+  return (DateTime d) {
+    if (s == null) return null;
+    double? v;
+    for (var i = 0; i < px.weeks.length && i < s.length; i++) {
+      if (px.weeks[i].isAfter(d.add(const Duration(days: 6)))) break;
+      if (s[i] != null) v = s[i];
+    }
+    return v;
+  };
 }
 
 // ------------------------------------------------------------- performance
@@ -239,7 +265,14 @@ class PerformanceView {
   final Map<String, List<double>> bench;
   final double? twr; // time-weighted return %, since the first purchase
   final Map<String, double?> benchTwr;
+
+  /// Weekly returns of your portfolio (money added / taken out excluded)
+  /// and of each index, aligned.
+  final List<double> returns;
+  final Map<String, List<double>> benchReturns;
   const PerformanceView({
+    this.returns = const [],
+    this.benchReturns = const {},
     this.weeks = const [],
     this.value = const [],
     this.invested = const [],
@@ -277,6 +310,8 @@ PerformanceView performance(List<Holding> holdings, PriceHistory px) {
   double prevValue = 0;
   final prevBench = {for (final k in px.indices.keys) k: 0.0};
   var prevWeek = DateTime(1900);
+  final rets = <double>[];
+  final bRets = {for (final k in px.indices.keys) k: <double>[]};
   for (var i = i0; i < px.weeks.length; i++) {
     final w = px.weeks[i];
     double v = 0, inv = 0, flow = 0;
@@ -300,7 +335,15 @@ PerformanceView performance(List<Holding> holdings, PriceHistory px) {
     }
     // Time-weighted: growth of the pot this week, money added or taken out
     // this week excluded.
-    if (prevValue > 0) growth *= (v - flow) / prevValue;
+    if (prevValue > 0) {
+      growth *= (v - flow) / prevValue;
+      rets.add((v - flow) / prevValue - 1);
+      for (final k in px.indices.keys) {
+        final a = _priceAt(px.indices[k]!, i),
+            b = _priceAt(px.indices[k]!, i - 1);
+        bRets[k]!.add(a != null && b != null && b > 0 ? a / b - 1 : 0);
+      }
+    }
     for (final k in px.indices.keys) {
       final ix = _priceAt(px.indices[k]!, i);
       if (ix == null) {
@@ -333,6 +376,8 @@ PerformanceView performance(List<Holding> holdings, PriceHistory px) {
     benchTwr: {
       for (final k in benchGrowth.keys) k: (benchGrowth[k]! - 1) * 100,
     },
+    returns: rets,
+    benchReturns: bRets,
   );
 }
 
@@ -450,5 +495,349 @@ RiskView riskView(
         if (mlPicks.contains(s)) s,
     ],
     warnings: warnings,
+  );
+}
+
+// ------------------------------------------------------------ risk stats
+
+/// Risk of your portfolio from its weekly returns (annualised).
+class RiskStats {
+  final double volatility, maxDrawdown, sharpe, sortino;
+  final double? beta;
+  final DateTime? worstFrom, worstTo;
+  final int weeks;
+  const RiskStats({
+    required this.volatility,
+    required this.maxDrawdown,
+    required this.sharpe,
+    required this.sortino,
+    required this.weeks,
+    this.beta,
+    this.worstFrom,
+    this.worstTo,
+  });
+}
+
+const riskFreeRate = 0.065; // about India's 1-year T-bill
+
+double _mean(List<double> x) =>
+    x.isEmpty ? 0 : x.reduce((a, b) => a + b) / x.length;
+
+RiskStats? riskStats(PerformanceView p, {String bench = 'n50'}) {
+  final r = p.returns;
+  if (r.length < 12) return null;
+  final m = _mean(r);
+  final sd = math.sqrt(_mean([for (final x in r) (x - m) * (x - m)]));
+  final down = [
+    for (final x in r)
+      if (x < 0) x * x,
+  ];
+  final dd = math.sqrt(
+    down.isEmpty ? 0 : down.reduce((a, b) => a + b) / r.length,
+  );
+  final annRet = math.pow(1 + m, 52) - 1;
+  final vol = sd * math.sqrt(52);
+  // Max drawdown on the time-weighted growth line (week i of returns ends
+  // at weeks[i + 1]).
+  var g = 1.0, peak = 1.0, worst = 0.0;
+  var iPeak = 0, wFrom = 0, wTo = 0;
+  for (var i = 0; i < r.length; i++) {
+    g *= 1 + r[i];
+    if (g > peak) {
+      peak = g;
+      iPeak = i + 1;
+    }
+    final d = g / peak - 1;
+    if (d < worst) {
+      worst = d;
+      wFrom = iPeak;
+      wTo = i + 1;
+    }
+  }
+  double? beta;
+  final b = p.benchReturns[bench];
+  if (b != null && b.length == r.length) {
+    final mb = _mean(b);
+    final varB = _mean([for (final x in b) (x - mb) * (x - mb)]);
+    if (varB > 0) {
+      beta =
+          _mean([for (var i = 0; i < r.length; i++) (r[i] - m) * (b[i] - mb)]) /
+          varB;
+    }
+  }
+  final w = p.weeks;
+  return RiskStats(
+    volatility: vol * 100,
+    maxDrawdown: worst * 100,
+    sharpe: vol > 0 ? (annRet - riskFreeRate) / vol : 0,
+    sortino: dd > 0 ? (annRet - riskFreeRate) / (dd * math.sqrt(52)) : 0,
+    beta: beta,
+    weeks: r.length,
+    worstFrom: worst < 0 && wFrom < w.length ? w[wFrom] : null,
+    worstTo: worst < 0 && wTo < w.length ? w[wTo] : null,
+  );
+}
+
+/// Pairs of holdings whose weekly moves were closely linked over the last
+/// year (correlation >= [min]): together they are more like one bet.
+List<(String, String, double)> correlatedPairs(
+  List<String> symbols,
+  PriceHistory px, {
+  double min = 0.7,
+  int weeks = 52,
+}) {
+  List<double>? rets(String s) {
+    final c = px.stocks[s];
+    if (c == null || c.length < weeks + 1) return null;
+    final t = c.sublist(c.length - weeks - 1);
+    if (t.any((v) => v == null || v <= 0)) return null;
+    return [for (var i = 1; i < t.length; i++) t[i]! / t[i - 1]! - 1];
+  }
+
+  final r = {for (final s in symbols) s: rets(s)};
+  final out = <(String, String, double)>[];
+  for (var i = 0; i < symbols.length; i++) {
+    for (var j = i + 1; j < symbols.length; j++) {
+      final a = r[symbols[i]], b = r[symbols[j]];
+      if (a == null || b == null) continue;
+      final ma = _mean(a), mb = _mean(b);
+      double cov = 0, va = 0, vb = 0;
+      for (var k = 0; k < a.length; k++) {
+        cov += (a[k] - ma) * (b[k] - mb);
+        va += (a[k] - ma) * (a[k] - ma);
+        vb += (b[k] - mb) * (b[k] - mb);
+      }
+      if (va > 0 && vb > 0) {
+        final c = cov / math.sqrt(va * vb);
+        if (c >= min) out.add((symbols[i], symbols[j], c));
+      }
+    }
+  }
+  out.sort((x, y) => y.$3.compareTo(x.$3));
+  return out;
+}
+
+/// A range for your portfolio's value in [years] years, by replaying your
+/// own past weekly returns in random order (bootstrap). Not a forecast: it
+/// assumes the future swings like your past did.
+(double p10, double p50, double p90)? projection(
+  List<double> weekly,
+  double start, {
+  int years = 5,
+  int paths = 2000,
+  int seed = 1,
+}) {
+  if (weekly.length < 26 || start <= 0) return null;
+  final rnd = math.Random(seed);
+  final ends = <double>[];
+  for (var p = 0; p < paths; p++) {
+    var v = start;
+    for (var w = 0; w < 52 * years; w++) {
+      v *= 1 + weekly[rnd.nextInt(weekly.length)];
+    }
+    ends.add(v);
+  }
+  ends.sort();
+  double q(double f) => ends[(f * (ends.length - 1)).round()];
+  return (q(0.10), q(0.50), q(0.90));
+}
+
+// ----------------------------------------------- sizing & sell discipline
+
+/// Growth-investor position rules: trim a stock over 12% back toward 8%;
+/// review one 8%+ below your average cost (O'Neil's loss limit); consider
+/// adding to a winner that's still small and still growing 25%+.
+class SizingAlert {
+  final String symbol, kind, text; // kind: trim | loss | add
+  const SizingAlert(this.symbol, this.kind, this.text);
+}
+
+const maxWeight = 12.0, trimTo = 8.0, lossLimit = 8.0;
+
+List<SizingAlert> sizingAlerts(
+  List<Holding> holdings,
+  Map<String, StockMetrics?> metrics,
+) {
+  final val = <String, double>{};
+  for (final h in holdings) {
+    final p = metrics[h.symbol]?.price;
+    if (p != null && h.quantity > 0) val[h.symbol] = h.quantity * p;
+  }
+  final total = val.values.fold(0.0, (a, b) => a + b);
+  if (total <= 0) return const [];
+  final out = <SizingAlert>[];
+  for (final h in holdings) {
+    final v = val[h.symbol];
+    final m = metrics[h.symbol];
+    if (v == null || m?.price == null || h.avgPrice <= 0) continue;
+    final w = v / total * 100;
+    final chg = (m!.price! / h.avgPrice - 1) * 100;
+    if (w > maxWeight && val.length > 1) {
+      final sell = (w - trimTo) / 100 * total;
+      out.add(
+        SizingAlert(
+          h.symbol,
+          'trim',
+          '${w.round()}% of your portfolio: trimming about ₹${sell.round()} brings it back to ${trimTo.round()}%',
+        ),
+      );
+    }
+    if (chg <= -lossLimit) {
+      out.add(
+        SizingAlert(
+          h.symbol,
+          'loss',
+          '${chg.round()}% below your average cost: growth investors cut losers at about 8% unless the story is intact',
+        ),
+      );
+    }
+    final g = m.revGrowthTtm ?? m.revGrowth;
+    if (chg >= 20 &&
+        w < trimTo &&
+        g != null &&
+        g >= 25 &&
+        m.guidanceDir != -1) {
+      out.add(
+        SizingAlert(
+          h.symbol,
+          'add',
+          'Up ${chg.round()}%, still growing ${g.round()}% and only ${w.toStringAsFixed(1)}% of the portfolio: a winner you could add to',
+        ),
+      );
+    }
+  }
+  const order = {'loss': 0, 'trim': 1, 'add': 2};
+  out.sort((a, b) => order[a.kind]!.compareTo(order[b.kind]!));
+  return out;
+}
+
+// --------------------------------------------------- tax-loss harvesting
+
+/// Before 31 March: losses you could book to cancel this year's gains, and
+/// long-term gains you could book tax-free within the ₹1.25 lakh exemption
+/// (sell and buy back: your cost resets higher). Shares bought before
+/// 31 Jan 2018 count long-term gains from the higher of your cost and that
+/// day's price (grandfathering, capped at the sale price).
+class HarvestItem {
+  final String symbol;
+  final double quantity, gain;
+  final bool longTerm, grandfathered;
+  const HarvestItem(
+    this.symbol,
+    this.quantity,
+    this.gain,
+    this.longTerm, [
+    this.grandfathered = false,
+  ]);
+}
+
+class HarvestPlan {
+  final List<HarvestItem> losses, gainsToBook;
+  final double realisedSt, realisedLt, taxSaved, exemptionLeft;
+  final int daysLeft;
+  const HarvestPlan({
+    this.losses = const [],
+    this.gainsToBook = const [],
+    this.realisedSt = 0,
+    this.realisedLt = 0,
+    this.taxSaved = 0,
+    this.exemptionLeft = ltcgExemption,
+    this.daysLeft = 0,
+  });
+}
+
+final _grandfatherDate = DateTime(2018, 1, 31);
+
+/// Long-term cost per share under grandfathering.
+double grandfatheredCost(
+  double cost,
+  double? fmv2018,
+  double sale,
+  DateTime? bought,
+) {
+  if (bought == null || !bought.isBefore(_grandfatherDate) || fmv2018 == null) {
+    return cost;
+  }
+  return math.max(cost, math.min(fmv2018, sale));
+}
+
+HarvestPlan harvestPlan(
+  List<Holding> holdings,
+  Map<String, double?> prices,
+  DateTime today, {
+  Map<String, double> fmv2018 = const {},
+}) {
+  final fy = fyOf(today);
+  final done =
+      gainsByYear(holdings).where((y) => y.fy == fy).firstOrNull ??
+      FyGains(fy, 0, 0);
+  final losses = <HarvestItem>[], gains = <HarvestItem>[];
+  for (final h in holdings) {
+    final p = prices[h.symbol];
+    if (p == null) continue;
+    for (final l in h.openLots) {
+      final long = l.date != null && today.difference(l.date!).inDays > 365;
+      final cost = long
+          ? grandfatheredCost(l.price, fmv2018[h.symbol], p, l.date)
+          : l.price;
+      final g = (p - cost) * l.quantity;
+      final gf = cost != l.price;
+      if (g < -1000) {
+        losses.add(HarvestItem(h.symbol, l.quantity, g, long, gf));
+      } else if (g > 0 && long) {
+        gains.add(HarvestItem(h.symbol, l.quantity, g, true, gf));
+      }
+    }
+  }
+  losses.sort((a, b) => a.gain.compareTo(b.gain));
+  // Tax saved by booking the losses against this year's gains (long-term
+  // losses only offset long-term gains).
+  final stLoss = losses
+      .where((x) => !x.longTerm)
+      .fold(0.0, (a, x) => a + x.gain);
+  final ltLoss = losses
+      .where((x) => x.longTerm)
+      .fold(0.0, (a, x) => a + x.gain);
+  final after = FyGains(
+    fy,
+    done.stcg + stLoss,
+    done.ltcg > 0 ? math.max(0.0, done.ltcg + ltLoss) : done.ltcg,
+  );
+  final saved = math.max(0.0, done.tax - after.tax);
+  // Long-term gains that fit in what's left of the exemption.
+  final left = math.max(0.0, ltcgExemption - math.max(0.0, done.ltcg));
+  gains.sort((a, b) => a.gain.compareTo(b.gain));
+  final book = <HarvestItem>[];
+  var room = left;
+  for (final x in gains) {
+    if (room <= 0) break;
+    if (x.gain <= room) {
+      book.add(x);
+      room -= x.gain;
+    } else {
+      final part = (x.quantity * room / x.gain).floorToDouble();
+      if (part >= 1) {
+        book.add(
+          HarvestItem(
+            x.symbol,
+            part,
+            x.gain / x.quantity * part,
+            true,
+            x.grandfathered,
+          ),
+        );
+      }
+      room = 0;
+    }
+  }
+  final end = DateTime(today.month >= 4 ? today.year + 1 : today.year, 3, 31);
+  return HarvestPlan(
+    losses: losses,
+    gainsToBook: book,
+    realisedSt: done.stcg,
+    realisedLt: done.ltcg,
+    taxSaved: saved,
+    exemptionLeft: left,
+    daysLeft: end.difference(today).inDays,
   );
 }

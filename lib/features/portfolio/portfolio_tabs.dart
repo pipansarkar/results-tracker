@@ -39,14 +39,41 @@ Widget _empty(String msg) =>
     EmptyState(icon: Icons.account_balance_wallet_outlined, message: msg);
 
 class _Card extends StatelessWidget {
-  const _Card({required this.title, required this.child, this.sub});
+  const _Card({
+    required this.title,
+    required this.child,
+    this.sub,
+    this.folded = false,
+  });
   final String title;
   final String? sub;
   final Widget child;
 
+  /// Secondary cards: one tappable line until opened (keeps tabs short).
+  final bool folded;
+
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
+    if (folded) {
+      return Card(
+        margin: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+        child: ExpansionTile(
+          shape: const Border(),
+          title: Text(title, style: text.titleSmall),
+          childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
+          expandedCrossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (sub != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text(sub!, style: text.bodySmall),
+              ),
+            child,
+          ],
+        ),
+      );
+    }
     return Card(
       margin: const EdgeInsets.fromLTRB(12, 12, 12, 0),
       child: Padding(
@@ -85,14 +112,22 @@ Widget _stat(BuildContext context, String label, String value, {Color? color}) {
   );
 }
 
-/// Holdings (open positions) with split / bonus adjustment from company docs.
-List<Holding> _adjusted(WidgetRef ref, List<Holding> hs) => [
-  for (final h in hs)
-    adjustForSplits(
-      h,
-      ref.watch(companyProvider(h.symbol)).value?.corpActions ?? const [],
-    ),
-];
+String _key(List<Holding> hs) =>
+    ([for (final h in hs) h.symbol]..sort()).join(',');
+
+/// Holdings with split / bonus adjustment (only purchases entered at the
+/// pre-split price; needs the price history, loaded once per portfolio).
+List<Holding> _adjusted(WidgetRef ref, List<Holding> hs) {
+  final px = ref.watch(priceHistoryProvider(_key(hs))).value;
+  return [
+    for (final h in hs)
+      adjustForSplits(
+        h,
+        ref.watch(companyProvider(h.symbol)).value?.corpActions ?? const [],
+        priceAt: px == null ? null : priceLookup(px, h.symbol),
+      ),
+  ];
+}
 
 // =============================================================== Tracking
 
@@ -170,6 +205,8 @@ class TrackingTab extends ConsumerWidget {
             style: Theme.of(context).textTheme.bodySmall,
           ),
         ),
+        _ReviewCard(hs),
+        _FilingsCard(hs, names),
         for (final (h, m) in rows)
           _TrackTile(
             symbol: h.symbol,
@@ -180,6 +217,7 @@ class TrackingTab extends ConsumerWidget {
           ),
         if (dividends.upcoming.isNotEmpty)
           _Card(
+            folded: true,
             title: 'Dividends coming',
             child: Column(
               children: [
@@ -293,8 +331,7 @@ class _PerformanceTabState extends ConsumerState<PerformanceTab> {
     final all = ref.watch(holdingsProvider);
     if (all.isEmpty) return _empty('Add holdings to see how they did.');
     final hs = _adjusted(ref, all);
-    final key = ([for (final h in hs) h.symbol]..sort()).join(',');
-    final px = ref.watch(priceHistoryProvider(key));
+    final px = ref.watch(priceHistoryProvider(_key(all)));
     return px.when(
       loading: () => loading,
       error: asyncError,
@@ -412,6 +449,7 @@ class _PerformanceTabState extends ConsumerState<PerformanceTab> {
             ),
             if (per.isNotEmpty)
               _Card(
+                folded: true,
                 title: 'Best and worst',
                 child: Column(
                   children: [
@@ -428,6 +466,45 @@ class _PerformanceTabState extends ConsumerState<PerformanceTab> {
                       ),
                   ],
                 ),
+              ),
+            if (projection(perf.returns, last) case final pr?)
+              MoreDetails(
+                title: 'Where could it be in 5 years?',
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _line(
+                          context,
+                          'Bad case (1 in 10 worse)',
+                          _inr(pr.$1),
+                          color: _signColor(pr.$1 - last),
+                        ),
+                        _line(
+                          context,
+                          'Middle',
+                          _inr(pr.$2),
+                          color: _signColor(pr.$2 - last),
+                        ),
+                        _line(
+                          context,
+                          'Good case (1 in 10 better)',
+                          _inr(pr.$3),
+                          color: _signColor(pr.$3 - last),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          'Replays your own past weekly ups and downs in random '
+                          'order 2,000 times (no money added). Not a forecast: '
+                          'the future won\'t swing exactly like your past.',
+                          style: text.bodySmall,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
             if (monthRows.isNotEmpty)
               MoreDetails(
@@ -654,8 +731,10 @@ class PnlTab extends ConsumerWidget {
             ],
           ),
         ),
+        _HarvestCard(hs),
         if (years.isNotEmpty)
           _Card(
+            folded: true,
             title: 'By financial year',
             child: Column(
               children: [
@@ -788,6 +867,7 @@ class RiskTab extends ConsumerWidget {
               ),
             ),
           ),
+        _RiskStatsCard(),
         _Card(
           title: 'Your portfolio, as one company',
           sub: 'Weighted by how much you hold of each.',
@@ -817,6 +897,7 @@ class RiskTab extends ConsumerWidget {
           ),
         ),
         _Card(
+          folded: true,
           title: 'Concentration',
           sub:
               'Biggest holding ${r.top1.round()}% · top 5 together ${r.top5.round()}%',
@@ -825,6 +906,7 @@ class RiskTab extends ConsumerWidget {
           ),
         ),
         _Card(
+          folded: true,
           title: 'Company size',
           child: Column(
             children: [
@@ -841,6 +923,7 @@ class RiskTab extends ConsumerWidget {
           ),
         ),
         _Card(
+          folded: true,
           title: 'Overlap with the pickers',
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -874,6 +957,413 @@ class RiskTab extends ConsumerWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+// ======================================================== advanced cards
+
+class _RiskStatsCard extends ConsumerWidget {
+  const _RiskStatsCard();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final all = ref.watch(holdingsProvider);
+    final px = ref.watch(priceHistoryProvider(_key(all))).value;
+    if (px == null) return const SizedBox.shrink();
+    final open = [
+      for (final h in all)
+        if (h.quantity > 1e-9) h.symbol,
+    ];
+    final perf = performance(_adjusted(ref, all), px);
+    final st = riskStats(perf);
+    final pairs = correlatedPairs(open, px);
+    final text = Theme.of(context).textTheme;
+    if (st == null && pairs.isEmpty) {
+      return const _Card(
+        folded: true,
+        title: 'Risk statistics',
+        child: Text(
+          'Needs about 3 months of history with buy dates on your purchases.',
+        ),
+      );
+    }
+    String f(double v, [int d = 1]) => v.toStringAsFixed(d);
+    return _Card(
+      folded: true,
+      title: 'Risk statistics',
+      sub: st == null
+          ? null
+          : 'From your last ${st.weeks} weeks, yearly figures.',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (st != null) ...[
+            Wrap(
+              spacing: 20,
+              runSpacing: 8,
+              children: [
+                _stat(
+                  context,
+                  'Swings (volatility)',
+                  '${f(st.volatility, 0)}%',
+                ),
+                _stat(
+                  context,
+                  'Worst fall',
+                  '${f(st.maxDrawdown, 0)}%',
+                  color: lossColor,
+                ),
+                if (st.beta != null)
+                  _stat(context, 'Beta vs Nifty 50', f(st.beta!, 2)),
+                _stat(context, 'Sharpe', f(st.sharpe, 2)),
+                _stat(context, 'Sortino', f(st.sortino, 2)),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              [
+                if (st.worstFrom != null && st.worstTo != null)
+                  'Worst fall: ${dayFormat.format(st.worstFrom!)} to ${dayFormat.format(st.worstTo!)}.',
+                if (st.beta != null)
+                  'Beta ${f(st.beta!, 1)}: when Nifty moves 1%, you move about ${f(st.beta!, 1)}%.',
+                'Sharpe / Sortino: return above a 6.5% risk-free rate per unit of swings '
+                    '(Sortino counts only falls); above 1 is good.',
+              ].join(' '),
+              style: text.bodySmall,
+            ),
+          ],
+          if (pairs.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Text('Move together (last year)', style: text.labelLarge),
+            for (final (a, b, c) in pairs.take(5))
+              _line(context, '$a + $b', 'correlation ${f(c, 2)}'),
+            Text(
+              'Closely linked stocks act like one bet: a fall in one usually '
+              'comes with a fall in the other.',
+              style: text.bodySmall,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Holdings tab: position sizing & sell discipline.
+class SizingAlertsCard extends ConsumerWidget {
+  const SizingAlertsCard({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final hs = [
+      for (final h in ref.watch(holdingsProvider))
+        if (h.quantity > 1e-9) h,
+    ];
+    final alerts = sizingAlerts(hs, {
+      for (final h in hs) h.symbol: ref.watch(metricsProvider(h.symbol)),
+    });
+    if (alerts.isEmpty) return const SizedBox.shrink();
+    final text = Theme.of(context).textTheme;
+    Widget row(SizingAlert a) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(
+            switch (a.kind) {
+              'loss' => Icons.trending_down,
+              'trim' => Icons.content_cut,
+              _ => Icons.add_circle_outline,
+            },
+            size: 18,
+            color: switch (a.kind) {
+              'loss' => lossColor,
+              'trim' => const Color(0xFFD97706),
+              _ => gainColor,
+            },
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text.rich(
+              TextSpan(
+                children: [
+                  TextSpan(
+                    text: '${a.symbol}: ',
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  TextSpan(text: a.text),
+                ],
+              ),
+              style: text.bodySmall?.copyWith(fontSize: 13),
+            ),
+          ),
+        ],
+      ),
+    );
+    final urgent = alerts.where((a) => a.kind != 'add').length;
+    return Card(
+      margin: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+      child: ExpansionTile(
+        shape: const Border(),
+        leading: Icon(
+          urgent > 0 ? Icons.warning_amber_rounded : Icons.lightbulb_outline,
+          color: urgent > 0 ? const Color(0xFFD97706) : gainColor,
+        ),
+        title: Text(
+          urgent > 0
+              ? '$urgent to act on: sizing & losses'
+              : '${alerts.length} winner${alerts.length > 1 ? 's' : ''} you could add to',
+          style: text.titleSmall,
+        ),
+        childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+        children: [
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (final a in alerts) row(a),
+              Text(
+                'Rules growth investors use: no stock over 12% (trim toward 8%), '
+                'cut losers about 8% down unless the story is intact, add to '
+                'winners that keep growing. Information, not advice.',
+                style: text.bodySmall?.copyWith(fontSize: 11),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _HarvestCard extends ConsumerWidget {
+  const _HarvestCard(this.hs);
+  final List<Holding> hs;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final now = DateTime.now();
+    final plan = harvestPlan(
+      hs,
+      {
+        for (final h in hs)
+          h.symbol: ref.watch(metricsProvider(h.symbol))?.price,
+      },
+      now,
+      fmv2018: ref.watch(fmv2018Provider).value ?? const {},
+    );
+    if (plan.losses.isEmpty && plan.gainsToBook.isEmpty)
+      return const SizedBox.shrink();
+    final text = Theme.of(context).textTheme;
+    final children = <Widget>[
+      if (plan.losses.isNotEmpty) ...[
+        Text('Losses you could book', style: text.labelLarge),
+        for (final x in plan.losses.take(5))
+          _line(
+            context,
+            '${x.symbol} · ${x.quantity.toStringAsFixed(0)} sh · ${x.longTerm ? 'long' : 'short'}-term',
+            _inr(x.gain),
+            color: lossColor,
+          ),
+        Text(
+          plan.taxSaved > 0
+              ? 'Booking these cancels gains already made this year: saves about ${_inr(plan.taxSaved)} in tax.'
+              : 'No gains booked this year yet: booked losses carry forward for 8 years (file your return on time).',
+          style: text.bodySmall,
+        ),
+        const SizedBox(height: 8),
+      ],
+      if (plan.gainsToBook.isNotEmpty) ...[
+        Text('Long-term gains you could book tax-free', style: text.labelLarge),
+        for (final x in plan.gainsToBook)
+          _line(
+            context,
+            '${x.symbol} · ${x.quantity.toStringAsFixed(0)} sh${x.grandfathered ? ' · pre-2018 rule' : ''}',
+            _inr(x.gain),
+            color: gainColor,
+          ),
+        Text(
+          '${_inr(plan.exemptionLeft)} of this year\'s ₹1.25 lakh exemption is unused. '
+          'Selling and buying back raises your cost, so future tax is lower.',
+          style: text.bodySmall,
+        ),
+      ],
+      const SizedBox(height: 6),
+      Text(
+        'Shares bought before 31 Jan 2018 count gains from that day\'s price '
+        '(grandfathering). Short-term losses offset any gains; long-term losses '
+        'only long-term gains. Estimate, not tax advice.',
+        style: text.bodySmall?.copyWith(fontSize: 11),
+      ),
+    ];
+    final title = 'Tax harvesting · ${plan.daysLeft} days to 31 March';
+    // Prominent from January (when it matters); folded the rest of the year.
+    if (plan.daysLeft <= 90) {
+      return _Card(
+        title: title,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: children,
+        ),
+      );
+    }
+    return MoreDetails(
+      title: title,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: children,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+String _activityText(ActivityItem a) {
+  final who = a.who ?? (a.promoter ? 'Promoter' : 'Someone');
+  final side = a.side == 'sell' ? 'sold' : 'bought';
+  final val = a.valueCr == null
+      ? ''
+      : ' ₹${a.valueCr!.toStringAsFixed(a.valueCr! < 10 ? 1 : 0)} Cr';
+  return switch (a.kind) {
+    'insider' ||
+    'sast' => '${a.promoter ? 'Promoter' : 'Insider'} $who $side$val',
+    'bulk' ||
+    'block' => '${a.kind == 'block' ? 'Block' : 'Bulk'} deal: $who $side$val',
+    'order' =>
+      'Order win$val${a.pctRevenue != null ? ' (${a.pctRevenue!.toStringAsFixed(0)}% of yearly sales)' : ''}',
+    'rating' =>
+      'Credit rating: ${a.text ?? ''}${a.outlook != null ? ', outlook ${a.outlook}' : ''}',
+    'holding' => a.text ?? 'Shareholding changed',
+    'mgmt' => a.text ?? 'Management change',
+    _ => a.text ?? a.kind,
+  };
+}
+
+Color? _activityColor(ActivityItem a) {
+  if (a.severity == 'high') return lossColor;
+  if (a.side == 'sell' && (a.promoter || a.kind == 'insider')) return lossColor;
+  if (a.side == 'buy' && (a.promoter || a.kind == 'insider')) return gainColor;
+  if (a.kind == 'order') return gainColor;
+  return null;
+}
+
+/// Filings & insider activity on your holdings, last 60 days, newest first.
+class _FilingsCard extends ConsumerWidget {
+  const _FilingsCard(this.hs, this.names);
+  final List<Holding> hs;
+  final Map<String, String> names;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final since = DateTime.now().subtract(const Duration(days: 60));
+    final items = <(String, ActivityItem)>[
+      for (final h in hs)
+        for (final a
+            in ref.watch(activityProvider(h.symbol)).value ??
+                const <ActivityItem>[])
+          if (a.date.isAfter(since) && !a.intraday) (h.symbol, a),
+    ]..sort((a, b) => b.$2.date.compareTo(a.$2.date));
+    if (items.isEmpty) return const SizedBox.shrink();
+    final text = Theme.of(context).textTheme;
+    Widget tile((String, ActivityItem) e) => ListTile(
+      dense: true,
+      onTap: () => context.push('/company/${e.$1}'),
+      title: Text(
+        _activityText(e.$2),
+        style: TextStyle(
+          color: _activityColor(e.$2),
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+      subtitle: Text('${names[e.$1] ?? e.$1} · ${dayFormat.format(e.$2.date)}'),
+    );
+    return Card(
+      margin: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+      child: ExpansionTile(
+        shape: const Border(),
+        title: Text(
+          'Filings & insider activity (${items.length})',
+          style: text.titleSmall,
+        ),
+        children: [for (final e in items.take(20)) tile(e)],
+      ),
+    );
+  }
+}
+
+/// A short review of your portfolio, worked out on your phone from the
+/// app's data (nothing is sent anywhere).
+class _ReviewCard extends ConsumerWidget {
+  const _ReviewCard(this.hs);
+  final List<Holding> hs;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final metrics = {
+      for (final h in hs) h.symbol: ref.watch(metricsProvider(h.symbol)),
+    };
+    final cut = [
+      for (final e in metrics.entries)
+        if (e.value?.guidanceDir == -1) e.key,
+    ];
+    final slow = [
+      for (final e in metrics.entries)
+        if ((e.value?.revGrowthTtm ?? e.value?.revGrowth ?? 99) < _growthBar)
+          e.key,
+    ];
+    final fast = [
+      for (final e in metrics.entries)
+        if ((e.value?.revGrowthTtm ?? 0) >= 40) e.key,
+    ];
+    final sizing = sizingAlerts(hs, metrics);
+    final week = DateTime.now().subtract(const Duration(days: 7));
+    final insiderSells = <String>{
+      for (final h in hs)
+        for (final a
+            in ref.watch(activityProvider(h.symbol)).value ??
+                const <ActivityItem>[])
+          if (a.date.isAfter(week) &&
+              a.side == 'sell' &&
+              (a.promoter || a.kind == 'insider'))
+            h.symbol,
+    };
+    final lines = <String>[
+      if (fast.isNotEmpty) 'Growing 40%+ a year: ${fast.join(', ')}.',
+      if (slow.isNotEmpty) 'Below the 25% growth bar: ${slow.join(', ')}.',
+      if (cut.isNotEmpty) 'Guidance cut: ${cut.join(', ')}.',
+      if (insiderSells.isNotEmpty)
+        'Promoter / insider selling this week: ${insiderSells.join(', ')}.',
+      if (sizing.any((a) => a.kind == 'trim'))
+        'Too big: ${sizing.where((a) => a.kind == 'trim').map((a) => a.symbol).join(', ')}.',
+      if (sizing.any((a) => a.kind == 'loss'))
+        '8%+ below cost: ${sizing.where((a) => a.kind == 'loss').map((a) => a.symbol).join(', ')}.',
+    ];
+    if (lines.isEmpty) return const SizedBox.shrink();
+    final text = Theme.of(context).textTheme;
+    return Card(
+      margin: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+      color: Theme.of(
+        context,
+      ).colorScheme.secondaryContainer.withValues(alpha: 0.5),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Portfolio review', style: text.titleMedium),
+            const SizedBox(height: 4),
+            for (final l in lines.take(3))
+              Padding(
+                padding: const EdgeInsets.only(top: 3),
+                child: Text('• $l', style: text.bodyMedium),
+              ),
+          ],
+        ),
+      ),
     );
   }
 }

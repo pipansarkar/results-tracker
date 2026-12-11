@@ -1503,6 +1503,45 @@ class Pipeline:
             self.store.set("meta/indices", doc)
         log.info("index history: %d weeks added (%d stored)", added, len(doc["weeks"]))
 
+    def process_fmv_2018(self) -> None:
+        """meta/fmv2018: each stock's highest price on 31 Jan 2018 (NSE
+        bhavcopy), once. India's grandfathering rule: for shares bought
+        before that date, long-term gains count from the higher of your cost
+        and this price (capped at the sale price)."""
+        import csv
+        import io
+        import zipfile
+        if self.state.get("fmv2018"):
+            return
+        raw = self.nse.download("https://nsearchives.nseindia.com/content/historical/EQUITIES/2018/JAN/cm31JAN2018bhav.csv.zip")
+        z = zipfile.ZipFile(io.BytesIO(raw))
+        out = {}
+        for r in csv.DictReader(io.StringIO(z.read(z.namelist()[0]).decode("utf-8", "replace"))):
+            if (r.get("SERIES") or "").strip() in ("EQ", "BE", "BZ", "SM", "ST"):
+                try:
+                    out[r["SYMBOL"].strip()] = round(float(r["HIGH"]), 2)
+                except (KeyError, ValueError):
+                    pass
+        # Restate in today's shares (splits / bonuses since): x adjusted / raw
+        # weekly close of that week.
+        import weekly as wk
+        w = wk.Weekly.load(self.store)
+        i = next((k for k, d in enumerate(w.weeks) if d >= "2018-01-31"), None)
+        if i is not None:
+            for sym in list(out):
+                key = w.key_of.get(sym)
+                col = w.data.get(key) if key else None
+                if not col or i >= len(col) or not col[i]:
+                    continue
+                ds, cl, _ = w.series(key)
+                j = ds.index(w.weeks[i]) if w.weeks[i] in ds else None
+                if j is not None and col[i][0]:
+                    out[sym] = round(out[sym] * cl[j] / col[i][0], 2)
+        if len(out) > 500:
+            self.store.set("meta/fmv2018", {"date": "2018-01-31", "high": out})
+            self.state["fmv2018"] = len(out)
+            log.info("grandfathering prices (31 Jan 2018): %d stocks", len(out))
+
     PX_CHUNKS = 8
     PX_WEEKS = 156
 
@@ -3325,6 +3364,7 @@ def main() -> None:
             try:  # Portfolio > Performance: index history + compact weekly prices
                 pipe.process_index_history(minutes=min(3.0, left() - 6))
                 pipe.process_price_chunks()
+                pipe.process_fmv_2018()
             except Exception as e:
                 log.warning("portfolio price history failed: %s", e)
             pipe.save_state()

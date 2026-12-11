@@ -973,6 +973,9 @@ class SeedRepository implements Repository {
   }
 
   @override
+  Future<Map<String, double>> fmv2018() async => const {'TCS': 1400};
+
+  @override
   Future<PriceHistory> priceHistory(Set<String> symbols) async {
     // Two years of made-up weekly prices: each stock drifts up with noise.
     final now = DateTime.now();
