@@ -1853,7 +1853,7 @@ def test_ml_sees_the_outlook_known_then_and_sme_weeks_merge():
     import weekly as wk
     oh = [{"d": "2025-05-20", "gr": 25, "ob": 2.5}, {"d": "2025-08-14", "gr": 30, "cx": 40}]
     assert ml.outlook_asof(oh, "2025-07-31") == {"gr": 25, "ob": 2.5}   # only what was known then
-    assert ml.outlook_asof(oh, "2025-09-30") == {"gr": 30, "cx": 40}
+    assert ml.outlook_asof(oh, "2025-09-30") == {"gr": 30, "cx": 40, "grd": 5}  # guidance raised 25 -> 30
     assert ml.outlook_asof(oh, "2026-06-30") == {}                       # too old
     assert {"gr", "ob", "cx", "fg", "peg"} <= set(ml.NAMES)
     doc = {"weeks": ["2025-01-03", "2025-01-10"], "names": {}, "data": {"A": [[10, 5], [11, 5]]}}

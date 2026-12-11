@@ -64,6 +64,9 @@ FEATURES: List[Tuple[str, int]] = [
     # and PEG on it (picks.forward). Missing before calls were summarised -
     # the trees learn from where they exist.
     ("gr", 0), ("ob", 0), ("cx", 0), ("ce", 0), ("tg", 0), ("fg", 0), ("peg", 0),
+    # guidance revision: guided growth now minus at the call before (raised
+    # guidance / upward revisions predict returns in India, S&P DJI research)
+    ("grd", 0),
 ]
 OUTLOOK_DAYS = 200  # an outlook older than this (no newer call) doesn't count
 DOUBLE_WEEKS = 104
@@ -162,7 +165,11 @@ def outlook_asof(oh: Optional[List[Dict]], t: str) -> Dict:
     if not known:
         return {}
     e = max(known, key=lambda e: e["d"])
-    return {k: e[k] for k in ("gr", "ob", "cx", "ce", "tg") if e.get(k) is not None}
+    out = {k: e[k] for k in ("gr", "ob", "cx", "ce", "tg") if e.get(k) is not None}
+    before = [x for x in oh if (x.get("d") or "") < e["d"] and x.get("gr") is not None]
+    if e.get("gr") is not None and before:
+        out["grd"] = round(e["gr"] - max(before, key=lambda x: x["d"])["gr"], 1)
+    return out
 
 
 def features_asof(quarters: List[Dict], holding: List[Dict], series, t: str,
