@@ -69,7 +69,10 @@ class PicksScreen extends ConsumerWidget {
                     'Chosen only by the ML model, trained on 8 years of NSE '
                     'results and prices. It ranks every stock by its odds of '
                     'beating the market over 12 months; only basic safety '
-                    'filters apply (no red flags, no cyclicals, under ₹50,000 Cr; SME included).',
+                    'filters apply (no red flags, no cyclicals, under ₹50,000 Cr; '
+                    'SME included). Past patterns may not repeat, so it must also '
+                    'beat the market live: if most of its lists trail the median '
+                    'stock after 3 months, it pauses itself.',
                 date: b.mlDate,
                 picks: b.ml,
                 months: [
@@ -403,8 +406,8 @@ class _Weights extends StatelessWidget {
             Text('How picks are scored now', style: text.titleMedium),
             const SizedBox(height: 4),
             Text(
-              'Weights are re-learned every week from 8 years of history: parts '
-              'that predicted winners gain weight, the rest lose it, in small steps.',
+              'Fixed weights, set by you. They aren\'t re-tuned from past '
+              'winners: what worked before needn\'t work again.',
               style: text.bodySmall,
             ),
             const SizedBox(height: 6),

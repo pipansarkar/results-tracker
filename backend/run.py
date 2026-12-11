@@ -1668,7 +1668,11 @@ class Pipeline:
             if items:
                 self.store.set(f"picks/{month}", {"date": self.today.isoformat(), "kind": "rules", "items": items})
             ml_items = pk.choose([r for r in rows if pk.ml_eligible(r)], "ml")
-            if ml_items and (self.state.get("mlEval") or {}).get("enabled"):
+            live = pk.ml_live_ok((self.store.get("picks/summary") or {}).get("months") or [], self.today)
+            if not live:
+                log.info("ML picker paused: its live lists mostly trailed the median stock")
+            self.state["mlLive"] = live
+            if ml_items and live and (self.state.get("mlEval") or {}).get("enabled"):
                 self.store.set(f"picks/{month}-ml", {"date": self.today.isoformat(), "kind": "ml", "items": ml_items})
             self.state["picksMonth"] = month
             self.state["picksRules"] = pk.RULES
@@ -1710,7 +1714,7 @@ class Pipeline:
             return _median(rets) if len(rets) > 100 else None
 
         summary = pk.track(docs, price_on, bench_since, self.today, now={r["s"]: r for r in rows})
-        summary["weights"] = pk.with_floors(self.state.get("mbWeights") or pk.WEIGHTS)
+        summary["weights"] = pk.with_floors(pk.WEIGHTS)
         self.store.set("picks/summary", summary)
         log.info("picks: %d months tracked", len(summary["months"]))
 
@@ -1838,7 +1842,9 @@ class Pipeline:
                     del mood_hist[d]
                 self.store.set("meta/market", {"date": t, **mood,
                                                "history": [[d, mood_hist[d]] for d in sorted(mood_hist)]})
-            weights = pk.regime_weights(pk.with_floors(self.state.get("mbWeights") or pk.WEIGHTS),
+            # Your weights as set (not re-tuned from past winners: what worked
+            # before needn't work again). The history test is still logged.
+            weights = pk.regime_weights(pk.with_floors(pk.WEIGHTS),
                                         (mood or {}).get("regime"))
             # Industry threat check (new entrants, price wars): weekly, meta/threats.
             import threats as thr_mod

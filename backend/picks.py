@@ -44,7 +44,7 @@ MIN_W, MAX_W = 3, 60
 FLOORS = {"growth": 30.0, "visibility": 20.0, "margin": 12.0, "mgmt": 12.0}
 N_PICKS = 25
 # Bump when the picking rules change: the current month's list is then remade.
-RULES = "2026-12-11 v37 ML picker: no cyclicals"
+RULES = "2026-12-11 v38 ML picker: no cyclicals, live check; rules picker: your weights, not re-tuned"
 LESSON_DAYS = 180
 PART_LABELS = {"growth": "growth", "compound": "compounding", "smart": "smart-money buying",
                "undiscovered": "under-discovered", "price": "price strength", "mgmt": "management",
@@ -466,6 +466,17 @@ def ml_eligible(r: Dict) -> bool:
                 or is_cyclical(g("sec") or "", g("ind") or ""))
     return (g("ml") is not None and not cyclical and (g("evf") or 0) == 0 and red_flags(r) <= 1
             and not is_holding(g("ind") or "") and g("mc") is not None and g("mc") <= MAX_MCAP and liq_ok)
+
+
+def ml_live_ok(months: List[Dict], today: date, min_age: int = 90, min_lists: int = 3) -> bool:
+    """Past patterns may not repeat, so the ML picker must also prove itself
+    live: once 3+ of its monthly lists are 3+ months old, most of them must
+    have beaten the median stock since they were published, or it stops."""
+    ripe = [m for m in months if m.get("kind") == "ml" and m.get("bench") is not None and m.get("avg") is not None
+            and (today - date.fromisoformat(m["date"])).days >= min_age]
+    if len(ripe) < min_lists:
+        return True  # too early to judge
+    return sum(1 for m in ripe if m["avg"] > m["bench"]) * 2 > len(ripe)
 
 
 CHECKS = ("growth", "lasting", "quality", "mgmt", "cyclical", "threat", "safety", "size")

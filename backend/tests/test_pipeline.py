@@ -1861,3 +1861,16 @@ def test_ml_sees_the_outlook_known_then_and_sme_weeks_merge():
     assert doc["data"]["S"] == [0, [50, 1]] and doc["names"]["S"] == "SMESTK"
     assert not wk.merge_week(doc, "2025-02-07", {"S": [50, 1]}, {})
     assert "SM" in wk.SERIES and "ST" in wk.SERIES
+
+
+def test_ml_picker_must_also_beat_the_market_live():
+    from datetime import date
+    import picks as pk
+    today = date(2027, 12, 1)
+    m = lambda d, avg, bench: {"kind": "ml", "date": d, "avg": avg, "bench": bench}
+    assert pk.ml_live_ok([m("2027-01-01", -5, 3)], today)                         # too early to judge
+    losing = [m("2027-01-01", -5, 3), m("2027-02-01", 1, 4), m("2027-03-01", 9, 2)]
+    assert not pk.ml_live_ok(losing, today)                                      # 1 of 3 beat: paused
+    winning = [m("2027-01-01", 8, 3), m("2027-02-01", 6, 4), m("2027-03-01", 1, 2)]
+    assert pk.ml_live_ok(winning, today)
+    assert pk.ml_live_ok(losing + [{**x, "kind": "rules"} for x in losing], date(2027, 12, 1)) is False
