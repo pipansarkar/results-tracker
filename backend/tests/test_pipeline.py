@@ -1838,9 +1838,10 @@ def test_picker_values_forward_growth_peg_margin_capex_order_book():
     w = pk.with_floors(pk.WEIGHTS)
     assert w["value"] == 0 and w["price"] == 0                       # fast growers carry high PEs: not scored
     assert w["visibility"] >= 20 and w["margin"] >= 12
-    # The ML picker takes SME stocks (lower liquidity bar).
-    assert pk.ml_eligible({"ml": 70, "sme": 1, "mc": 300, "liq": 0.3})
+    # The ML picker leaves out SME stocks for now, and illiquid ones.
+    assert not pk.ml_eligible({"ml": 70, "sme": 1, "mc": 300, "liq": 5})
     assert not pk.ml_eligible({"ml": 70, "mc": 300, "liq": 0.3})
+    assert pk.ml_eligible({"ml": 70, "mc": 300, "liq": 2})
     # ...but no cyclicals.
     assert not pk.ml_eligible({"ml": 70, "mc": 3000, "liq": 5, "sec": "Metals & Mining"})
     assert not pk.ml_eligible({"ml": 70, "mc": 3000, "liq": 5, "ind": "Cement & Cement Products"})

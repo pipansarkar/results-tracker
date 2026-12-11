@@ -70,7 +70,7 @@ class PicksScreen extends ConsumerWidget {
                     'results and prices. It ranks every stock by its odds of '
                     'beating the market over 12 months; only basic safety '
                     'filters apply (no red flags, no cyclicals, under ₹50,000 Cr; '
-                    'SME included). Past patterns may not repeat, so it must also '
+                    'no SME for now). Past patterns may not repeat, so it must also '
                     'beat the market live: if most of its lists trail the median '
                     'stock after 3 months, it pauses itself.',
                 date: b.mlDate,

@@ -44,7 +44,7 @@ MIN_W, MAX_W = 3, 60
 FLOORS = {"growth": 30.0, "visibility": 20.0, "margin": 12.0, "mgmt": 12.0}
 N_PICKS = 25
 # Bump when the picking rules change: the current month's list is then remade.
-RULES = "2026-12-11 v38 ML picker: no cyclicals, live check; rules picker: your weights, not re-tuned"
+RULES = "2026-12-11 v39 ML picker: no SME for now"
 LESSON_DAYS = 180
 PART_LABELS = {"growth": "growth", "compound": "compounding", "smart": "smart-money buying",
                "undiscovered": "under-discovered", "price": "price strength", "mgmt": "management",
@@ -460,11 +460,13 @@ def ml_eligible(r: Dict) -> bool:
     no serious red flags, not a holding company, size cap. SME stocks
     included (your call), with a lower liquidity bar."""
     g = r.get
-    liq_ok = g("liq") is None or g("liq") >= (0.2 if g("sme") else 1.0)
+    liq_ok = g("liq") is None or g("liq") >= 1.0
     # No cyclicals (your call, 2026-12-11): same checks as the rules picker.
     cyclical = (g("cyc") or g("cyl") or cyclical_by_numbers(r)
                 or is_cyclical(g("sec") or "", g("ind") or ""))
-    return (g("ml") is not None and not cyclical and (g("evf") or 0) == 0 and red_flags(r) <= 1
+    # No SME for now (your call, 2026-12-11): the model has only 2 years of
+    # SME prices and half-yearly results, so its SME scores are less reliable.
+    return (g("ml") is not None and not g("sme") and not cyclical and (g("evf") or 0) == 0 and red_flags(r) <= 1
             and not is_holding(g("ind") or "") and g("mc") is not None and g("mc") <= MAX_MCAP and liq_ok)
 
 
