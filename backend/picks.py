@@ -44,7 +44,7 @@ MIN_W, MAX_W = 3, 60
 FLOORS = {"growth": 30.0, "visibility": 20.0, "margin": 12.0, "mgmt": 12.0}
 N_PICKS = 25
 # Bump when the picking rules change: the current month's list is then remade.
-RULES = "2026-12-10 v36 no value / price weight, no concall isn't punished, ML picker takes SME"
+RULES = "2026-12-11 v37 ML picker: no cyclicals"
 LESSON_DAYS = 180
 PART_LABELS = {"growth": "growth", "compound": "compounding", "smart": "smart-money buying",
                "undiscovered": "under-discovered", "price": "price strength", "mgmt": "management",
@@ -461,7 +461,10 @@ def ml_eligible(r: Dict) -> bool:
     included (your call), with a lower liquidity bar."""
     g = r.get
     liq_ok = g("liq") is None or g("liq") >= (0.2 if g("sme") else 1.0)
-    return (g("ml") is not None and (g("evf") or 0) == 0 and red_flags(r) <= 1
+    # No cyclicals (your call, 2026-12-11): same checks as the rules picker.
+    cyclical = (g("cyc") or g("cyl") or cyclical_by_numbers(r)
+                or is_cyclical(g("sec") or "", g("ind") or ""))
+    return (g("ml") is not None and not cyclical and (g("evf") or 0) == 0 and red_flags(r) <= 1
             and not is_holding(g("ind") or "") and g("mc") is not None and g("mc") <= MAX_MCAP and liq_ok)
 
 

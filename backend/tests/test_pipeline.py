@@ -1841,6 +1841,11 @@ def test_picker_values_forward_growth_peg_margin_capex_order_book():
     # The ML picker takes SME stocks (lower liquidity bar).
     assert pk.ml_eligible({"ml": 70, "sme": 1, "mc": 300, "liq": 0.3})
     assert not pk.ml_eligible({"ml": 70, "mc": 300, "liq": 0.3})
+    # ...but no cyclicals.
+    assert not pk.ml_eligible({"ml": 70, "mc": 3000, "liq": 5, "sec": "Metals & Mining"})
+    assert not pk.ml_eligible({"ml": 70, "mc": 3000, "liq": 5, "ind": "Cement & Cement Products"})
+    assert not pk.ml_eligible({"ml": 70, "mc": 3000, "liq": 5, "cyl": 1})
+    assert pk.ml_eligible({"ml": 70, "mc": 3000, "liq": 5, "ind": "Hospital"})
 
 
 def test_ml_sees_the_outlook_known_then_and_sme_weeks_merge():

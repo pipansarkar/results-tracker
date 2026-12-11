@@ -69,7 +69,7 @@ class PicksScreen extends ConsumerWidget {
                     'Chosen only by the ML model, trained on 8 years of NSE '
                     'results and prices. It ranks every stock by its odds of '
                     'beating the market over 12 months; only basic safety '
-                    'filters apply (no red flags, main board, under ₹50,000 Cr).',
+                    'filters apply (no red flags, no cyclicals, under ₹50,000 Cr; SME included).',
                 date: b.mlDate,
                 picks: b.ml,
                 months: [
