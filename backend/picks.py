@@ -44,7 +44,7 @@ MIN_W, MAX_W = 3, 60
 FLOORS = {"growth": 30.0, "visibility": 20.0, "margin": 12.0, "mgmt": 12.0}
 N_PICKS = 25
 # Bump when the picking rules change: the current month's list is then remade.
-RULES = "2026-12-11 v40 ML picker: growers only (10%+), score 70+, no padding"
+RULES = "2026-12-11 v42 ML picker: sales 20%+ YoY, score 70+, no padding"
 LESSON_DAYS = 180
 PART_LABELS = {"growth": "growth", "compound": "compounding", "smart": "smart-money buying",
                "undiscovered": "under-discovered", "price": "price strength", "mgmt": "management",
@@ -456,15 +456,16 @@ def eligible(r: Dict, history: bool = False) -> bool:
 
 
 ML_MIN_SCORE = 70  # the ML picker never fills its list with weak scores
+ML_MIN_GROWTH = 20.0  # % YoY sales growth (12 months)
 
 
 def ml_grower(r: Dict) -> bool:
-    """Real, current growth (your call, 2026-12-11: the ML list had no-growth
-    and profit-collapse stocks). Backtest, 17 out-of-sample years: a 10%+
-    gate cut losers from 20% to 17% of picks; stricter gates did worse."""
+    """Real, current growth: sales up 20%+ over the last 12 months (your
+    call, 2026-12-11: sales growth, not profit), the latest quarter still
+    growing; safety only on profit: profitable and not collapsing."""
     g = r.get
-    return ((g("rgt") if g("rgt") is not None else -99) >= 10 and (g("pgt") if g("pgt") is not None else -99) >= 5
-            and (g("rg") if g("rg") is not None else -99) >= 6 and (g("pg") if g("pg") is not None else -99) > -20
+    return ((g("rgt") if g("rgt") is not None else -99) >= ML_MIN_GROWTH
+            and (g("rg") if g("rg") is not None else -99) >= 12 and (g("pg") if g("pg") is not None else -99) > -20
             and (g("npm") if g("npm") is not None else -1) > 0)
 
 
