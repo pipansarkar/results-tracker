@@ -94,7 +94,7 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
           children: [
             const SampleDataBanner(),
             const StockSearchBar(),
-            const BriefingCard(),
+            const _AtAGlance(),
             _WatchlistToday(
               results: items.where((i) => watch.contains(i.symbol)).toList(),
               calls: todayCalls.where((e) => watch.contains(e.symbol)).toList(),
@@ -308,7 +308,7 @@ class _FeedCard extends StatelessWidget {
               Container(width: 4, color: edge),
               Expanded(
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 12, 4, 12),
+                  padding: const EdgeInsets.fromLTRB(12, 10, 4, 10),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -342,22 +342,24 @@ class _FeedCard extends StatelessWidget {
                         Wrap(
                           spacing: 6,
                           runSpacing: 6,
-                          children: [for (final b in item.story.take(2)) StoryBadge(b)],
+                          children: [
+                            for (final b in item.story.take(2)) StoryBadge(b),
+                          ],
                         ),
                       ],
-                      const SizedBox(height: 10),
+                      const SizedBox(height: 8),
                       Row(
                         children: [
                           Expanded(
-                            child: _Metric(
-                              'Revenue',
+                            child: _MiniMetric(
+                              'Sales',
                               crore(item.revenue),
                               item.revenueYoY,
                             ),
                           ),
                           Expanded(
-                            child: _Metric(
-                              'Net profit',
+                            child: _MiniMetric(
+                              'Profit',
                               crore(item.pat),
                               item.patYoY,
                             ),
@@ -414,26 +416,154 @@ class _Reaction extends StatelessWidget {
   }
 }
 
-class _Metric extends StatelessWidget {
-  const _Metric(this.label, this.value, this.yoy);
-  final String label;
-  final String value;
+class _MiniMetric extends StatelessWidget {
+  const _MiniMetric(this.label, this.value, this.yoy);
+  final String label, value;
   final double? yoy;
 
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Text(label, style: Theme.of(context).textTheme.labelSmall),
-      Text(value, style: const TextStyle(fontWeight: FontWeight.w700)),
-      if (yoy != null) ...[
-        const SizedBox(height: 4),
-        GrowthChip(yoy, label: 'YoY'),
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final c = yoy == null ? null : (yoy! >= 0 ? gainColor : lossColor);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: t.labelSmall),
+        Text.rich(
+          TextSpan(
+            children: [
+              TextSpan(
+                text: value,
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+              if (yoy != null)
+                TextSpan(
+                  text: '  ${pct(yoy)}',
+                  style: TextStyle(color: c, fontWeight: FontWeight.w700),
+                ),
+            ],
+          ),
+          style: t.bodyMedium,
+        ),
       ],
-    ],
-  );
+    );
+  }
 }
 
-// --------------------------------------------------------------- coming up
+/// The most important things, one tap away: your portfolio, stocks that
+/// need a look, and your briefing.
+class _AtAGlance extends ConsumerWidget {
+  const _AtAGlance();
 
-// ------------------------------------------------------ order wins & IPOs
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final holdings = [
+      for (final h in ref.watch(holdingsProvider))
+        if (h.quantity > 1e-9) h,
+    ];
+    final followed = ref.watch(followedProvider);
+    if (holdings.isEmpty && followed.isEmpty) return const SizedBox.shrink();
+    double value = 0, invested = 0;
+    var needLook = 0;
+    for (final h in holdings) {
+      final m = ref.watch(metricsProvider(h.symbol));
+      value += h.quantity * (m?.price ?? h.avgPrice);
+      invested += h.invested;
+      final g = m?.revGrowthTtm ?? m?.revGrowth;
+      if (m != null && (m.guidanceDir == -1 || (g != null && g < 25))) {
+        needLook++;
+      }
+    }
+    final updates = followed.isEmpty ? 0 : briefingCount(ref);
+    final scheme = Theme.of(context).colorScheme;
+    final t = Theme.of(context).textTheme;
+    Widget tile(
+      IconData icon,
+      String label,
+      String big,
+      String? small,
+      Color? smallColor,
+      VoidCallback onTap,
+    ) => Expanded(
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(icon, size: 16, color: scheme.primary),
+                  const SizedBox(width: 4),
+                  Flexible(
+                    child: Text(
+                      label,
+                      style: t.labelSmall,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                big,
+                style: t.titleMedium?.copyWith(fontWeight: FontWeight.w800),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              if (small != null)
+                Text(
+                  small,
+                  style: t.labelSmall?.copyWith(
+                    color: smallColor,
+                    fontWeight: FontWeight.w600,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    final pl = value - invested;
+    return Card(
+      margin: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+      child: Padding(
+        padding: const EdgeInsets.all(4),
+        child: Row(
+          children: [
+            if (holdings.isNotEmpty)
+              tile(
+                Icons.account_balance_wallet_outlined,
+                'Portfolio',
+                rupees(value),
+                invested > 0 ? pct(pl / invested * 100) : null,
+                pl >= 0 ? gainColor : lossColor,
+                () => context.go('/watchlist'),
+              ),
+            if (holdings.isNotEmpty)
+              tile(
+                Icons.flag_outlined,
+                'Need a look',
+                '$needLook',
+                needLook == 0 ? 'all on track' : 'of ${holdings.length} stocks',
+                needLook == 0 ? gainColor : lossColor,
+                () => context.go('/watchlist'),
+              ),
+            tile(
+              Icons.wb_sunny_outlined,
+              'Briefing',
+              updates == 0 ? 'Quiet' : '$updates new',
+              'your stocks',
+              null,
+              () => context.push('/briefing'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

@@ -676,8 +676,9 @@ void main() {
     await tester.pumpAndSettle();
     await tester.pageBack();
     await tester.pumpAndSettle();
-    expect(find.text('Your briefing'), findsOneWidget);
-    await tester.tap(find.text('Your briefing'));
+    // Today's "at a glance" strip: Briefing tile opens the briefing.
+    expect(find.text('Briefing'), findsOneWidget);
+    await tester.tap(find.text('Briefing'));
     await tester.pumpAndSettle();
     expect(find.text('Your briefing'), findsWidgets);
   });
@@ -754,11 +755,21 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Key ratios'), findsOneWidget);
     expect(find.text('P/E'), findsOneWidget);
+    expect(find.text('ROE'), findsOneWidget);
+    // Numbers first; "About the company" sits below the quarter snapshot.
+    await tester.scrollUntilVisible(
+      find.text('Future potential'),
+      300,
+      scrollable: find
+          .byWidgetPredicate(
+            (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+          )
+          .first,
+    );
     expect(find.text('About the company'), findsOneWidget);
     await tester.tap(find.text('Future potential'));
     await tester.pumpAndSettle();
     expect(find.text('Key risk'), findsOneWidget);
-    expect(find.text('ROE'), findsOneWidget);
   });
 
   testWidgets('Events tab, IPOs, order wins and multiple watchlists', (

@@ -244,7 +244,6 @@ class _ResultsTabState extends State<_ResultsTab> {
       padding: const EdgeInsets.only(bottom: 24),
       children: [
         const SampleDataBanner(),
-        if (widget.c.profile != null) AboutCompany(widget.c),
         // Quarter selector
         SizedBox(
           height: 52,
@@ -266,6 +265,7 @@ class _ResultsTabState extends State<_ResultsTab> {
         ),
         _KeyRatios(widget.c.symbol),
         _Glance(q: q, prev: prev, ago: ago, story: quarterStory(qs, _sel)),
+        if (widget.c.profile != null) AboutCompany(widget.c),
         _Section(
           title: 'Trend',
           child: Column(

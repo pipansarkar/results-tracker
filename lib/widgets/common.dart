@@ -397,10 +397,10 @@ class MoreDetails extends StatelessWidget {
     ];
     if (kids.isEmpty) return const SizedBox.shrink();
     return Card(
-      margin: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+      margin: const EdgeInsets.fromLTRB(16, 10, 16, 0),
       child: ExpansionTile(
         shape: const Border(),
-        title: Text(title),
+        title: Text(title, style: Theme.of(context).textTheme.titleSmall),
         childrenPadding: const EdgeInsets.only(bottom: 8),
         children: kids,
       ),

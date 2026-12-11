@@ -22,18 +22,10 @@ String _pct(double? v, {bool sign = true}) => v == null
     ? '—'
     : '${sign && v > 0 ? '+' : ''}${v.toStringAsFixed(v.abs() < 10 ? 1 : 0)}%';
 
-String _inr(double v) {
-  final a = v.abs();
-  final s = a >= 1e7
-      ? '${(a / 1e7).toStringAsFixed(2)} Cr'
-      : a >= 1e5
-      ? '${(a / 1e5).toStringAsFixed(2)} L'
-      : a.toStringAsFixed(0);
-  return '${v < 0 ? '−' : ''}₹$s';
-}
+String _inr(double v) => rupees(v);
 
 Color? _signColor(double? v) =>
-    v == null ? null : (v >= 0 ? gainColor : lossColor);
+    v == null || v.abs() < 0.5 ? null : (v > 0 ? gainColor : lossColor);
 
 Widget _empty(String msg) =>
     EmptyState(icon: Icons.account_balance_wallet_outlined, message: msg);
@@ -57,7 +49,7 @@ class _Card extends StatelessWidget {
     final text = Theme.of(context).textTheme;
     if (folded) {
       return Card(
-        margin: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+        margin: const EdgeInsets.fromLTRB(16, 10, 16, 0),
         child: ExpansionTile(
           shape: const Border(),
           title: Text(title, style: text.titleSmall),
@@ -75,7 +67,7 @@ class _Card extends StatelessWidget {
       );
     }
     return Card(
-      margin: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+      margin: const EdgeInsets.fromLTRB(16, 10, 16, 0),
       child: Padding(
         padding: const EdgeInsets.all(14),
         child: Column(
@@ -290,7 +282,7 @@ class _TrackTile extends StatelessWidget {
         '${next!.type == EventType.concall ? 'Concall' : 'Results'} ${dayFormat.format(next!.date)}',
     ];
     return Card(
-      margin: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+      margin: const EdgeInsets.fromLTRB(16, 10, 16, 0),
       child: ListTile(
         onTap: () => context.push('/company/$symbol'),
         title: Text(name ?? symbol, overflow: TextOverflow.ellipsis),
@@ -408,18 +400,21 @@ class _PerformanceTabState extends ConsumerState<PerformanceTab> {
                     ],
                   ),
                   const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 6,
-                    children: [
-                      for (final k in _indexNames.keys)
-                        if ((perf.bench[k] ?? const []).any((v) => v > 0))
-                          ChoiceChip(
-                            label: Text(_indexNames[k]!),
-                            selected: _bench == k,
-                            visualDensity: VisualDensity.compact,
-                            onSelected: (_) => setState(() => _bench = k),
-                          ),
-                    ],
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Wrap(
+                      spacing: 6,
+                      children: [
+                        for (final k in _indexNames.keys)
+                          if ((perf.bench[k] ?? const []).any((v) => v > 0))
+                            ChoiceChip(
+                              label: Text(_indexNames[k]!),
+                              selected: _bench == k,
+                              visualDensity: VisualDensity.compact,
+                              onSelected: (_) => setState(() => _bench = k),
+                            ),
+                      ],
+                    ),
                   ),
                   const SizedBox(height: 8),
                   _ValueChart(perf: perf, bench: _bench),
@@ -661,9 +656,6 @@ class PnlTab extends ConsumerWidget {
     final thisFy = fyOf(now);
     final cur =
         years.where((y) => y.fy == thisFy).firstOrNull ?? FyGains(thisFy, 0, 0);
-    final tv = taxView(hs, {
-      for (final h in hs) h.symbol: ref.watch(metricsProvider(h.symbol))?.price,
-    }, now);
     final text = Theme.of(context).textTheme;
     return ListView(
       padding: const EdgeInsets.only(bottom: 24),
@@ -720,14 +712,6 @@ class PnlTab extends ConsumerWidget {
                 ),
               ),
               _line(context, 'Estimated tax', _inr(cur.tax)),
-              if (tv.tips.isNotEmpty) ...[
-                const SizedBox(height: 6),
-                for (final t in tv.tips.take(3))
-                  Padding(
-                    padding: const EdgeInsets.only(top: 2),
-                    child: Text('• $t', style: text.bodySmall),
-                  ),
-              ],
             ],
           ),
         ),
@@ -851,7 +835,7 @@ class RiskTab extends ConsumerWidget {
       children: [
         if (r.warnings.isNotEmpty)
           Card(
-            margin: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+            margin: const EdgeInsets.fromLTRB(16, 10, 16, 0),
             color: const Color(0xFFD97706).withValues(alpha: 0.10),
             child: Padding(
               padding: const EdgeInsets.all(14),
@@ -1103,7 +1087,7 @@ class SizingAlertsCard extends ConsumerWidget {
     );
     final urgent = alerts.where((a) => a.kind != 'add').length;
     return Card(
-      margin: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+      margin: const EdgeInsets.fromLTRB(16, 10, 16, 0),
       child: ExpansionTile(
         shape: const Border(),
         leading: Icon(
@@ -1282,7 +1266,7 @@ class _FilingsCard extends ConsumerWidget {
       subtitle: Text('${names[e.$1] ?? e.$1} · ${dayFormat.format(e.$2.date)}'),
     );
     return Card(
-      margin: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+      margin: const EdgeInsets.fromLTRB(16, 10, 16, 0),
       child: ExpansionTile(
         shape: const Border(),
         title: Text(
@@ -1345,7 +1329,7 @@ class _ReviewCard extends ConsumerWidget {
     if (lines.isEmpty) return const SizedBox.shrink();
     final text = Theme.of(context).textTheme;
     return Card(
-      margin: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+      margin: const EdgeInsets.fromLTRB(16, 10, 16, 0),
       color: Theme.of(
         context,
       ).colorScheme.secondaryContainer.withValues(alpha: 0.5),

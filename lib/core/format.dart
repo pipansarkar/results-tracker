@@ -9,6 +9,14 @@ String crore(double? v) {
   return '₹${_inr.format(v.round())} Cr';
 }
 
+/// Rupees the Indian way: "₹61,184", "₹1.16 L", "₹2.40 Cr".
+String rupees(double v) {
+  final a = v.abs(), sign = v < 0 ? '−' : '';
+  if (a >= 1e7) return '$sign₹${(a / 1e7).toStringAsFixed(2)} Cr';
+  if (a >= 1e5) return '$sign₹${(a / 1e5).toStringAsFixed(2)} L';
+  return '$sign₹${_inr.format(a.round())}';
+}
+
 String pct(double? v, {bool signed = true}) {
   if (v == null) return '—';
   final s = v.toStringAsFixed(1);

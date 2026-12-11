@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/format.dart';
 import '../../core/theme.dart';
 import '../../data/providers.dart';
 import '../../models/models.dart';
@@ -293,9 +294,7 @@ class _ActionChip extends StatelessWidget {
 
 String _pct(double v) => '${v >= 0 ? '+' : ''}${v.toStringAsFixed(1)}%';
 
-String _rupees(double v) => v.abs() >= 1e5
-    ? '₹${(v / 1e5).toStringAsFixed(2)} L'
-    : '₹${v.toStringAsFixed(0)}';
+String _rupees(double v) => rupees(v);
 
 class _Summary extends StatelessWidget {
   const _Summary({
@@ -320,10 +319,13 @@ class _Summary extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Portfolio', style: text.labelLarge),
+            Text('Portfolio value', style: text.labelLarge),
             Text(
               _rupees(total),
-              style: text.headlineSmall?.copyWith(fontWeight: FontWeight.bold),
+              style: text.headlineMedium?.copyWith(
+                fontWeight: FontWeight.w800,
+                letterSpacing: -0.5,
+              ),
             ),
             Text(
               '${pl >= 0 ? '+' : '−'}${_rupees(pl.abs())} '
@@ -599,7 +601,7 @@ class _SectorMix extends StatelessWidget {
   }
 }
 
-class _HoldingTile extends StatelessWidget {
+class _HoldingTile extends StatefulWidget {
   const _HoldingTile({
     required this.holding,
     required this.m,
@@ -619,92 +621,162 @@ class _HoldingTile extends StatelessWidget {
   final VoidCallback onEdit;
 
   @override
+  State<_HoldingTile> createState() => _HoldingTileState();
+}
+
+/// One holding: the essentials in two lines; everything else on "Details".
+class _HoldingTileState extends State<_HoldingTile> {
+  bool _open = false;
+
+  @override
   Widget build(BuildContext context) {
+    final holding = widget.holding, m = widget.m;
+    final weightPct = widget.weightPct, total = widget.total;
     final text = Theme.of(context).textTheme;
     final price = m?.price;
     final ret = price != null && holding.avgPrice > 0
         ? (price / holding.avgPrice - 1) * 100
         : null;
+    final value = holding.quantity * (price ?? holding.avgPrice);
+    final reasons = widget.verdict.reasons;
     return Card(
-      margin: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+      margin: const EdgeInsets.fromLTRB(16, 8, 16, 0),
       child: InkWell(
         onTap: () =>
             context.push('/company/${Uri.encodeComponent(holding.symbol)}'),
-        onLongPress: onEdit,
+        onLongPress: widget.onEdit,
         child: Padding(
-          padding: const EdgeInsets.all(14),
+          padding: const EdgeInsets.fromLTRB(14, 12, 6, 8),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
                 children: [
                   Expanded(
-                    child: Text(
-                      name ?? holding.symbol,
-                      style: text.titleSmall,
-                      overflow: TextOverflow.ellipsis,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          widget.name ?? holding.symbol,
+                          style: text.titleSmall?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        Text(
+                          '${holding.quantity.toStringAsFixed(holding.quantity % 1 == 0 ? 0 : 2)} sh'
+                          ' · avg ${_rupees(holding.avgPrice)}'
+                          ' · ${weightPct.toStringAsFixed(0)}%',
+                          style: text.bodySmall,
+                        ),
+                      ],
                     ),
                   ),
-                  _ActionChip(verdict.action),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Text(
+                        _rupees(value),
+                        style: text.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      if (ret != null)
+                        Text(
+                          _pct(ret),
+                          style: TextStyle(
+                            color: ret >= 0 ? gainColor : lossColor,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                    ],
+                  ),
                   IconButton(
                     tooltip: 'Edit ${holding.symbol}',
                     visualDensity: VisualDensity.compact,
                     icon: const Icon(Icons.edit_outlined, size: 18),
-                    onPressed: onEdit,
+                    onPressed: widget.onEdit,
                   ),
                 ],
               ),
-              Text(
-                '${holding.quantity.toStringAsFixed(holding.quantity % 1 == 0 ? 0 : 2)} @ ₹${holding.avgPrice.toStringAsFixed(2)}'
-                '${price != null ? ' · now ₹${price.toStringAsFixed(2)}' : ''}'
-                ' · ${weightPct.toStringAsFixed(1)}% of portfolio',
-                style: text.bodySmall,
-              ),
-              if (ret != null)
-                Text(
-                  _pct(ret),
-                  style: TextStyle(
-                    color: ret >= 0 ? gainColor : lossColor,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              if (holding.targetPct != null &&
-                  (weightPct - holding.targetPct!).abs() >= 2)
-                Text(
-                  weightPct > holding.targetPct!
-                      ? 'Above your ${holding.targetPct!.toStringAsFixed(0)}% target: trim about '
-                            '${_rupees((weightPct - holding.targetPct!) / 100 * total)}'
-                      : 'Below your ${holding.targetPct!.toStringAsFixed(0)}% target: top up about '
-                            '${_rupees((holding.targetPct! - weightPct) / 100 * total)}',
-                  style: text.bodySmall?.copyWith(fontWeight: FontWeight.w600),
-                ),
-              if (trailingStop(m) != null)
-                Text(
-                  'Trailing stop ₹${trailingStop(m)!.toStringAsFixed(0)}'
-                  '${m?.price != null ? ' (${((trailingStop(m)! / m!.price! - 1) * 100).toStringAsFixed(0)}% from now)' : ''}',
-                  style: text.bodySmall,
-                ),
-              if (holding.note != null && holding.note!.isNotEmpty)
-                Text(
-                  'Your thesis: ${holding.note}',
-                  style: text.bodySmall?.copyWith(fontStyle: FontStyle.italic),
-                ),
-              const SizedBox(height: 4),
-              for (final r in verdict.reasons.take(3))
-                Padding(
-                  padding: const EdgeInsets.only(top: 2),
-                  child: Text('• $r', style: text.bodySmall),
-                ),
-              if (m != null) ..._insights(context, m!, weightPct),
-              _CallDigest(holding.symbol),
-              if (swap != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 4),
-                  child: Text(
-                    'Swap idea in the same sector: $swap',
-                    style: text.bodySmall?.copyWith(
-                      fontWeight: FontWeight.w600,
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  _ActionChip(widget.verdict.action),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      reasons.isEmpty ? '' : reasons.first,
+                      style: text.bodySmall,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
+                  ),
+                  TextButton(
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    onPressed: () => setState(() => _open = !_open),
+                    child: Text(_open ? 'Less' : 'Details'),
+                  ),
+                ],
+              ),
+              if (_open)
+                Padding(
+                  padding: const EdgeInsets.only(right: 8, bottom: 4),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '${holding.quantity.toStringAsFixed(holding.quantity % 1 == 0 ? 0 : 2)} @ ₹${holding.avgPrice.toStringAsFixed(2)}'
+                        '${price != null ? ' · now ₹${price.toStringAsFixed(2)}' : ''}'
+                        ' · ${weightPct.toStringAsFixed(1)}% of portfolio',
+                        style: text.bodySmall,
+                      ),
+                      if (holding.targetPct != null &&
+                          (weightPct - holding.targetPct!).abs() >= 2)
+                        Text(
+                          weightPct > holding.targetPct!
+                              ? 'Above your ${holding.targetPct!.toStringAsFixed(0)}% target: trim about '
+                                    '${_rupees((weightPct - holding.targetPct!) / 100 * total)}'
+                              : 'Below your ${holding.targetPct!.toStringAsFixed(0)}% target: top up about '
+                                    '${_rupees((holding.targetPct! - weightPct) / 100 * total)}',
+                          style: text.bodySmall?.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      if (trailingStop(m) != null)
+                        Text(
+                          'Trailing stop ₹${trailingStop(m)!.toStringAsFixed(0)}'
+                          '${m?.price != null ? ' (${((trailingStop(m)! / m!.price! - 1) * 100).toStringAsFixed(0)}% from now)' : ''}',
+                          style: text.bodySmall,
+                        ),
+                      if (holding.note != null && holding.note!.isNotEmpty)
+                        Text(
+                          'Your thesis: ${holding.note}',
+                          style: text.bodySmall?.copyWith(
+                            fontStyle: FontStyle.italic,
+                          ),
+                        ),
+                      const SizedBox(height: 4),
+                      for (final r in reasons.skip(1).take(3))
+                        Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: Text('• $r', style: text.bodySmall),
+                        ),
+                      if (m != null) ..._insights(context, m, weightPct),
+                      _CallDigest(holding.symbol),
+                      if (widget.swap != null)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: Text(
+                            'Swap idea in the same sector: ${widget.swap}',
+                            style: text.bodySmall?.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
                 ),
             ],

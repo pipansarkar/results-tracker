@@ -250,3 +250,7 @@ class BriefingCard extends ConsumerWidget {
     );
   }
 }
+
+/// Number of new briefing updates (for the Today "at a glance" strip).
+int briefingCount(WidgetRef ref) =>
+    buildBriefing(ref, seen: _lastSeen(ref)).length;
