@@ -307,6 +307,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Portfolio').last);
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.widgetWithText(Tab, 'Watchlist'));
+    await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(Tab, 'Watchlist'));
     await tester.pumpAndSettle();
     expect(find.text('Find a stock'), findsOneWidget);
@@ -579,6 +581,10 @@ void main() {
       '1500',
     );
     await tester.pumpAndSettle();
+    await tester.tap(find.text('Pick date')); // today: Performance has a chart
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
     expect(find.text('Portfolio'), findsWidgets);
@@ -607,6 +613,30 @@ void main() {
       find.textContaining(RegExp(r'^(Add more|Hold|Review|Consider exiting)$')),
       findsWidgets,
     );
+
+    // The new portfolio tabs.
+    Future<void> tab(String name) async {
+      final t = find.widgetWithText(Tab, name);
+      await tester.ensureVisible(t);
+      await tester.pumpAndSettle();
+      await tester.tap(t);
+      await tester.pumpAndSettle();
+    }
+
+    await tab('Tracking');
+    expect(
+      find.textContaining(RegExp(r'on track|need a look')),
+      findsOneWidget,
+    );
+    await tab('Performance');
+    expect(find.text('Your money vs the market'), findsOneWidget);
+    expect(find.text('Nifty 50'), findsWidgets);
+    await tab('P&L');
+    expect(find.text('Profit & loss'), findsOneWidget);
+    expect(find.textContaining('Tax this year'), findsOneWidget);
+    await tab('Risk');
+    expect(find.text('Concentration'), findsOneWidget);
+    expect(find.text('Overlap with the pickers'), findsOneWidget);
   });
 
   testWidgets('Explain this stock, earnings preview, daily briefing', (
@@ -768,6 +798,8 @@ void main() {
 
     // Multiple watchlists: create a second list.
     await tester.tap(find.text('Portfolio').last);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.widgetWithText(Tab, 'Watchlist'));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(Tab, 'Watchlist'));
     await tester.pumpAndSettle();

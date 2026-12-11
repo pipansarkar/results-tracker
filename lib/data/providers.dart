@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/models.dart';
+import '../models/portfolio.dart';
 import 'media_news.dart';
 import 'repository.dart';
 
@@ -207,6 +208,14 @@ final manualRowsProvider =
     NotifierProvider<ManualRowsNotifier, Map<String, Map<String, String>>>(
       ManualRowsNotifier.new,
     );
+
+/// Weekly prices of the given stocks (comma-separated symbols) + indices.
+final priceHistoryProvider = FutureProvider.family<PriceHistory, String>(
+  (ref, key) => ref.watch(repositoryProvider).priceHistory({
+    for (final s in key.split(','))
+      if (s.isNotEmpty) s,
+  }),
+);
 
 final picksProvider = FutureProvider<PicksBoard>(
   (ref) => ref.watch(repositoryProvider).picks(),

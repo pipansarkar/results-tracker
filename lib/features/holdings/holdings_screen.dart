@@ -24,9 +24,11 @@ class HoldingsScreen extends ConsumerWidget {
           in ref.watch(companiesProvider).value ?? const <CompanyLite>[])
         c.symbol: c,
     };
+    // Fully sold stocks leave the list (they stay in P&L).
     final rows = [
       for (final h in holdings)
-        (h, ref.watch(metricsProvider(h.symbol)), lite[h.symbol]),
+        if (h.quantity > 1e-9)
+          (h, ref.watch(metricsProvider(h.symbol)), lite[h.symbol]),
     ];
     double valueOf((Holding, StockMetrics?, CompanyLite?) r) =>
         r.$1.quantity * (r.$2?.price ?? r.$1.avgPrice);
@@ -104,16 +106,19 @@ class HoldingsScreen extends ConsumerWidget {
                   invested: invested,
                   verdicts: verdicts.values.toList(),
                   xirrPct: xirr([
-                    for (final r in rows)
-                      for (final l in r.$1.lots)
+                    for (final h in holdings)
+                      for (final l in h.lots)
                         if (l.date != null) (l.date!, -l.quantity * l.price),
+                    for (final h in holdings)
+                      for (final l in h.sales)
+                        if (l.date != null) (l.date!, l.quantity * l.price),
                     (
                       DateTime.now(),
                       rows.fold<double>(
                         0,
                         (a, r) =>
                             a +
-                            r.$1.lots
+                            r.$1.openLots
                                 .where((l) => l.date != null)
                                 .fold<double>(
                                   0,
@@ -835,6 +840,11 @@ class _EditDialog extends ConsumerStatefulWidget {
 
 class _EditDialogState extends ConsumerState<_EditDialog> {
   late List<Lot> _lots = [...widget.holding.lots];
+  late List<Lot> _sales = [...widget.holding.sales];
+  final _sellQty = TextEditingController();
+  final _sellPrice = TextEditingController();
+  DateTime _sellDate = DateTime.now();
+  String? _sellError;
   late final _note = TextEditingController(text: widget.holding.note ?? '');
   static const _defaults = {
     'sales': 15.0,
@@ -863,8 +873,30 @@ class _EditDialogState extends ConsumerState<_EditDialog> {
     text: widget.holding.targetPct?.toString() ?? '',
   );
 
+  void _addSale() {
+    final q = double.tryParse(_sellQty.text.trim());
+    final p = double.tryParse(_sellPrice.text.trim());
+    final held =
+        _lots.fold<double>(0, (a, l) => a + l.quantity) -
+        _sales.fold<double>(0, (a, l) => a + l.quantity);
+    setState(() {
+      if (q == null || q <= 0 || p == null || p <= 0) {
+        _sellError = 'Enter the quantity and price sold';
+      } else if (q > held + 1e-9) {
+        _sellError = 'You hold only ${held.toStringAsFixed(0)} shares';
+      } else {
+        _sales = [..._sales, Lot(q, p, _sellDate)];
+        _sellQty.clear();
+        _sellPrice.clear();
+        _sellError = null;
+      }
+    });
+  }
+
   @override
   void dispose() {
+    _sellQty.dispose();
+    _sellPrice.dispose();
     _target.dispose();
     _note.dispose();
     for (final c in _val.values) {
@@ -952,6 +984,87 @@ class _EditDialogState extends ConsumerState<_EditDialog> {
                   ),
                 ],
               ),
+            const SizedBox(height: 12),
+            Text('Sales', style: text.labelLarge),
+            Text(
+              'Matched to your oldest shares first, as tax rules count it.',
+              style: text.bodySmall,
+            ),
+            for (final (i, l) in _sales.indexed)
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Sold ${l.quantity} @ ₹${l.price}${l.date != null ? ' on ${l.date!.toIso8601String().substring(0, 10)}' : ''}',
+                      style: text.bodySmall,
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Remove this sale',
+                    icon: const Icon(Icons.close, size: 18),
+                    onPressed: () =>
+                        setState(() => _sales = [..._sales]..removeAt(i)),
+                  ),
+                ],
+              ),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _sellQty,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    decoration: const InputDecoration(
+                      isDense: true,
+                      labelText: 'Qty sold',
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: TextField(
+                    controller: _sellPrice,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    decoration: const InputDecoration(
+                      isDense: true,
+                      labelText: 'Price ₹',
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            Row(
+              children: [
+                TextButton.icon(
+                  icon: const Icon(Icons.event, size: 18),
+                  label: Text(_sellDate.toIso8601String().substring(0, 10)),
+                  onPressed: () async {
+                    final d = await showDatePicker(
+                      context: context,
+                      initialDate: _sellDate,
+                      firstDate: DateTime(2000),
+                      lastDate: DateTime.now(),
+                    );
+                    if (d != null) setState(() => _sellDate = d);
+                  },
+                ),
+                const Spacer(),
+                OutlinedButton(
+                  onPressed: _addSale,
+                  child: const Text('Record sale'),
+                ),
+              ],
+            ),
+            if (_sellError != null)
+              Text(
+                _sellError!,
+                style: text.bodySmall?.copyWith(
+                  color: Theme.of(context).colorScheme.error,
+                ),
+              ),
           ],
         ),
       ),
@@ -977,6 +1090,7 @@ class _EditDialogState extends ConsumerState<_EditDialog> {
                 .upsert(
                   widget.holding.copyWith(
                     lots: _lots,
+                    sales: _sales,
                     targetPct: t,
                     clearTarget: t == null,
                     note: _note.text.trim(),

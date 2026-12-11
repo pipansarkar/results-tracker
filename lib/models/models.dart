@@ -1053,6 +1053,9 @@ class StockMetrics {
   /// under-discovered, price, management) for stocks passing safety gates;
   /// its six parts.
   final double? multibagger;
+
+  /// Listed on the NSE SME platform.
+  final bool sme;
   final List<int?> multibaggerParts;
 
   /// Red flags: cash conversion (x), change in receivable / inventory days,
@@ -1254,6 +1257,7 @@ class StockMetrics {
     this.mlDoubleChance,
     this.multibagger,
     this.multibaggerParts = const [],
+    this.sme = false,
     this.cashConversion,
     this.receivableDaysChange,
     this.inventoryDaysChange,
@@ -1380,6 +1384,7 @@ class StockMetrics {
       mlWhy: m['why'] as String?,
       mlDoubleChance: _d(m['p2x']),
       multibagger: _d(m['mb']),
+      sme: m['sme'] == 1 || m['sme'] == true,
       multibaggerParts: [
         for (final v in (m['mbx'] as List? ?? const [])) (v as num?)?.round(),
       ],
@@ -2820,6 +2825,10 @@ class ThesisRule {
 class Holding {
   final String symbol;
   final List<Lot> lots;
+
+  /// Shares sold (quantity, price, date); matched to purchases first in,
+  /// first out, so the oldest shares go first (as India's tax rules count).
+  final List<Lot> sales;
   final double? targetPct;
 
   /// Why you bought it, and the conditions that must stay true.
@@ -2828,6 +2837,7 @@ class Holding {
   const Holding(
     this.symbol,
     this.lots, {
+    this.sales = const [],
     this.targetPct,
     this.note,
     this.rules = const [],
@@ -2841,12 +2851,33 @@ class Holding {
             if (r.check(m) case (false, final why)) why,
         ];
 
-  double get quantity => lots.fold(0, (a, l) => a + l.quantity);
-  double get invested => lots.fold(0, (a, l) => a + l.quantity * l.price);
+  /// Purchases still held after sales (first in, first out).
+  List<Lot> get openLots {
+    if (sales.isEmpty) return lots;
+    final sorted = [...lots]
+      ..sort(
+        (a, b) =>
+            (a.date ?? DateTime(1900)).compareTo(b.date ?? DateTime(1900)),
+      );
+    var sold = sales.fold<double>(0, (a, s) => a + s.quantity);
+    final out = <Lot>[];
+    for (final l in sorted) {
+      final take = math.min(l.quantity, sold);
+      sold -= take;
+      if (l.quantity - take > 1e-9) {
+        out.add(Lot(l.quantity - take, l.price, l.date));
+      }
+    }
+    return out;
+  }
+
+  double get quantity => openLots.fold(0, (a, l) => a + l.quantity);
+  double get invested => openLots.fold(0, (a, l) => a + l.quantity * l.price);
   double get avgPrice => quantity > 0 ? invested / quantity : 0;
 
   Holding copyWith({
     List<Lot>? lots,
+    List<Lot>? sales,
     double? targetPct,
     bool clearTarget = false,
     String? note,
@@ -2854,6 +2885,7 @@ class Holding {
   }) => Holding(
     symbol,
     lots ?? this.lots,
+    sales: sales ?? this.sales,
     targetPct: clearTarget ? null : (targetPct ?? this.targetPct),
     note: note ?? this.note,
     rules: rules ?? this.rules,
@@ -2869,6 +2901,10 @@ class Holding {
         : [
             Lot((m['q'] as num).toDouble(), (m['p'] as num).toDouble()),
           ], // older format
+    sales: [
+      for (final l in (m['sold'] as List? ?? const []))
+        Lot.fromMap(Map<String, dynamic>.from(l as Map)),
+    ],
     targetPct: (m['t'] as num?)?.toDouble(),
     note: m['n'] as String?,
     rules: [
@@ -2880,6 +2916,7 @@ class Holding {
   Map<String, dynamic> toMap() => {
     's': symbol,
     'lots': [for (final l in lots) l.toMap()],
+    if (sales.isNotEmpty) 'sold': [for (final l in sales) l.toMap()],
     if (targetPct != null) 't': targetPct,
     if (note != null && note!.isNotEmpty) 'n': note,
     if (rules.isNotEmpty) 'r': [for (final r in rules) r.toMap()],
@@ -2937,7 +2974,7 @@ TaxView taxView(
   for (final h in holdings) {
     final price = prices[h.symbol];
     if (price == null) continue;
-    for (final l in h.lots) {
+    for (final l in h.openLots) {
       if (l.date == null) {
         undated++;
         continue;

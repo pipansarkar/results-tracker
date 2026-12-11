@@ -1,6 +1,10 @@
+import 'dart:convert';
+import 'dart:io' show zlib;
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../models/models.dart';
+import '../models/portfolio.dart';
 import 'repository.dart';
 
 class FirestoreRepository implements Repository {
@@ -186,6 +190,59 @@ class FirestoreRepository implements Repository {
           Pick.fromMap(Map<String, dynamic>.from(e as Map)),
       ],
     );
+  }
+
+  @override
+  Future<PriceHistory> priceHistory(Set<String> symbols) async {
+    final meta = _db.collection('meta');
+    final ix = (await meta.doc('indices').get()).data();
+    // Same rule as the pipeline (Pipeline.px_chunk): sum of char codes % 8.
+    final chunks = {
+      for (final s in symbols) s.codeUnits.fold(0, (a, c) => a + c) % 8,
+    };
+    final stocks = <String, List<double?>>{};
+    List<DateTime> weeks = const [];
+    for (final k in chunks) {
+      final d = (await meta.doc('pxw$k').get()).data();
+      if (d == null) continue;
+      weeks = [for (final w in d['weeks'] as List) DateTime.parse(w as String)];
+      final data =
+          jsonDecode(
+                utf8.decode(zlib.decode(base64Decode(d['blob'] as String))),
+              )
+              as Map<String, dynamic>;
+      for (final s in symbols) {
+        final col = data[s] as List?;
+        if (col != null) {
+          stocks[s] = [
+            for (final v in col) (v as num) > 0 ? v.toDouble() : null,
+          ];
+        }
+      }
+    }
+    if (weeks.isEmpty) return PriceHistory.empty;
+    // Indices on the same weeks: last close on or before each week.
+    final indices = <String, List<double?>>{};
+    if (ix != null) {
+      final iw = [
+        for (final w in ix['weeks'] as List) DateTime.parse(w as String),
+      ];
+      for (final k in const ['n50', 'sc250', 'mc250', 'n500']) {
+        final vals = ix[k] as List? ?? const [];
+        indices[k] = [
+          for (final w in weeks)
+            () {
+              double? v;
+              for (var i = 0; i < iw.length && i < vals.length; i++) {
+                if (iw[i].isAfter(w.add(const Duration(days: 3)))) break;
+                if (vals[i] != null) v = (vals[i] as num).toDouble();
+              }
+              return v;
+            }(),
+        ];
+      }
+    }
+    return PriceHistory(weeks, stocks, indices);
   }
 
   @override

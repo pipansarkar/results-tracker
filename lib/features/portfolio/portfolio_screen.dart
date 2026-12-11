@@ -4,9 +4,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../data/providers.dart';
 import '../holdings/holdings_screen.dart';
 import '../watchlist/watchlist_screen.dart';
+import 'portfolio_tabs.dart';
 
-/// Portfolio tab: the stocks you own (Holdings) and the ones you follow
-/// (Watchlist), side by side.
+/// Portfolio: your holdings, how they're tracking (growth vs guidance),
+/// performance vs the index, P&L and tax, risk & mix, and your watchlists.
 class PortfolioScreen extends ConsumerWidget {
   const PortfolioScreen({super.key});
 
@@ -17,8 +18,8 @@ class PortfolioScreen extends ConsumerWidget {
     final hasWatch = ref.watch(watchlistProvider).isNotEmpty;
     final scheme = Theme.of(context).colorScheme;
     return DefaultTabController(
-      length: 2,
-      initialIndex: !hasHoldings && hasWatch ? 1 : 0,
+      length: 6,
+      initialIndex: !hasHoldings && hasWatch ? 5 : 0,
       child: Scaffold(
         body: Column(
           children: [
@@ -26,13 +27,16 @@ class PortfolioScreen extends ConsumerWidget {
               color: scheme.surface,
               child: SafeArea(
                 bottom: false,
-                child: TabBar(
-                  tabs: const [
-                    Tab(
-                      icon: Icon(Icons.account_balance_wallet_outlined),
-                      text: 'Holdings',
-                    ),
-                    Tab(icon: Icon(Icons.star_outline), text: 'Watchlist'),
+                child: const TabBar(
+                  isScrollable: true,
+                  tabAlignment: TabAlignment.start,
+                  tabs: [
+                    Tab(text: 'Holdings'),
+                    Tab(text: 'Tracking'),
+                    Tab(text: 'Performance'),
+                    Tab(text: 'P&L'),
+                    Tab(text: 'Risk'),
+                    Tab(text: 'Watchlist'),
                   ],
                 ),
               ),
@@ -42,7 +46,14 @@ class PortfolioScreen extends ConsumerWidget {
                 context: context,
                 removeTop: true,
                 child: const TabBarView(
-                  children: [HoldingsScreen(), WatchlistScreen()],
+                  children: [
+                    HoldingsScreen(),
+                    TrackingTab(),
+                    PerformanceTab(),
+                    PnlTab(),
+                    RiskTab(),
+                    WatchlistScreen(),
+                  ],
                 ),
               ),
             ),

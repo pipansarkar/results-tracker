@@ -1,6 +1,7 @@
 import 'dart:math';
 
 import '../models/models.dart';
+import '../models/portfolio.dart';
 import 'repository.dart';
 
 /// Offline SAMPLE data so the app runs before Firebase is configured.
@@ -968,6 +969,41 @@ class SeedRepository implements Repository {
         for (final m in sorted.reversed.take(3))
           {'s': m.symbol, 'r': -4.1, 'pg': m.profitGrowth},
       ],
+    );
+  }
+
+  @override
+  Future<PriceHistory> priceHistory(Set<String> symbols) async {
+    // Two years of made-up weekly prices: each stock drifts up with noise.
+    final now = DateTime.now();
+    final weeks = [
+      for (var i = 104; i >= 0; i--) now.subtract(Duration(days: 7 * i)),
+    ];
+    final rnd = Random(7);
+    List<double?> walk(double start, double drift) {
+      var v = start;
+      return [
+        for (final _ in weeks) v *= 1 + drift + (rnd.nextDouble() - 0.5) * 0.06,
+      ];
+    }
+
+    final metrics = {for (final m in await screener()) m.symbol: m};
+    return PriceHistory(
+      weeks,
+      {
+        for (final s in symbols)
+          s: () {
+            final p = metrics[s]?.price ?? 500;
+            final w = walk(1, 0.004);
+            return [for (final x in w) x! * p / w.last!];
+          }(),
+      },
+      {
+        'n50': walk(21000, 0.002),
+        'sc250': walk(14000, 0.003),
+        'mc250': walk(20000, 0.0035),
+        'n500': walk(19000, 0.0025),
+      },
     );
   }
 

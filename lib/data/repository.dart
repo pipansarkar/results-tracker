@@ -1,4 +1,5 @@
 import '../models/models.dart';
+import '../models/portfolio.dart';
 
 /// Read-only data source for the app. Two implementations:
 /// [SeedRepository] (offline sample data) and [FirestoreRepository].
@@ -56,6 +57,10 @@ abstract class Repository {
 
   /// Sector Tracker: peers, sector numbers, guidance vs delivery (one doc).
   Future<TrackerBoard> tracker();
+
+  /// Weekly split-adjusted prices of [symbols] and index closes, 3 years
+  /// (meta/indices + the few meta/pxw docs holding those stocks).
+  Future<PriceHistory> priceHistory(Set<String> symbols);
 
   /// Market mood: breadth and trend across all stocks (one doc).
   Future<MarketMood?> marketMood();
