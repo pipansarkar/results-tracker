@@ -9,6 +9,7 @@ import '../../data/providers.dart';
 import '../../models/models.dart';
 import '../../models/portfolio.dart';
 import '../../widgets/common.dart';
+import '../holdings/holding_pages.dart' show MissingDatesBanner;
 
 const _growthBar = 25.0; // the picker's sales-growth bar
 const _indexNames = {
@@ -330,9 +331,13 @@ class _PerformanceTabState extends ConsumerState<PerformanceTab> {
       data: (px) {
         final perf = performance(hs, px);
         if (perf.isEmpty) {
-          return _empty(
-            'Add buy dates to your purchases to see performance over time '
-            '(price history fills in after the next weekly update).',
+          return ListView(
+            children: [
+              _empty(
+                'Add buy dates to your purchases to see performance over time.',
+              ),
+              const MissingDatesBanner(),
+            ],
           );
         }
         final text = Theme.of(context).textTheme;

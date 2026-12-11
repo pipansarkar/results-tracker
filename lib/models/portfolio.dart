@@ -841,3 +841,32 @@ HarvestPlan harvestPlan(
     daysLeft: end.difference(today).inDays,
   );
 }
+
+// ------------------------------------------------------------- buy dates
+
+/// A likely buy date for a purchase with no date: the most recent week the
+/// (split-adjusted) price was within [tolerance] of what you paid. Null if
+/// the price never came that close in the history (then pick it yourself).
+(DateTime, double)? suggestBuyDate(
+  double paid,
+  PriceHistory px,
+  String symbol, {
+  double tolerance = 0.03,
+}) {
+  final s = px.stocks[symbol];
+  if (s == null || paid <= 0) return null;
+  for (var i = math.min(s.length, px.weeks.length) - 1; i >= 0; i--) {
+    final v = s[i];
+    if (v != null && v > 0 && (v / paid - 1).abs() <= tolerance) {
+      return (px.weeks[i], v);
+    }
+  }
+  return null;
+}
+
+/// Purchases without a buy date: (symbol, index in lots, lot).
+List<(String, int, Lot)> undatedLots(List<Holding> holdings) => [
+  for (final h in holdings)
+    for (final (i, l) in h.lots.indexed)
+      if (l.date == null) (h.symbol, i, l),
+];

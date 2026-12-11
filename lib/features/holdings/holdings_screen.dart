@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:file_picker/file_picker.dart';
+import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -12,6 +13,7 @@ import '../../data/providers.dart';
 import '../../models/models.dart';
 import '../../widgets/common.dart';
 import '../portfolio/portfolio_tabs.dart' show SizingAlertsCard;
+import 'holding_pages.dart';
 
 /// My Holdings: the user's own portfolio (kept on the phone), checked daily
 /// with the same signals as the Multibagger picker.
@@ -106,6 +108,21 @@ class HoldingsScreen extends ConsumerWidget {
                 _Summary(
                   total: total,
                   invested: invested,
+                  allocation: [
+                    for (final r in rows)
+                      (r.$3?.name ?? r.$1.symbol, valueOf(r)),
+                  ],
+                  monthChange: () {
+                    // Past month: each stock's 1-month move, by value held.
+                    double now = 0, before = 0;
+                    for (final r in rows) {
+                      final m1 = r.$2?.ret1m;
+                      if (m1 == null) continue;
+                      now += valueOf(r);
+                      before += valueOf(r) / (1 + m1 / 100);
+                    }
+                    return before > 0 ? (now / before - 1) * 100 : null;
+                  }(),
                   verdicts: verdicts.values.toList(),
                   xirrPct: xirr([
                     for (final h in holdings)
@@ -131,6 +148,7 @@ class HoldingsScreen extends ConsumerWidget {
                     ),
                   ]),
                 ),
+                const MissingDatesBanner(),
                 const SizingAlertsCard(),
                 for (final r in rows)
                   _HoldingTile(
@@ -224,13 +242,21 @@ class HoldingsScreen extends ConsumerWidget {
 
   Future<void> _edit(BuildContext context, WidgetRef ref, Holding? h) async {
     if (h != null) {
-      await showDialog<void>(context: context, builder: (_) => _EditDialog(h));
+      await Navigator.of(context, rootNavigator: true).push<void>(
+        MaterialPageRoute(
+          fullscreenDialog: true,
+          builder: (_) => EditHoldingPage(h),
+        ),
+      );
       return;
     }
-    final result = await showDialog<(String, Lot)?>(
-      context: context,
-      builder: (_) => const _AddLotDialog(),
-    );
+    final result = await Navigator.of(context, rootNavigator: true)
+        .push<(String, Lot)?>(
+          MaterialPageRoute(
+            fullscreenDialog: true,
+            builder: (_) => const AddPurchasePage(),
+          ),
+        );
     if (result != null) {
       await ref.read(holdingsProvider.notifier).addLot(result.$1, result.$2);
     }
@@ -302,69 +328,193 @@ class _Summary extends StatelessWidget {
     required this.invested,
     required this.verdicts,
     this.xirrPct,
+    this.allocation = const [],
+    this.monthChange,
   });
   final double total, invested;
   final List<HoldingVerdict> verdicts;
-  final double? xirrPct;
+  final double? xirrPct, monthChange;
+  final List<(String, double)> allocation;
+
+  static const _ring = [
+    Color(0xFF60A5FA),
+    Color(0xFF34D399),
+    Color(0xFFFBBF24),
+    Color(0xFFF472B6),
+    Color(0xFFA78BFA),
+    Color(0xFFCBD5E1),
+  ];
 
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
+    final scheme = Theme.of(context).colorScheme;
     final pl = total - invested;
     int count(HoldingAction a) => verdicts.where((v) => v.action == a).length;
-    return Card(
+    // Top 5 holdings + the rest, for the ring.
+    final alloc = [...allocation]..sort((a, b) => b.$2.compareTo(a.$2));
+    final slices = <(String, double)>[
+      ...alloc.take(5),
+      if (alloc.length > 5)
+        ('Others', alloc.skip(5).fold(0.0, (a, x) => a + x.$2)),
+    ];
+    const onHero = Colors.white;
+    final soft = Colors.white.withValues(alpha: 0.78);
+    Widget pill(String s, Color? c) => Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.16),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Text(
+        s,
+        style: text.labelMedium?.copyWith(
+          color: c ?? onHero,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+    );
+    Color tone(double v) =>
+        v >= 0 ? const Color(0xFFA7F3D0) : const Color(0xFFFECACA);
+    return Container(
       margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('Portfolio value', style: text.labelLarge),
-            Text(
-              _rupees(total),
-              style: text.headlineMedium?.copyWith(
-                fontWeight: FontWeight.w800,
-                letterSpacing: -0.5,
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(22),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            scheme.primary,
+            Color.lerp(scheme.primary, const Color(0xFF7C3AED), 0.55)!,
+          ],
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: scheme.primary.withValues(alpha: 0.25),
+            blurRadius: 18,
+            offset: const Offset(0, 8),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Portfolio value',
+                      style: text.labelLarge?.copyWith(color: soft),
+                    ),
+                    const SizedBox(height: 2),
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        _rupees(total),
+                        style: text.headlineMedium?.copyWith(
+                          color: onHero,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -0.5,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      '${pl >= 0 ? '+' : '−'}${_rupees(pl.abs())}'
+                      '${invested > 0 ? '  (${_pct(pl / invested * 100)})' : ''}',
+                      style: text.titleSmall?.copyWith(
+                        color: tone(pl),
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    Text(
+                      'on ${_rupees(invested)} invested',
+                      style: text.bodySmall?.copyWith(color: soft),
+                    ),
+                  ],
+                ),
               ),
-            ),
-            Text(
-              '${pl >= 0 ? '+' : '−'}${_rupees(pl.abs())} '
-              '(${invested > 0 ? _pct(pl / invested * 100) : '—'}) on ${_rupees(invested)} invested',
-              style: TextStyle(
-                color: pl >= 0 ? gainColor : lossColor,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            Text(
-              xirrPct == null
-                  ? 'Add buy dates to see your yearly return (XIRR)'
-                  : 'Yearly return (XIRR): ${_pct(xirrPct!)}',
-              style: text.bodySmall,
-            ),
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              children: [
-                for (final a in HoldingAction.values)
-                  if (count(a) > 0)
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        _ActionChip(a),
-                        Text(' ×${count(a)}', style: text.bodySmall),
+              if (slices.length > 1)
+                SizedBox(
+                  width: 92,
+                  height: 92,
+                  child: PieChart(
+                    PieChartData(
+                      sectionsSpace: 2,
+                      centerSpaceRadius: 26,
+                      startDegreeOffset: -90,
+                      sections: [
+                        for (final (i, x) in slices.indexed)
+                          PieChartSectionData(
+                            value: x.$2,
+                            color: _ring[i % _ring.length],
+                            radius: 16,
+                            showTitle: false,
+                          ),
                       ],
                     ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              if (monthChange != null)
+                pill('Past month ${_pct(monthChange!)}', tone(monthChange!)),
+              pill(
+                xirrPct == null
+                    ? 'Add buy dates for XIRR'
+                    : 'XIRR ${_pct(xirrPct!)}/yr',
+                xirrPct == null ? soft : tone(xirrPct!),
+              ),
+              for (final a in HoldingAction.values)
+                if (count(a) > 0)
+                  pill('${actionStyle(a).$1} ×${count(a)}', null),
+            ],
+          ),
+          if (slices.length > 1) ...[
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 12,
+              runSpacing: 4,
+              children: [
+                for (final (i, x) in slices.indexed)
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 8,
+                        height: 8,
+                        decoration: BoxDecoration(
+                          color: _ring[i % _ring.length],
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        '${x.$1.length > 14 ? '${x.$1.substring(0, 13)}…' : x.$1} ${total > 0 ? (x.$2 / total * 100).round() : 0}%',
+                        style: text.labelSmall?.copyWith(color: soft),
+                      ),
+                    ],
+                  ),
               ],
             ),
           ],
-        ),
+        ],
       ),
     );
   }
 }
 
-/// Portfolio quality, risk, performance vs the market and dividend income.
 class _HealthCard extends ConsumerWidget {
   const _HealthCard({
     required this.rows,
@@ -783,407 +933,6 @@ class _HoldingTileState extends State<_HoldingTile> {
           ),
         ),
       ),
-    );
-  }
-}
-
-/// Add a purchase (a new holding, or another lot of one you already own).
-class _AddLotDialog extends ConsumerStatefulWidget {
-  const _AddLotDialog();
-
-  @override
-  ConsumerState<_AddLotDialog> createState() => _AddLotDialogState();
-}
-
-class _AddLotDialogState extends ConsumerState<_AddLotDialog> {
-  String? _symbol;
-  DateTime? _date;
-  final _qty = TextEditingController();
-  final _price = TextEditingController();
-
-  @override
-  void dispose() {
-    _qty.dispose();
-    _price.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final companies =
-        ref.watch(companiesProvider).value ?? const <CompanyLite>[];
-    final qty = double.tryParse(_qty.text.trim());
-    final price = double.tryParse(_price.text.trim());
-    final valid =
-        _symbol != null && qty != null && qty > 0 && price != null && price > 0;
-    return AlertDialog(
-      title: const Text('Add a holding'),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Autocomplete<CompanyLite>(
-              displayStringForOption: (c) => '${c.name} (${c.symbol})',
-              optionsBuilder: (v) {
-                final q = v.text.trim().toLowerCase();
-                if (q.isEmpty) return const Iterable<CompanyLite>.empty();
-                return companies
-                    .where(
-                      (c) =>
-                          c.symbol.toLowerCase().contains(q) ||
-                          c.name.toLowerCase().contains(q),
-                    )
-                    .take(8);
-              },
-              onSelected: (c) => setState(() => _symbol = c.symbol),
-              fieldViewBuilder: (context, controller, focus, _) => TextField(
-                controller: controller,
-                focusNode: focus,
-                decoration: const InputDecoration(labelText: 'Stock'),
-              ),
-            ),
-            TextField(
-              controller: _qty,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-              ),
-              decoration: const InputDecoration(labelText: 'Quantity'),
-              onChanged: (_) => setState(() {}),
-            ),
-            TextField(
-              controller: _price,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-              ),
-              decoration: const InputDecoration(
-                labelText: 'Average buy price (₹)',
-              ),
-              onChanged: (_) => setState(() {}),
-            ),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    _date == null
-                        ? 'Buy date (for returns & tax)'
-                        : 'Bought ${_date!.toIso8601String().substring(0, 10)}',
-                  ),
-                ),
-                TextButton(
-                  onPressed: () async {
-                    final d = await showDatePicker(
-                      context: context,
-                      firstDate: DateTime(2000),
-                      lastDate: DateTime.now(),
-                      initialDate: _date ?? DateTime.now(),
-                    );
-                    if (d != null) setState(() => _date = d);
-                  },
-                  child: const Text('Pick date'),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: valid
-              ? () => Navigator.pop(context, (_symbol!, Lot(qty, price, _date)))
-              : null,
-          child: const Text('Save'),
-        ),
-      ],
-    );
-  }
-}
-
-/// Edit a holding: target %, its lots, or remove it.
-class _EditDialog extends ConsumerStatefulWidget {
-  const _EditDialog(this.holding);
-  final Holding holding;
-
-  @override
-  ConsumerState<_EditDialog> createState() => _EditDialogState();
-}
-
-class _EditDialogState extends ConsumerState<_EditDialog> {
-  late List<Lot> _lots = [...widget.holding.lots];
-  late List<Lot> _sales = [...widget.holding.sales];
-  final _sellQty = TextEditingController();
-  final _sellPrice = TextEditingController();
-  DateTime _sellDate = DateTime.now();
-  String? _sellError;
-  late final _note = TextEditingController(text: widget.holding.note ?? '');
-  static const _defaults = {
-    'sales': 15.0,
-    'profit': 15.0,
-    'gs': 60.0,
-    'margin': 0.0,
-    'flags': 0.0,
-  };
-  late final Map<String, bool> _on = {
-    for (final k in _defaults.keys)
-      k: widget.holding.rules.any((r) => r.kind == k),
-  };
-  late final Map<String, TextEditingController> _val = {
-    for (final e in _defaults.entries)
-      e.key: TextEditingController(
-        text:
-            (widget.holding.rules
-                        .where((r) => r.kind == e.key)
-                        .firstOrNull
-                        ?.value ??
-                    e.value)
-                .toStringAsFixed(0),
-      ),
-  };
-  late final _target = TextEditingController(
-    text: widget.holding.targetPct?.toString() ?? '',
-  );
-
-  void _addSale() {
-    final q = double.tryParse(_sellQty.text.trim());
-    final p = double.tryParse(_sellPrice.text.trim());
-    final held =
-        _lots.fold<double>(0, (a, l) => a + l.quantity) -
-        _sales.fold<double>(0, (a, l) => a + l.quantity);
-    setState(() {
-      if (q == null || q <= 0 || p == null || p <= 0) {
-        _sellError = 'Enter the quantity and price sold';
-      } else if (q > held + 1e-9) {
-        _sellError = 'You hold only ${held.toStringAsFixed(0)} shares';
-      } else {
-        _sales = [..._sales, Lot(q, p, _sellDate)];
-        _sellQty.clear();
-        _sellPrice.clear();
-        _sellError = null;
-      }
-    });
-  }
-
-  @override
-  void dispose() {
-    _sellQty.dispose();
-    _sellPrice.dispose();
-    _target.dispose();
-    _note.dispose();
-    for (final c in _val.values) {
-      c.dispose();
-    }
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final text = Theme.of(context).textTheme;
-    return AlertDialog(
-      title: Text('Edit ${widget.holding.symbol}'),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            TextField(
-              controller: _target,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-              ),
-              decoration: const InputDecoration(
-                labelText: 'Target % of portfolio (optional)',
-                helperText: 'Used to suggest trimming or topping up',
-              ),
-            ),
-            const SizedBox(height: 12),
-            Text('Your thesis', style: text.labelLarge),
-            TextField(
-              controller: _note,
-              maxLines: 2,
-              decoration: const InputDecoration(
-                hintText: 'Why you bought it (optional)',
-              ),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              'Alert me (Review) if this stops being true:',
-              style: text.bodySmall,
-            ),
-            for (final k in _defaults.keys)
-              Row(
-                children: [
-                  Checkbox(
-                    value: _on[k],
-                    onChanged: (v) => setState(() => _on[k] = v ?? false),
-                  ),
-                  Expanded(
-                    child: Text(ThesisRule.labels[k]!, style: text.bodySmall),
-                  ),
-                  if (k != 'margin' && k != 'flags')
-                    SizedBox(
-                      width: 52,
-                      child: TextField(
-                        controller: _val[k],
-                        enabled: _on[k],
-                        keyboardType: TextInputType.number,
-                        decoration: InputDecoration(
-                          isDense: true,
-                          suffixText: k == 'gs' ? '' : '%',
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            const SizedBox(height: 12),
-            Text('Purchases', style: text.labelLarge),
-            for (final (i, l) in _lots.indexed)
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      '${l.quantity} @ ₹${l.price}${l.date != null ? ' on ${l.date!.toIso8601String().substring(0, 10)}' : ' (no date)'}',
-                      style: text.bodySmall,
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: 'Remove this purchase',
-                    icon: const Icon(Icons.close, size: 18),
-                    onPressed: _lots.length > 1
-                        ? () => setState(() => _lots = [..._lots]..removeAt(i))
-                        : null,
-                  ),
-                ],
-              ),
-            const SizedBox(height: 12),
-            Text('Sales', style: text.labelLarge),
-            Text(
-              'Matched to your oldest shares first, as tax rules count it.',
-              style: text.bodySmall,
-            ),
-            for (final (i, l) in _sales.indexed)
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'Sold ${l.quantity} @ ₹${l.price}${l.date != null ? ' on ${l.date!.toIso8601String().substring(0, 10)}' : ''}',
-                      style: text.bodySmall,
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: 'Remove this sale',
-                    icon: const Icon(Icons.close, size: 18),
-                    onPressed: () =>
-                        setState(() => _sales = [..._sales]..removeAt(i)),
-                  ),
-                ],
-              ),
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _sellQty,
-                    keyboardType: const TextInputType.numberWithOptions(
-                      decimal: true,
-                    ),
-                    decoration: const InputDecoration(
-                      isDense: true,
-                      labelText: 'Qty sold',
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: TextField(
-                    controller: _sellPrice,
-                    keyboardType: const TextInputType.numberWithOptions(
-                      decimal: true,
-                    ),
-                    decoration: const InputDecoration(
-                      isDense: true,
-                      labelText: 'Price ₹',
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            Row(
-              children: [
-                TextButton.icon(
-                  icon: const Icon(Icons.event, size: 18),
-                  label: Text(_sellDate.toIso8601String().substring(0, 10)),
-                  onPressed: () async {
-                    final d = await showDatePicker(
-                      context: context,
-                      initialDate: _sellDate,
-                      firstDate: DateTime(2000),
-                      lastDate: DateTime.now(),
-                    );
-                    if (d != null) setState(() => _sellDate = d);
-                  },
-                ),
-                const Spacer(),
-                OutlinedButton(
-                  onPressed: _addSale,
-                  child: const Text('Record sale'),
-                ),
-              ],
-            ),
-            if (_sellError != null)
-              Text(
-                _sellError!,
-                style: text.bodySmall?.copyWith(
-                  color: Theme.of(context).colorScheme.error,
-                ),
-              ),
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () async {
-            await ref
-                .read(holdingsProvider.notifier)
-                .remove(widget.holding.symbol);
-            if (context.mounted) Navigator.pop(context);
-          },
-          child: const Text('Remove holding'),
-        ),
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: () async {
-            final t = double.tryParse(_target.text.trim());
-            await ref
-                .read(holdingsProvider.notifier)
-                .upsert(
-                  widget.holding.copyWith(
-                    lots: _lots,
-                    sales: _sales,
-                    targetPct: t,
-                    clearTarget: t == null,
-                    note: _note.text.trim(),
-                    rules: [
-                      for (final k in _defaults.keys)
-                        if (_on[k] == true)
-                          ThesisRule(
-                            k,
-                            double.tryParse(_val[k]!.text.trim()) ??
-                                _defaults[k]!,
-                          ),
-                    ],
-                  ),
-                );
-            if (context.mounted) Navigator.pop(context);
-          },
-          child: const Text('Save'),
-        ),
-      ],
     );
   }
 }

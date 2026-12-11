@@ -571,21 +571,27 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Add a holding').last);
     await tester.pumpAndSettle();
-    await tester.enterText(find.widgetWithText(TextField, 'Stock'), 'HDFC');
+    // Full-screen "Add a stock" page: search, pick, quantity, price.
+    expect(find.text('Add a stock'), findsOneWidget);
+    await tester.enterText(find.byType(TextField).first, 'HDFC');
     await tester.pumpAndSettle();
-    await tester.tap(find.textContaining('HDFC Bank').last);
+    await tester.tap(find.text('HDFC Bank').last);
     await tester.pumpAndSettle();
+    expect(find.text('Growth Score'), findsOneWidget); // stock snapshot
     await tester.enterText(find.widgetWithText(TextField, 'Quantity'), '10');
+    await tester.enterText(find.widgetWithText(TextField, 'Price (₹)'), '1500');
+    await tester.pumpAndSettle();
+    expect(find.text('Summary'), findsOneWidget);
+    // By amount: ₹15,000 at ₹1,500 = 10 shares.
+    await tester.tap(find.text('By amount ₹'));
+    await tester.pumpAndSettle();
     await tester.enterText(
-      find.widgetWithText(TextField, 'Average buy price (₹)'),
-      '1500',
+      find.widgetWithText(TextField, 'Amount (₹)'),
+      '15000',
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Pick date')); // today: Performance has a chart
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('OK'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Save'));
+    expect(find.textContaining('Add 10 shares'), findsOneWidget);
+    await tester.tap(find.textContaining('Add 10 shares'));
     await tester.pumpAndSettle();
     expect(find.text('Portfolio'), findsWidgets);
     await tester.scrollUntilVisible(
