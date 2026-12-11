@@ -1910,3 +1910,53 @@ def test_outlook_backfill_records_concall_facts(tmp_path, monkeypatch):
     assert oh["2025-11-10"]["ob"] == 2.0                      # the live entry's numbers are kept
     assert oh["2025-08-10"]["tn"] == 0 and oh["2025-08-10"]["gd"] == 0
     assert oh["2025-11-10"].get("gr") == 27.5                  # guided 25-30%
+
+
+def test_portfolio_index_history_price_chunks_and_growth_alerts(tmp_path):
+    import base64, json, zlib
+    import run
+    import weekly as wk
+    st = LocalStore(tmp_path)
+    p = run.Pipeline(st, None, None, {"ABC": {"name": "Abc Ltd"}, "XYZ": {"name": "Xyz Ltd"}}, 1)
+    p.today = date(2026, 12, 11)
+    p.INDEX_YEARS = 0  # just this year's last few weeks
+
+    class FakeNse:
+        def download(self, url):
+            d = url.rsplit("_", 1)[1][:8]
+            if d.startswith("04"):  # a holiday Friday: no file
+                import requests
+                r = requests.Response(); r.status_code = 404
+                raise requests.HTTPError(response=r)
+            return ("Index Name,Index Date,Open Index Value,High Index Value,Low Index Value,Closing Index Value\n"
+                    f"Nifty 50,{d},1,1,1,25719.45\nNifty Smallcap 250,{d},1,1,1,18130.7\nNifty Bank,{d},1,1,1,5\n").encode()
+    p.nse = FakeNse()
+    p.today = date(2026, 12, 11)
+    st.set("meta/indices", {"weeks": ["2026-11-20"], "n50": [25000.0], "sc250": [18000.0], "mc250": [None], "n500": [None]})
+    p.process_index_history(minutes=1)
+    ix = st.get("meta/indices")
+    assert ix["weeks"] == ["2026-11-20", "2026-11-27", "2026-12-03"]   # holiday Friday -> Thursday
+    assert ix["n50"][-1] == 25719.45 and ix["sc250"][-1] == 18130.7 and ix["mc250"][-1] is None
+
+    # Compact weekly prices: each stock in the chunk the app will look in.
+    doc = {"weeks": [], "names": {}, "data": {}}
+    wk.add_week(doc, "2026-11-27", {"K1": [100, 5], "K2": [50, 3]}, {"K1": "ABC", "K2": "XYZ"})
+    wk.add_week(doc, "2026-12-04", {"K1": [110, 5]}, {"K1": "ABC"})
+    st.set("pricesWeekly/2026q4", wk.pack(doc))
+    p.state["pw"] = {"next": "2026-12-07"}
+    p.process_price_chunks()
+    k = run.Pipeline.px_chunk("ABC")
+    c = st.get(f"meta/pxw{k}")
+    data = json.loads(zlib.decompress(base64.b64decode(c["blob"])))
+    assert c["weeks"] == ["2026-11-27", "2026-12-04"] and data["ABC"] == [100, 110]
+    assert run.Pipeline.px_chunk("ABC") == sum(map(ord, "ABC")) % 8
+
+    # Alerts: growth falls below 25%, guidance cut (baseline first).
+    sent = []
+    class N:
+        def send(self, sym, title, body, data): sent.append((sym, title))
+    p.notify = N()
+    p._growth_alerts([{"s": "ABC", "rgt": 30, "gd": 0}, {"s": "XYZ", "rgt": 40, "gd": 0}])
+    assert sent == []
+    p._growth_alerts([{"s": "ABC", "rgt": 18, "gd": 0}, {"s": "XYZ", "rgt": 40, "gd": -1}])
+    assert ("ABC", "Abc Ltd: sales growth slowed to 18%") in sent and ("XYZ", "Xyz Ltd: management cut guidance") in sent

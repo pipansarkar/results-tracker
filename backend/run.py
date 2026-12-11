@@ -1446,6 +1446,137 @@ class Pipeline:
             st["last"] = dict(builder.last)
         log.info("SME weekly prices: %d weeks merged, next %s", added, st["next"])
 
+    INDEX_URL = "https://nsearchives.nseindia.com/content/indices/ind_close_all_{d}.csv"
+    INDEX_KEYS = {"Nifty 50": "n50", "Nifty Smallcap 250": "sc250", "Nifty Microcap 250": "mc250",
+                  "Nifty 500": "n500"}
+    INDEX_YEARS = 3
+
+    def process_index_history(self, minutes: float = 3) -> None:
+        """meta/indices: weekly closes (last trading day of each week) of
+        Nifty 50, Smallcap 250, Microcap 250 and Nifty 500 for 3 years, from
+        NSE's public daily index file. Backfills oldest first, then adds each
+        finished week."""
+        import csv
+        import io
+        import requests
+        import time as _t
+        import weekly as wk
+
+        doc = self.store.get("meta/indices") or {"weeks": [], **{k: [] for k in self.INDEX_KEYS.values()}}
+        start = self.today.replace(year=self.today.year - self.INDEX_YEARS)
+        nxt = date.fromisoformat(doc["weeks"][-1]) + timedelta(days=1) if doc["weeks"] else \
+            start - timedelta(days=start.weekday())
+        days = wk.pending_days(nxt, self.today)
+        if not days:
+            return
+        deadline = _t.time() + minutes * 60
+        added, i = 0, 0
+        while i < len(days) and _t.time() < deadline:
+            monday = days[i]
+            week = [d for d in days[i:i + 5] if d - monday < timedelta(days=5)]
+            got = None
+            for d in reversed(week):  # the week's last trading day
+                try:
+                    raw = self.nse.download(self.INDEX_URL.format(d=d.strftime("%d%m%Y")))
+                except requests.HTTPError as e:
+                    if e.response is not None and e.response.status_code == 404:
+                        continue  # holiday
+                    raise
+                vals = {}
+                for r in csv.DictReader(io.StringIO(raw.decode("utf-8", "replace"))):
+                    k = self.INDEX_KEYS.get((r.get("Index Name") or "").strip())
+                    try:
+                        if k:
+                            vals[k] = round(float(r["Closing Index Value"]), 2)
+                    except (KeyError, ValueError):
+                        pass
+                if vals:
+                    got = (d, vals)
+                    break
+            if got:
+                doc["weeks"].append(got[0].isoformat())
+                for k in self.INDEX_KEYS.values():
+                    doc.setdefault(k, []).append(got[1].get(k))
+                added += 1
+            i += len(week)
+        if added:
+            self.store.set("meta/indices", doc)
+        log.info("index history: %d weeks added (%d stored)", added, len(doc["weeks"]))
+
+    PX_CHUNKS = 8
+    PX_WEEKS = 156
+
+    @staticmethod
+    def px_chunk(sym: str, n: int = 8) -> int:
+        """Which meta/pxw doc holds a stock (the app uses the same rule)."""
+        return sum(ord(c) for c in sym) % n
+
+    def process_price_chunks(self) -> None:
+        """meta/pxw/{0..7}: 3 years of weekly split-adjusted closes for every
+        stock, compressed, so the app can chart your portfolio vs an index
+        reading only the few docs that hold your stocks. Rebuilt weekly."""
+        import base64
+        import json
+        import zlib
+        import weekly as wk
+
+        last = (self.state.get("pw") or {}).get("next")
+        if not last or self.state.get("pxwBuilt") == last:
+            return  # no new week since the last build
+        w = wk.Weekly.load(self.store)
+        if len(w.weeks) < 2:
+            return
+        weeks = w.weeks[-self.PX_WEEKS:]
+        pos = {d: i for i, d in enumerate(weeks)}
+        chunks: List[Dict[str, list]] = [{} for _ in range(self.PX_CHUNKS)]
+        for sym in self.universe:
+            key = w.key_of.get(sym)
+            if not key:
+                continue
+            ds, cl, _ = w.series(key)
+            col = [0] * len(weeks)
+            for d, c in zip(ds, cl):
+                if d in pos:
+                    col[pos[d]] = round(c, 2)
+            if any(col):
+                chunks[self.px_chunk(sym, self.PX_CHUNKS)][sym] = col
+        for k, data in enumerate(chunks):
+            blob = base64.b64encode(zlib.compress(json.dumps(data, separators=(",", ":")).encode(), 9)).decode()
+            self.store.set(f"meta/pxw{k}", {"weeks": weeks, "blob": blob})
+        self.state["pxwBuilt"] = last
+        log.info("portfolio price history: %d stocks, %d weeks, %d docs",
+                 sum(len(c) for c in chunks), len(weeks), self.PX_CHUNKS)
+
+    def _growth_alerts(self, rows: List[Dict], cap: int = 150) -> None:
+        """Push to holders / watchers (stock topics) when a stock's 12-month
+        sales growth drops below 25% or management cuts guidance. The first
+        run only records a baseline."""
+        import picks as pk
+        prev = self.state.get("gaPrev")
+        now = {r["s"]: [1 if (r.get("rgt") or 0) >= pk.MIN_SALES_TTM else 0, 1 if r.get("gd") == -1 else 0]
+               for r in rows if r.get("rgt") is not None}
+        self.state["gaPrev"] = now
+        if not prev or self.notify is None:
+            return
+        sent = 0
+        for r in rows:
+            old, new = prev.get(r["s"]), now.get(r["s"])
+            if not old or not new:
+                continue
+            name = (self.universe.get(r["s"]) or {}).get("name", r["s"])
+            if old[0] == 1 and new[0] == 0:
+                self.notify.send(r["s"], f"{name}: sales growth slowed to {r['rgt']:.0f}%",
+                                 "Below 25% a year: the growth story may be fading", {"type": "growth"})
+                sent += 1
+            elif old[1] == 0 and new[1] == 1:
+                self.notify.send(r["s"], f"{name}: management cut guidance",
+                                 "Latest concall lowered the outlook", {"type": "guidance"})
+                sent += 1
+            if sent >= cap:
+                break
+        if sent:
+            log.info("growth alerts: %d sent", sent)
+
     ML_CACHE = Path(__file__).resolve().parent / ".mlcache" / "ml.pkl"
 
     def _ml_train(self, companies: Dict[str, Dict], sector_of: Dict[str, str]):
@@ -1898,6 +2029,10 @@ class Pipeline:
                     r["ez"] = ez
                 r.update(pk.conviction(r) or {})
             self._signal_alerts(rows)
+            try:
+                self._growth_alerts(rows)
+            except Exception as e:
+                log.warning("growth alerts failed: %s", e)
             self.state["gRepairFirst"] = [r["s"] for r in rows
                                           if any(r.get(k) is not None and r[k] <= 3 for k in ("gr", "gp"))]
             # Weekly news check: stocks near the picker list, plus your
@@ -3185,6 +3320,13 @@ def main() -> None:
                 pipe.process_weekly_prices(minutes=min(float(os.environ.get("WEEKLY_MINUTES", "6")), left() - 8))
             except Exception as e:
                 log.warning("weekly prices failed: %s", e)
+            pipe.save_state()
+        if not symbols and left() > 8:
+            try:  # Portfolio > Performance: index history + compact weekly prices
+                pipe.process_index_history(minutes=min(3.0, left() - 6))
+                pipe.process_price_chunks()
+            except Exception as e:
+                log.warning("portfolio price history failed: %s", e)
             pipe.save_state()
         if not symbols and left() > 10:
             try:  # insider trades + bulk/block deals since 2018 (fills over a few days)
