@@ -41,33 +41,33 @@ HORIZON_WEEKS = 52
 EMBARGO_DAYS = 31
 MIN_MCAP_THEN = 100.0
 SEEDS = (0, 1, 2)
-GATE = {"folds": 8, "ic": 0.03, "positive": 0.7, "beats_gs": 0.6}
+# Real skill on unseen years. Beating the Growth Score isn't required since
+# the inputs were narrowed to growth + outlook (your call, 2026-12-11).
+GATE = {"folds": 8, "ic": 0.03, "positive": 0.7, "beats_gs": 0.0}
 
 # name, monotonic direction (+1 may only help, -1 may only hurt, 0 free)
+# Your call (2026-12-11): growth, 1-year growth consistency, management's
+# outlook (guidance, concalls, analyst / investor meets) and safety only;
+# no valuation, price, ownership, sector or macro inputs, and no reward for
+# high profitability (ROCE / margin level).
 FEATURES: List[Tuple[str, int]] = [
+    # growth and its consistency (sq4 / pq4: quarters of the last 4 with
+    # sales up 15%+ / profit up 10%+)
     ("rgt", 1), ("pgt", 1), ("rg", 0), ("pg", 0), ("cons", 1), ("ac", 0), ("pac", 0),
-    ("mt", 1), ("ol", 0), ("ag", -1), ("r3y", 1), ("p3y", 1),
-    ("ret", 1), ("de", 0), ("ebm", 0), ("npm", 0),
-    ("ey", 1), ("bp", 1), ("pe_rel", 0), ("logmc", 0),
-    ("m1", 0), ("m3", 0), ("m6", 0), ("m12", 0), ("hi52", 0), ("lo52", 0), ("vol", 0), ("logliq", 0),
-    ("sg", 1), ("sp", 1), ("sm6", 0),
-    ("ph", 0), ("ih", 0), ("pl", -1),
-    # red flags / compounding / smart money (quality.py, flows.py)
-    ("cc", 1), ("rdd", 0), ("idd", 0), ("dil3", -1), ("iroce", 1), ("gyrs", 1), ("inst", 0), ("pld", -1),
-    ("pb12", 0), ("ib12", 0), ("inst6", 0), ("star12", 0),
-    ("sue", 1), ("eacc", 0),
-    # macro / global: sector sensitivity x the last 6 months' move (macro.py)
-    ("xcrude", 0), ("xinr", 0), ("xus10", 0), ("xin10", 0), ("srel", 0),
+    ("sq4", 1), ("pq4", 1), ("r3y", 1), ("p3y", 1), ("gyrs", 1), ("sue", 1), ("eacc", 0),
+    ("mt", 1), ("ol", 0),
+    # safety (accounting / balance-sheet red flags)
+    ("ag", -1), ("de", 0), ("cc", 1), ("rdd", 0), ("idd", 0), ("dil3", -1),
     # management's outlook as it stood then (companies/{sym}.oh, one entry per
-    # concall): guided growth, order book (years of sales), capex (% of fixed
-    # assets), capacity added (%), growth target; the forward growth estimate
-    # and PEG on it (picks.forward). Missing before calls were summarised -
-    # the trees learn from where they exist.
-    ("gr", 0), ("ob", 0), ("cx", 0), ("ce", 0), ("tg", 0), ("fg", 0), ("peg", 0),
-    # guidance revision: guided growth now minus at the call before (raised
-    # guidance / upward revisions predict returns in India, S&P DJI research)
-    ("grd", 0),
+    # concall / analyst meet): guided growth and its revision vs the call
+    # before (upward revisions predict returns in India, S&P DJI), guidance
+    # raised / cut, tone, raises in a row, calls a year, order book (years of
+    # sales), capex (% of fixed assets), capacity added, growth target, and
+    # the forward growth estimate (picks.forward).
+    ("gr", 0), ("grd", 0), ("gd", 0), ("tn", 0), ("gup", 0), ("calls12", 0),
+    ("ob", 0), ("cx", 0), ("ce", 0), ("tg", 0), ("fg", 0),
 ]
+OUTLOOK_KEYS = ("gr", "ob", "cx", "ce", "tg", "gd", "tn", "gup", "calls12")
 OUTLOOK_DAYS = 200  # an outlook older than this (no newer call) doesn't count
 DOUBLE_WEEKS = 104
 GATE_2X = {"folds": 6, "lift": 1.5, "beats_base": 0.8}
@@ -165,7 +165,7 @@ def outlook_asof(oh: Optional[List[Dict]], t: str) -> Dict:
     if not known:
         return {}
     e = max(known, key=lambda e: e["d"])
-    out = {k: e[k] for k in ("gr", "ob", "cx", "ce", "tg") if e.get(k) is not None}
+    out = {k: e[k] for k in OUTLOOK_KEYS if e.get(k) is not None}
     before = [x for x in oh if (x.get("d") or "") < e["d"] and x.get("gr") is not None]
     if e.get("gr") is not None and before:
         out["grd"] = round(e["gr"] - max(before, key=lambda x: x["d"])["gr"], 1)

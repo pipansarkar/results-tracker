@@ -1983,7 +1983,7 @@ class Pipeline:
         except Exception as e:
             log.warning("saved screens failed: %s", e)
 
-    OH_KEYS = ("gr", "ob", "cx", "ce", "tg")
+    OH_KEYS = ("gr", "ob", "cx", "ce", "tg", "gd", "tn", "gup", "calls12")  # = ml.OUTLOOK_KEYS
 
     def _record_outlook(self, rows: List[Dict], companies: Dict[str, Dict]) -> None:
         """companies/{sym}.oh: management's outlook per concall date (guided
@@ -2022,7 +2022,7 @@ class Pipeline:
         import time as _t
         from summarize import QuotaExceeded
 
-        st = self.state.setdefault("ohFill", {"done": []})
+        st = self.state.setdefault("ohFill2", {"done": []})  # 2: + tone, guidance raised / cut, calls a year
         if st.get("finished") or self.state.get("numbersQueue"):
             return  # latest calls first
         day = self.today.isoformat()
@@ -2040,19 +2040,27 @@ class Pipeline:
             asks, pending = [], {}
             for sym in batch:
                 doc = self.store.get(f"companies/{sym}") or {}
-                have = {e.get("d") for e in doc.get("oh") or []}
                 calls = [c for _, c in self.store.list(f"companies/{sym}/concalls")
-                         if c.get("v", 1) >= 2 and c.get("date") and (c["date"][:10] not in have)]
+                         if c.get("v", 1) >= 2 and c.get("date")]
                 if not calls:
                     continue
                 items = [x for _, x in self.store.list(f"companies/{sym}/guidance")]
+                all_dates = [date.fromisoformat(x["date"][:10]) for x in calls]
+                streak = 0
                 for c in sorted(calls, key=lambda c: c["date"])[-8:]:
                     cid = c.get("id") or c.get("period")
+                    # What that call said: tone, guidance raised / cut, raises in a row, calls a year.
+                    dirs = {x.get("direction") for x in c.get("guidanceDiff") or []}
+                    gdir = -1 if "cut" in dirs else 1 if "raised" in dirs else 0 if dirs & {"reiterated", "new"} else None
+                    streak = streak + 1 if gdir == 1 else 0
+                    cd = date.fromisoformat(c["date"][:10])
+                    talk = {"tn": gd._TONE.get(c.get("tone")), "gd": gdir, "gup": streak or None,
+                            "calls12": sum(1 for x in all_dates if 0 <= (cd - x).days <= 365)}
                     gv = [m for m in (gd._mid(i) for i in items if i.get("metric") == "revenue_growth_yoy"
                                       and (i.get("callId") or i.get("madeIn")) == cid) if m is not None]
                     key = f"{sym}|{cid}"
                     nums = cn.from_call(c)
-                    pending[key] = (sym, c["date"][:10], max(gv) if gv else None, nums, doc)
+                    pending[key] = (sym, c["date"][:10], max(gv) if gv else None, nums, doc, talk)
                     if nums.get("needsAi"):
                         asks.append({"symbol": key, "name": self.universe[sym]["name"], "notes": cn.notes(c)})
             plans: Dict[str, Dict] = {}
@@ -2065,20 +2073,21 @@ class Pipeline:
                 except Exception as e:
                     log.warning("outlook backfill batch failed: %s", e)
             by_sym: Dict[str, List[Dict]] = {}
-            for key, (sym, d, gr, nums, doc) in pending.items():
+            for key, (sym, d, gr, nums, doc, talk) in pending.items():
                 nums = {**nums, **plans.get(key, {})}
                 qs = [q for q in doc.get("quarters") or [] if q.get("endDate", "9") < d]
                 rev = metrics._ttm(qs, "revenue", 0) if qs else None
                 e = {"d": d, **({"gr": round(gr, 1)} if gr is not None else {}),
-                     **gw.visibility(nums, qs, {"rev": rev})}
+                     **gw.visibility(nums, qs, {"rev": rev}),
+                     **{k: v for k, v in talk.items() if v is not None}}
                 e = {k: v for k, v in e.items() if k == "d" or k in self.OH_KEYS}
                 if len(e) > 1:
                     by_sym.setdefault(sym, []).append(e)
             for sym, es in by_sym.items():
                 doc = pending[next(k for k in pending if k.startswith(sym + "|"))][4]
                 merged = {e["d"]: e for e in (doc.get("oh") or [])}
-                for e in es:
-                    merged.setdefault(e["d"], e)
+                for e in es:  # older entries gain the concall facts; live ones keep their numbers
+                    merged[e["d"]] = {**e, **merged.get(e["d"], {})}
                 self.store.set(f"companies/{sym}", {"oh": [merged[d] for d in sorted(merged)][-16:]}, merge=True)
             st["done"] += batch
             st["n"] += len(batch)

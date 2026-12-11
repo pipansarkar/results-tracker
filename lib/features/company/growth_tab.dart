@@ -415,6 +415,19 @@ const mlReasonLabels = {
   'ph': 'promoter holding change',
   'ih': 'institutional holding change',
   'pl': 'promoter pledge',
+  'sq4': 'quarters of 15%+ sales growth (last 4)',
+  'pq4': 'quarters of 10%+ profit growth (last 4)',
+  'gr': 'growth guided by management',
+  'grd': 'guidance raised vs the call before',
+  'gd': 'guidance raised / cut',
+  'tn': 'management tone on the concall',
+  'gup': 'guidance raised call after call',
+  'calls12': 'concalls & analyst meets a year',
+  'ob': 'order book',
+  'cx': 'capex plan',
+  'ce': 'capacity being added',
+  'tg': 'growth target',
+  'fg': 'expected next-year growth',
 };
 
 class _MlCard extends StatelessWidget {

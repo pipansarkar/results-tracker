@@ -1543,7 +1543,7 @@ def test_macro_features_use_sector_sensitivity_without_lookahead():
     assert betas["Oil"]["crude"] > 0 > betas["Paints"]["crude"]     # oil gains, paints lose when crude rises
     early = snaps[months[5]]["O0"]["xcrude"]
     assert early is None                                              # too little history yet: no look-ahead
-    assert all(n in ml.NAMES for n in mc.FEATURES)
+    assert not any(n in ml.NAMES for n in mc.FEATURES)  # macro inputs left out of the model (your call)
     ics = ml.feature_ics({months[0]: {}}, {}, mc.FEATURES)
     assert ics == {n: None for n in mc.FEATURES}
 
@@ -1864,7 +1864,12 @@ def test_ml_sees_the_outlook_known_then_and_sme_weeks_merge():
     assert ml.outlook_asof(oh, "2025-07-31") == {"gr": 25, "ob": 2.5}   # only what was known then
     assert ml.outlook_asof(oh, "2025-09-30") == {"gr": 30, "cx": 40, "grd": 5}  # guidance raised 25 -> 30
     assert ml.outlook_asof(oh, "2026-06-30") == {}                       # too old
-    assert {"gr", "ob", "cx", "fg", "peg"} <= set(ml.NAMES)
+    assert {"gr", "grd", "gd", "tn", "calls12", "ob", "cx", "fg", "sq4"} <= set(ml.NAMES)
+    # No valuation, price, ownership, sector or macro inputs; no profitability level.
+    assert not {"peg", "ey", "bp", "pe_rel", "logmc", "m6", "m12", "hi52", "ph", "ib12", "inst", "sg", "sm6",
+                "xcrude", "ret", "ebm", "npm", "iroce"} & set(ml.NAMES)
+    tone = [{"d": "2025-05-20", "gr": 25, "tn": 1, "gd": 1, "calls12": 4}]
+    assert ml.outlook_asof(tone, "2025-06-30") == {"gr": 25, "tn": 1, "gd": 1, "calls12": 4}
     doc = {"weeks": ["2025-01-03", "2025-01-10"], "names": {}, "data": {"A": [[10, 5], [11, 5]]}}
     assert wk.merge_week(doc, "2025-01-10", {"S": [50, 1]}, {"S": "SMESTK"})
     assert doc["data"]["S"] == [0, [50, 1]] and doc["names"]["S"] == "SMESTK"
@@ -1883,3 +1888,25 @@ def test_ml_picker_must_also_beat_the_market_live():
     winning = [m("2027-01-01", 8, 3), m("2027-02-01", 6, 4), m("2027-03-01", 1, 2)]
     assert pk.ml_live_ok(winning, today)
     assert pk.ml_live_ok(losing + [{**x, "kind": "rules"} for x in losing], date(2027, 12, 1)) is False
+
+
+def test_outlook_backfill_records_concall_facts(tmp_path, monkeypatch):
+    import run
+    import call_numbers as cn
+    st = LocalStore(tmp_path)
+    p = run.Pipeline(st, None, None, {"ABC": {"name": "Abc Ltd"}}, 1)
+    p.today = date(2026, 12, 11)
+    st.set("companies/ABC", {"quarters": [{"period": "Q2FY26", "endDate": "2025-09-30", "revenue": 100}],
+                             "oh": [{"d": "2025-11-10", "ob": 2.0}]})
+    st.set("companies/ABC/concalls/Q1FY26", {"v": 3, "id": "Q1FY26", "date": "2025-08-10", "tone": "neutral",
+                                              "guidanceDiff": [{"direction": "reiterated"}]})
+    st.set("companies/ABC/concalls/Q2FY26", {"v": 3, "id": "Q2FY26", "date": "2025-11-10", "tone": "positive",
+                                              "guidanceDiff": [{"direction": "raised"}]})
+    st.set("companies/ABC/guidance/Q2FY26-0", {"metric": "revenue_growth_yoy", "callId": "Q2FY26", "low": 25, "high": 30})
+    monkeypatch.setattr(cn, "extract", lambda asks, api_key=None: {})
+    p.process_outlook_backfill(minutes=1)
+    oh = {e["d"]: e for e in st.get("companies/ABC")["oh"]}
+    assert oh["2025-11-10"]["tn"] == 1 and oh["2025-11-10"]["gd"] == 1 and oh["2025-11-10"]["calls12"] == 2
+    assert oh["2025-11-10"]["ob"] == 2.0                      # the live entry's numbers are kept
+    assert oh["2025-08-10"]["tn"] == 0 and oh["2025-08-10"]["gd"] == 0
+    assert oh["2025-11-10"].get("gr") == 27.5                  # guided 25-30%

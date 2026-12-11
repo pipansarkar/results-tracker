@@ -67,7 +67,10 @@ class PicksScreen extends ConsumerWidget {
               _PickerTab(
                 intro:
                     'Chosen only by the ML model, trained on 8 years of NSE '
-                    'results and prices. It ranks every stock by its odds of '
+                    'history. It looks only at growth, how steady it was over the '
+                    'last year, and what management says (guidance, concalls, '
+                    'analyst meets, order book, capex), not at valuation, price, '
+                    'ownership or sector. It ranks every stock by its odds of '
                     'beating the market over 12 months, among real growers only '
                     '(sales up 25%+ a year, profitable, no red flags, no cyclicals, '
                     'no SME for now), ML score 50+ (above average). Past patterns may not repeat, so it must also '
