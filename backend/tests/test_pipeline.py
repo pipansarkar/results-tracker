@@ -1839,8 +1839,8 @@ def test_picker_values_forward_growth_peg_margin_capex_order_book():
     assert w["value"] == 0 and w["price"] == 0                       # fast growers carry high PEs: not scored
     assert w["visibility"] >= 20 and w["margin"] >= 12
     # The ML picker leaves out SME stocks for now, and illiquid ones.
-    gro = {"rgt": 25, "pgt": 22, "rg": 18, "pg": 10, "npm": 8}
-    assert not pk.ml_eligible({**gro, "rgt": 18, "ml": 90, "mc": 300, "liq": 2})    # under 20% sales growth
+    gro = {"rgt": 28, "pgt": 22, "rg": 18, "pg": 10, "npm": 8}
+    assert not pk.ml_eligible({**gro, "rgt": 22, "ml": 90, "mc": 300, "liq": 2})    # under 25% sales growth
     assert pk.ml_eligible({**gro, "pgt": 5, "ml": 90, "mc": 300, "liq": 2})         # sales growth is what counts
     assert not pk.ml_eligible({**gro, "ml": 70, "sme": 1, "mc": 300, "liq": 5})
     assert not pk.ml_eligible({**gro, "ml": 70, "mc": 300, "liq": 0.3})

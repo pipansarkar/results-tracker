@@ -44,7 +44,7 @@ MIN_W, MAX_W = 3, 60
 FLOORS = {"growth": 30.0, "visibility": 20.0, "margin": 12.0, "mgmt": 12.0}
 N_PICKS = 25
 # Bump when the picking rules change: the current month's list is then remade.
-RULES = "2026-12-11 v42 ML picker: sales 20%+ YoY, score 70+, no padding"
+RULES = "2026-12-11 v43 ML picker: sales 25%+ YoY, score 70+, no padding"
 LESSON_DAYS = 180
 PART_LABELS = {"growth": "growth", "compound": "compounding", "smart": "smart-money buying",
                "undiscovered": "under-discovered", "price": "price strength", "mgmt": "management",
@@ -456,11 +456,11 @@ def eligible(r: Dict, history: bool = False) -> bool:
 
 
 ML_MIN_SCORE = 70  # the ML picker never fills its list with weak scores
-ML_MIN_GROWTH = 20.0  # % YoY sales growth (12 months)
+ML_MIN_GROWTH = 25.0  # % YoY sales growth (12 months), your choice 2026-12-11
 
 
 def ml_grower(r: Dict) -> bool:
-    """Real, current growth: sales up 20%+ over the last 12 months (your
+    """Real, current growth: sales up 25%+ over the last 12 months (your
     call, 2026-12-11: sales growth, not profit), the latest quarter still
     growing; safety only on profit: profitable and not collapsing."""
     g = r.get
