@@ -44,7 +44,7 @@ MIN_W, MAX_W = 3, 60
 FLOORS = {"growth": 30.0, "visibility": 20.0, "margin": 12.0, "mgmt": 12.0}
 N_PICKS = 25
 # Bump when the picking rules change: the current month's list is then remade.
-RULES = "2026-12-11 v43 ML picker: sales 25%+ YoY, score 70+, no padding"
+RULES = "2026-12-11 v44 ML picker: sales 25%+ YoY, score 50+, no padding"
 LESSON_DAYS = 180
 PART_LABELS = {"growth": "growth", "compound": "compounding", "smart": "smart-money buying",
                "undiscovered": "under-discovered", "price": "price strength", "mgmt": "management",
@@ -455,7 +455,7 @@ def eligible(r: Dict, history: bool = False) -> bool:
     return soft_fails == 0 or (soft_fails == 1 and bool(g("yw")) and not history)
 
 
-ML_MIN_SCORE = 70  # the ML picker never fills its list with weak scores
+ML_MIN_SCORE = 50  # above the median stock in the model's view (your call 2026-12-11: was 70)
 ML_MIN_GROWTH = 25.0  # % YoY sales growth (12 months), your choice 2026-12-11
 
 
