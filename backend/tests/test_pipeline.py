@@ -1839,14 +1839,20 @@ def test_picker_values_forward_growth_peg_margin_capex_order_book():
     assert w["value"] == 0 and w["price"] == 0                       # fast growers carry high PEs: not scored
     assert w["visibility"] >= 20 and w["margin"] >= 12
     # The ML picker leaves out SME stocks for now, and illiquid ones.
-    assert not pk.ml_eligible({"ml": 70, "sme": 1, "mc": 300, "liq": 5})
-    assert not pk.ml_eligible({"ml": 70, "mc": 300, "liq": 0.3})
-    assert pk.ml_eligible({"ml": 70, "mc": 300, "liq": 2})
+    gro = {"rgt": 18, "pgt": 20, "rg": 15, "pg": 10, "npm": 8}
+    assert not pk.ml_eligible({**gro, "ml": 70, "sme": 1, "mc": 300, "liq": 5})
+    assert not pk.ml_eligible({**gro, "ml": 70, "mc": 300, "liq": 0.3})
+    assert pk.ml_eligible({**gro, "ml": 70, "mc": 300, "liq": 2})
+    # Growers only, strong scores only.
+    assert not pk.ml_eligible({**gro, "ml": 65, "mc": 300, "liq": 2})
+    assert not pk.ml_eligible({**gro, "rgt": 1, "ml": 90, "mc": 300, "liq": 2})     # no growth (Concor)
+    assert not pk.ml_eligible({**gro, "pg": -95, "ml": 90, "mc": 300, "liq": 2})    # profit collapse (Westlife)
+    assert not pk.ml_eligible({**gro, "npm": -3, "ml": 90, "mc": 300, "liq": 2})    # loss-making
     # ...but no cyclicals.
-    assert not pk.ml_eligible({"ml": 70, "mc": 3000, "liq": 5, "sec": "Metals & Mining"})
-    assert not pk.ml_eligible({"ml": 70, "mc": 3000, "liq": 5, "ind": "Cement & Cement Products"})
-    assert not pk.ml_eligible({"ml": 70, "mc": 3000, "liq": 5, "cyl": 1})
-    assert pk.ml_eligible({"ml": 70, "mc": 3000, "liq": 5, "ind": "Hospital"})
+    assert not pk.ml_eligible({**gro, "ml": 70, "mc": 3000, "liq": 5, "sec": "Metals & Mining"})
+    assert not pk.ml_eligible({**gro, "ml": 70, "mc": 3000, "liq": 5, "ind": "Cement & Cement Products"})
+    assert not pk.ml_eligible({**gro, "ml": 70, "mc": 3000, "liq": 5, "cyl": 1})
+    assert pk.ml_eligible({**gro, "ml": 70, "mc": 3000, "liq": 5, "ind": "Hospital"})
 
 
 def test_ml_sees_the_outlook_known_then_and_sme_weeks_merge():

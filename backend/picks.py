@@ -44,7 +44,7 @@ MIN_W, MAX_W = 3, 60
 FLOORS = {"growth": 30.0, "visibility": 20.0, "margin": 12.0, "mgmt": 12.0}
 N_PICKS = 25
 # Bump when the picking rules change: the current month's list is then remade.
-RULES = "2026-12-11 v39 ML picker: no SME for now"
+RULES = "2026-12-11 v40 ML picker: growers only (10%+), score 70+, no padding"
 LESSON_DAYS = 180
 PART_LABELS = {"growth": "growth", "compound": "compounding", "smart": "smart-money buying",
                "undiscovered": "under-discovered", "price": "price strength", "mgmt": "management",
@@ -455,6 +455,19 @@ def eligible(r: Dict, history: bool = False) -> bool:
     return soft_fails == 0 or (soft_fails == 1 and bool(g("yw")) and not history)
 
 
+ML_MIN_SCORE = 70  # the ML picker never fills its list with weak scores
+
+
+def ml_grower(r: Dict) -> bool:
+    """Real, current growth (your call, 2026-12-11: the ML list had no-growth
+    and profit-collapse stocks). Backtest, 17 out-of-sample years: a 10%+
+    gate cut losers from 20% to 17% of picks; stricter gates did worse."""
+    g = r.get
+    return ((g("rgt") if g("rgt") is not None else -99) >= 10 and (g("pgt") if g("pgt") is not None else -99) >= 5
+            and (g("rg") if g("rg") is not None else -99) >= 6 and (g("pg") if g("pg") is not None else -99) > -20
+            and (g("npm") if g("npm") is not None else -1) > 0)
+
+
 def ml_eligible(r: Dict) -> bool:
     """The ML picker chooses on its own score; only basic safety applies:
     no serious red flags, not a holding company, size cap. SME stocks
@@ -466,7 +479,8 @@ def ml_eligible(r: Dict) -> bool:
                 or is_cyclical(g("sec") or "", g("ind") or ""))
     # No SME for now (your call, 2026-12-11): the model has only 2 years of
     # SME prices and half-yearly results, so its SME scores are less reliable.
-    return (g("ml") is not None and not g("sme") and not cyclical and (g("evf") or 0) == 0 and red_flags(r) <= 1
+    return (g("ml") is not None and g("ml") >= ML_MIN_SCORE and ml_grower(r)
+            and not g("sme") and not cyclical and (g("evf") or 0) == 0 and red_flags(r) <= 1
             and not is_holding(g("ind") or "") and g("mc") is not None and g("mc") <= MAX_MCAP and liq_ok)
 
 

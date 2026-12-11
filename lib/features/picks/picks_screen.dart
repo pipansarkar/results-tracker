@@ -68,9 +68,9 @@ class PicksScreen extends ConsumerWidget {
                 intro:
                     'Chosen only by the ML model, trained on 8 years of NSE '
                     'results and prices. It ranks every stock by its odds of '
-                    'beating the market over 12 months; only basic safety '
-                    'filters apply (no red flags, no cyclicals, under ₹50,000 Cr; '
-                    'no SME for now). Past patterns may not repeat, so it must also '
+                    'beating the market over 12 months, among real growers only '
+                    '(sales up 10%+, profit growing, no red flags, no cyclicals, '
+                    'no SME for now), score 70+. Past patterns may not repeat, so it must also '
                     'beat the market live: if most of its lists trail the median '
                     'stock after 3 months, it pauses itself.',
                 date: b.mlDate,

@@ -1667,7 +1667,7 @@ class Pipeline:
             items = pk.choose(rows, "mb")
             if items:
                 self.store.set(f"picks/{month}", {"date": self.today.isoformat(), "kind": "rules", "items": items})
-            ml_items = pk.choose([r for r in rows if pk.ml_eligible(r)], "ml")
+            ml_items = pk.choose([r for r in rows if pk.ml_eligible(r)], "ml", fill=False)  # never padded
             live = pk.ml_live_ok((self.store.get("picks/summary") or {}).get("months") or [], self.today)
             if not live:
                 log.info("ML picker paused: its live lists mostly trailed the median stock")
