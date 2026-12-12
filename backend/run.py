@@ -1824,6 +1824,15 @@ class Pipeline:
             if r.get("gs") is not None and r["s"] in ref:
                 r["gsd"] = r["gs"] - ref[r["s"]]
 
+    def ml_model_date(self) -> Optional[str]:
+        """Date the saved ML model was trained (None if there is none)."""
+        import pickle
+        try:
+            with open(self.ML_CACHE, "rb") as fh:
+                return pickle.load(fh)["date"]
+        except Exception:
+            return None
+
     def process_picks(self, rows: List[Dict], hist) -> None:
         """Monthly top-20 Multibagger Potential list (and ML list once it is
         switched on), saved with entry prices; a live track record since."""
@@ -1832,6 +1841,7 @@ class Pipeline:
         from statistics import median as _median
 
         month = self.today.strftime("%Y-%m")
+        model_date = self.ml_model_date()
         if self.state.get("picksMonth") != month or self.state.get("picksRules") != pk.RULES:
             # Two separate pickers: the rules (no ML in it) and the ML model alone.
             items = pk.choose(rows, "mb")
@@ -1846,6 +1856,14 @@ class Pipeline:
                 self.store.set(f"picks/{month}-ml", {"date": self.today.isoformat(), "kind": "ml", "items": ml_items})
             self.state["picksMonth"] = month
             self.state["picksRules"] = pk.RULES
+            self.state["picksMlModel"] = model_date
+        elif model_date and self.state.get("picksMlModel") != model_date:
+            # The ML model was retrained: refresh only the ML list with its new scores.
+            ml_items = pk.choose([r for r in rows if pk.ml_eligible(r)], "ml", fill=False)
+            if ml_items and self.state.get("mlLive", True) and (self.state.get("mlEval") or {}).get("enabled"):
+                self.store.set(f"picks/{month}-ml", {"date": self.today.isoformat(), "kind": "ml", "items": ml_items})
+                log.info("ML list refreshed after retraining: %d stocks", len(ml_items))
+            self.state["picksMlModel"] = model_date
         docs = {k: v for k, v in self.store.list("picks") if k != "summary"}
         if not docs:
             return
@@ -3396,7 +3414,9 @@ def main() -> None:
                 import picks as _pk
                 # Rebuild now (not only on a new trading day) when the screener
                 # or the picking rules changed, so new picks appear right away.
-                first = (pipe.state.get("screenerV") != 10 or pipe.state.get("picksRules") != _pk.RULES) \
+                retrained = pipe.ml_model_date() not in (None, pipe.state.get("picksMlModel"))
+                first = (pipe.state.get("screenerV") != 10 or pipe.state.get("picksRules") != _pk.RULES
+                         or retrained) \
                     and pipe.budget_ok("screener rebuild", read_limit=READ_SOFT - 5000)
                 pipe.process_screener(force=first)
                 pipe.state["screenerV"] = 10  # 10: half-year / concall growth for ex-SME and new listings
