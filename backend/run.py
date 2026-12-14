@@ -2447,9 +2447,10 @@ class Pipeline:
                 log.warning("sector tracker paused (quota): %s", str(e)[:100])
                 queue = batch + queue
                 break
-            except Exception as e:
-                log.warning("sector tracker batch failed: %s", e)
-                continue
+            except Exception as e:  # e.g. a timeout: try this batch again next run
+                log.warning("sector tracker batch failed (retrying next run): %s", str(e)[:200])
+                queue = batch + queue
+                break
             if doc is None:
                 doc = self.store.get("meta/tracker") or {}
             for sym, data in got.items():
