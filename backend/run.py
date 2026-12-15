@@ -2262,8 +2262,12 @@ class Pipeline:
                 except QuotaExceeded as e:
                     log.warning("outlook backfill paused (quota): %s", str(e)[:120])
                     return  # this batch isn't marked done: redone next time
-                except Exception as e:
-                    log.warning("outlook backfill batch failed: %s", e)
+                except Exception as e:  # e.g. a timeout: redo this batch next run (up to 3 tries)
+                    tries = st.setdefault("fails", {})
+                    tries[batch[0]] = tries.get(batch[0], 0) + 1
+                    log.warning("outlook backfill batch failed (try %d): %s", tries[batch[0]], str(e)[:200])
+                    if tries[batch[0]] < 3:
+                        return
             by_sym: Dict[str, List[Dict]] = {}
             for key, (sym, d, gr, nums, doc, talk) in pending.items():
                 nums = {**nums, **plans.get(key, {})}
