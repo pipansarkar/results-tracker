@@ -2502,8 +2502,13 @@ class Pipeline:
                     log.warning("concall numbers paused (quota): %s", str(e)[:120])
                     self.state["numbersQueue"] = batch + queue
                     break
-                except Exception as e:
-                    log.warning("concall numbers batch failed: %s", e)
+                except Exception as e:  # e.g. a timeout: try this batch again next run (up to 3 tries)
+                    tries = self.state.setdefault("numbersFails", {})
+                    tries[batch[0]] = tries.get(batch[0], 0) + 1
+                    log.warning("concall numbers batch failed (try %d): %s", tries[batch[0]], str(e)[:200])
+                    if tries[batch[0]] < 3:
+                        self.state["numbersQueue"] = batch + queue
+                        break
                     plans = {}
                 for a in ask:
                     if a["symbol"] in plans:
