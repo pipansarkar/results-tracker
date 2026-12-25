@@ -1106,6 +1106,56 @@ class SeedRepository implements Repository {
   }
 
   @override
+  Future<List<MoversDay>> movers() async => [
+    MoversDay(
+      date: DateTime(2026, 12, 24),
+      nifty50: -0.96,
+      smallcap250: -0.54,
+      median: -0.44,
+      up: const [
+        Mover(
+          symbol: 'TCS',
+          name: 'Tata Consultancy Services',
+          change: 6.2,
+          price: 4120,
+          reason:
+              'Won a ₹9,000 crore multi-year deal from a European bank, its largest this year.',
+          tag: 'order',
+          conf: 'high',
+          tradedCr: 1850,
+          volumeX: 3.4,
+          mcap: 1490000,
+          sector: 'Information Technology',
+          sectorChange: 0.8,
+          sources: [('TCS wins large deal', 'https://www.nseindia.com')],
+        ),
+        Mover(
+          symbol: 'KPITTECH',
+          name: 'KPIT Technologies',
+          change: 4.1,
+          price: 1450,
+          reason:
+              'No clear reason in filings or news; traded at 2.1x its usual daily value.',
+          volumeX: 2.1,
+        ),
+      ],
+      down: const [
+        Mover(
+          symbol: 'INFY',
+          name: 'Infosys',
+          change: -3.8,
+          price: 1820,
+          reason: 'Moved with its sector: IT stocks fell 2.1% on the day.',
+          tag: 'sector',
+          conf: 'medium',
+          sector: 'Information Technology',
+          sectorChange: -2.1,
+        ),
+      ],
+    ),
+  ];
+
+  @override
   Future<MarketMood?> marketMood() async => const MarketMood(
     mood: 62,
     label: 'Greed',

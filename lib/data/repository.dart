@@ -66,6 +66,9 @@ abstract class Repository {
   /// for the tax grandfathering rule.
   Future<Map<String, double>> fmv2018();
 
+  /// The last few trading days' biggest gainers and losers with reasons (one doc).
+  Future<List<MoversDay>> movers();
+
   /// Market mood: breadth and trend across all stocks (one doc).
   Future<MarketMood?> marketMood();
 

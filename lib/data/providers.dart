@@ -217,6 +217,10 @@ final priceHistoryProvider = FutureProvider.family<PriceHistory, String>(
   }),
 );
 
+final moversProvider = FutureProvider<List<MoversDay>>(
+  (ref) => ref.watch(repositoryProvider).movers(),
+);
+
 final fmv2018Provider = FutureProvider<Map<String, double>>(
   (ref) => ref.watch(repositoryProvider).fmv2018(),
 );

@@ -109,6 +109,35 @@ void main() {
     expect(find.byType(Card), findsWidgets);
   });
 
+  testWidgets('Top movers: why stocks rose or fell', (tester) async {
+    await pumpApp(tester);
+    final down = find
+        .byWidgetPredicate(
+          (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+        )
+        .first;
+    await tester.scrollUntilVisible(
+      find.textContaining('Top movers'),
+      200,
+      scrollable: down,
+    );
+    expect(find.textContaining('₹9,000 crore'), findsOneWidget);
+    await tester.tap(find.text('Losers').first);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('IT stocks fell'), findsOneWidget);
+    await tester.tap(find.text('See all'));
+    await tester.pumpAndSettle();
+    expect(find.text('Nifty 50'), findsOneWidget);
+    expect(find.text('Order / deal win'), findsOneWidget);
+    expect(find.text('Sources (1)'), findsOneWidget);
+    await tester.tap(find.text('Losers'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sector move'), findsOneWidget);
+    await tester.tap(find.text('Large & mid'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('No stock fell much'), findsOneWidget);
+  });
+
   testWidgets('Company page, watchlist and concall summary', (tester) async {
     await pumpApp(tester);
     await tester.tap(find.text('HDFC Bank'));

@@ -9,6 +9,7 @@ import '../../data/repository.dart';
 import '../../models/models.dart';
 import '../../widgets/common.dart';
 import '../briefing/briefing_screen.dart';
+import '../movers/movers_screen.dart';
 
 enum _Filter { all, watchlist, profitUp, profitDown, movers }
 
@@ -88,6 +89,7 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
           ref.invalidate(seasonProvider);
           ref.invalidate(ordersProvider);
           ref.invalidate(iposProvider);
+          ref.invalidate(moversProvider);
         },
         child: ListView(
           padding: const EdgeInsets.only(bottom: 32),
@@ -99,6 +101,7 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
               results: items.where((i) => watch.contains(i.symbol)).toList(),
               calls: todayCalls.where((e) => watch.contains(e.symbol)).toList(),
             ),
+            const TopMoversCard(),
             SectionHeader(
               'Results announced',
               trailing: items.isEmpty

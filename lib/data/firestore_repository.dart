@@ -255,6 +255,11 @@ class FirestoreRepository implements Repository {
   }
 
   @override
+  Future<List<MoversDay>> movers() async => MoversDay.listFrom(
+    (await _db.collection('meta').doc('movers').get()).data(),
+  );
+
+  @override
   Future<MarketMood?> marketMood() async => MarketMood.fromMap(
     (await _db.collection('meta').doc('market').get()).data(),
   );

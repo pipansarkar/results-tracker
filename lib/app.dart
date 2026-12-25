@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import 'core/home_widget_sync.dart';
 import 'core/theme.dart';
 import 'data/providers.dart';
+import 'features/movers/movers_screen.dart';
 import 'features/briefing/briefing_screen.dart';
 import 'features/calendar/calendar_screen.dart';
 import 'features/company/company_screen.dart';
@@ -75,6 +76,7 @@ GoRouter buildRouter() => GoRouter(
     GoRoute(path: '/orders', builder: (_, _) => const OrdersScreen()),
     GoRoute(path: '/picks', builder: (_, _) => const PicksScreen()),
     GoRoute(path: '/briefing', builder: (_, _) => const BriefingScreen()),
+    GoRoute(path: '/movers', builder: (_, _) => const MoversScreen()),
     GoRoute(path: '/holdings', builder: (_, _) => const HoldingsScreen()),
     GoRoute(path: '/sectors', builder: (_, _) => const SectorsScreen()),
     GoRoute(path: '/calendar', builder: (_, _) => const CalendarScreen()),

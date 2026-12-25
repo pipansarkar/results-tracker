@@ -3200,3 +3200,92 @@ HoldingVerdict holdingVerdict(
     why.isEmpty ? ['Nothing alarming; signals are mixed'] : why,
   );
 }
+
+// ------------------------------------------------------------------ movers
+
+/// One stock among the day's biggest gainers / losers, with the reason the
+/// pipeline found in its own facts (results, filings, deals, news, sector).
+class Mover {
+  final String symbol, name, reason, tag, conf;
+  final double change, price;
+  final double? tradedCr, volumeX, mcap, sectorChange;
+  final String? sector;
+  final List<(String, String)> sources;
+  const Mover({
+    required this.symbol,
+    required this.name,
+    required this.change,
+    required this.price,
+    required this.reason,
+    this.tag = 'unclear',
+    this.conf = 'low',
+    this.tradedCr,
+    this.volumeX,
+    this.mcap,
+    this.sector,
+    this.sectorChange,
+    this.sources = const [],
+  });
+
+  static double? _d(Object? v) => (v as num?)?.toDouble();
+
+  factory Mover.fromMap(Map<String, dynamic> m) => Mover(
+    symbol: m['s'] as String,
+    name: m['n'] as String? ?? m['s'] as String,
+    change: _d(m['ch']) ?? 0,
+    price: _d(m['p']) ?? 0,
+    reason: m['reason'] as String? ?? '',
+    tag: m['tag'] as String? ?? 'unclear',
+    conf: m['conf'] as String? ?? 'low',
+    tradedCr: _d(m['tv']),
+    volumeX: _d(m['vx']),
+    mcap: _d(m['mc']),
+    sector: m['sec'] as String?,
+    sectorChange: _d(m['secCh']),
+    sources: [
+      for (final s in (m['src'] as List? ?? const []))
+        if (s is Map && s['url'] != null)
+          ((s['t'] as String?) ?? 'Source', s['url'] as String),
+    ],
+  );
+}
+
+class MoversDay {
+  final DateTime date;
+  final double? nifty50, smallcap250, median;
+  final List<Mover> up, down, bigUp, bigDown;
+  const MoversDay({
+    required this.date,
+    this.nifty50,
+    this.smallcap250,
+    this.median,
+    this.up = const [],
+    this.down = const [],
+    this.bigUp = const [],
+    this.bigDown = const [],
+  });
+
+  static List<Mover> _list(Object? v) => [
+    for (final e in (v as List? ?? const []))
+      Mover.fromMap(Map<String, dynamic>.from(e as Map)),
+  ];
+
+  factory MoversDay.fromMap(Map<String, dynamic> m) {
+    final mkt = Map<String, dynamic>.from((m['mkt'] as Map?) ?? const {});
+    return MoversDay(
+      date: DateTime.parse(m['date'] as String),
+      nifty50: Mover._d(mkt['n50']),
+      smallcap250: Mover._d(mkt['sc250']),
+      median: Mover._d(mkt['median']),
+      up: _list(m['up']),
+      down: _list(m['down']),
+      bigUp: _list(m['bigUp']),
+      bigDown: _list(m['bigDown']),
+    );
+  }
+
+  static List<MoversDay> listFrom(Map<String, dynamic>? doc) => [
+    for (final d in (doc?['days'] as List? ?? const []))
+      MoversDay.fromMap(Map<String, dynamic>.from(d as Map)),
+  ];
+}
