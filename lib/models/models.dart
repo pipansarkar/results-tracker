@@ -3250,10 +3250,54 @@ class Mover {
   );
 }
 
+/// A stock with unusual activity: 5x+ its usual trading, or a new 52-week high.
+class UnusualStock {
+  final String symbol, name;
+  final double change, price;
+  final double? volumeX, tradedCr, salesGrowth, salesGrowthTtm, mcap;
+  final bool high52w;
+  const UnusualStock({
+    required this.symbol,
+    required this.name,
+    required this.change,
+    required this.price,
+    this.volumeX,
+    this.tradedCr,
+    this.salesGrowth,
+    this.salesGrowthTtm,
+    this.mcap,
+    this.high52w = false,
+  });
+
+  /// Sales growing 20%+ (latest quarter or last 12 months).
+  bool get growing => (salesGrowthTtm ?? salesGrowth ?? 0) >= 20;
+
+  factory UnusualStock.fromMap(Map<String, dynamic> m) => UnusualStock(
+    symbol: m['s'] as String,
+    name: m['n'] as String? ?? m['s'] as String,
+    change: Mover._d(m['ch']) ?? 0,
+    price: Mover._d(m['p']) ?? 0,
+    volumeX: Mover._d(m['vx']),
+    tradedCr: Mover._d(m['tv']),
+    salesGrowth: Mover._d(m['rg']),
+    salesGrowthTtm: Mover._d(m['rgt']),
+    mcap: Mover._d(m['mc']),
+    high52w: m['hi'] == 1,
+  );
+}
+
+/// Why one stock moved (for any 3%+ mover, not only the top lists).
+typedef MoveWhy = ({String reason, String tag, String conf, double? volumeX});
+
 class MoversDay {
   final DateTime date;
   final double? nifty50, smallcap250, median;
   final List<Mover> up, down, bigUp, bigDown;
+  final List<UnusualStock> unusual;
+
+  /// Every stock's % change that day, and the reason for each 3%+ mover.
+  final Map<String, double> changes;
+  final Map<String, MoveWhy> why;
   const MoversDay({
     required this.date,
     this.nifty50,
@@ -3263,7 +3307,20 @@ class MoversDay {
     this.down = const [],
     this.bigUp = const [],
     this.bigDown = const [],
+    this.unusual = const [],
+    this.changes = const {},
+    this.why = const {},
   });
+
+  /// The full item for a top-list stock, else a reason from [why].
+  MoveWhy? reasonFor(String symbol) {
+    for (final m in [...up, ...down, ...bigUp, ...bigDown]) {
+      if (m.symbol == symbol) {
+        return (reason: m.reason, tag: m.tag, conf: m.conf, volumeX: m.volumeX);
+      }
+    }
+    return why[symbol];
+  }
 
   static List<Mover> _list(Object? v) => [
     for (final e in (v as List? ?? const []))
@@ -3281,6 +3338,24 @@ class MoversDay {
       down: _list(m['down']),
       bigUp: _list(m['bigUp']),
       bigDown: _list(m['bigDown']),
+      unusual: [
+        for (final e in (m['unusual'] as List? ?? const []))
+          UnusualStock.fromMap(Map<String, dynamic>.from(e as Map)),
+      ],
+      changes: {
+        for (final e in ((m['chg'] as Map?) ?? const {}).entries)
+          e.key as String: (e.value as num).toDouble(),
+      },
+      why: {
+        for (final e in ((m['all'] as Map?) ?? const {}).entries)
+          if (e.value is Map && (e.value as Map)['reason'] != null)
+            e.key as String: (
+              reason: (e.value as Map)['reason'] as String,
+              tag: (e.value as Map)['tag'] as String? ?? 'unclear',
+              conf: (e.value as Map)['conf'] as String? ?? 'low',
+              volumeX: ((e.value as Map)['vx'] as num?)?.toDouble(),
+            ),
+      },
     );
   }
 

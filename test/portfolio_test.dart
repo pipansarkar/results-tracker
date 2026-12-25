@@ -272,4 +272,39 @@ void main() {
     ); // most recent close match
     expect(suggestBuyDate(999, px, 'B'), isNull); // never near: pick yourself
   });
+
+  test('results season scorecard: beat / met / missed guidance, waiting', () {
+    final hs = [
+      Holding('A', [Lot(1, 100)]),
+      Holding('B', [Lot(1, 100)]),
+      Holding('C', [Lot(1, 100)]),
+      Holding('D', [Lot(1, 100)]),
+    ];
+    final s = seasonScore(hs, {
+      'A': const StockMetrics(
+        symbol: 'A',
+        period: 'Q3FY27',
+        revGrowth: 30,
+        profitGrowth: 40,
+        guidedRevGrowth: 25,
+      ),
+      'B': const StockMetrics(
+        symbol: 'B',
+        period: 'Q3FY27',
+        revGrowth: 12,
+        guidedRevGrowth: 20,
+      ),
+      'C': const StockMetrics(
+        symbol: 'C',
+        period: 'Q3FY27',
+        revGrowth: 24,
+        profitGrowth: 10,
+      ),
+      'D': const StockMetrics(symbol: 'D', period: 'Q2FY27', revGrowth: 50),
+    }, 'Q3FY27');
+    expect(s.reported, 3);
+    expect(s.counts, {'Missed': 1, 'Beat': 1, 'Strong': 1, 'Waiting': 1});
+    expect(s.rows.first.$1, 'B'); // problems first
+    expect(s.medianSales, 24);
+  });
 }

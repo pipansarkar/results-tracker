@@ -101,6 +101,7 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
               results: items.where((i) => watch.contains(i.symbol)).toList(),
               calls: todayCalls.where((e) => watch.contains(e.symbol)).toList(),
             ),
+            const YourStocksTodayCard(),
             const TopMoversCard(),
             SectionHeader(
               'Results announced',

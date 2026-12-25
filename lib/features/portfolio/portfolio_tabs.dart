@@ -198,6 +198,7 @@ class TrackingTab extends ConsumerWidget {
             style: Theme.of(context).textTheme.bodySmall,
           ),
         ),
+        _SeasonScoreCard(hs, names, next),
         _ReviewCard(hs),
         _FilingsCard(hs, names),
         for (final (h, m) in rows)
@@ -1352,6 +1353,137 @@ class _ReviewCard extends ConsumerWidget {
               ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// Results season for your holdings: who reported, beat / met / missed
+/// guidance, and who is still to come.
+class _SeasonScoreCard extends ConsumerWidget {
+  const _SeasonScoreCard(this.hs, this.names, this.next);
+  final List<Holding> hs;
+  final Map<String, String> names;
+  final Map<String, CalendarEvent> next;
+
+  static const _colors = {
+    'Beat': gainColor,
+    'Strong': gainColor,
+    'Met': Color(0xFF2563EB),
+    'Steady': Color(0xFF64748B),
+    'Missed': lossColor,
+    'Weak': lossColor,
+    'Waiting': Color(0xFF94A3B8),
+  };
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final season = ref.watch(seasonProvider).value?.season;
+    if (season == null || season.isEmpty) return const SizedBox.shrink();
+    final s = seasonScore(hs, {
+      for (final h in hs) h.symbol: ref.watch(metricsProvider(h.symbol)),
+    }, season);
+    final t = Theme.of(context).textTheme;
+    Widget pill(String label, int n) => Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        color: _colors[label]!.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Text(
+        '$label $n',
+        style: t.labelMedium?.copyWith(
+          color: _colors[label],
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+    );
+    return _Card(
+      title: '$season results',
+      sub: '${s.reported} of ${s.total} reported',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final k in const [
+                'Beat',
+                'Strong',
+                'Met',
+                'Steady',
+                'Missed',
+                'Weak',
+                'Waiting',
+              ])
+                if ((s.counts[k] ?? 0) > 0) pill(k, s.counts[k]!),
+            ],
+          ),
+          if (s.medianSales != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              'Typical holding: sales ${pct(s.medianSales)}'
+              '${s.medianProfit != null ? ', profit ${pct(s.medianProfit)}' : ''} YoY',
+              style: t.bodySmall,
+            ),
+          ],
+          const SizedBox(height: 4),
+          for (final (sym, v, m) in s.rows)
+            InkWell(
+              onTap: () => context.push('/company/${Uri.encodeComponent(sym)}'),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            names[sym] ?? sym,
+                            style: t.bodyMedium?.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          Text(
+                            v == 'Waiting'
+                                ? (next[sym] == null
+                                      ? 'Not reported yet'
+                                      : 'Due ${dayFormat.format(next[sym]!.date)}')
+                                : [
+                                    'Sales ${pct(m?.revGrowth)}',
+                                    if (m?.profitGrowth != null)
+                                      'profit ${pct(m!.profitGrowth)}',
+                                    if (m?.guidedRevGrowth != null)
+                                      'guided ${pct(m!.guidedRevGrowth)}',
+                                  ].join(' · '),
+                            style: t.bodySmall,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
+                      ),
+                    ),
+                    Text(
+                      v,
+                      style: t.labelMedium?.copyWith(
+                        color: _colors[v],
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          Text(
+            'Beat / Met / Missed compare quarterly sales growth with the yearly '
+            'guidance from the latest concall (±3 points).',
+            style: t.labelSmall,
+          ),
+        ],
       ),
     );
   }

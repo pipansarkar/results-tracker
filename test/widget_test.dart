@@ -138,6 +138,55 @@ void main() {
     expect(find.textContaining('No stock fell much'), findsOneWidget);
   });
 
+  test('a tapped alert opens the screen it is about', () {
+    expect(routeForPush({'type': 'move', 'symbol': 'TCS'}), '/move/TCS');
+    expect(
+      routeForPush({'type': 'concall', 'symbol': 'TCS', 'period': 'Q3FY27'}),
+      '/company/TCS/concall/Q3FY27',
+    );
+    expect(
+      routeForPush({'type': 'deal', 'symbol': 'TCS'}),
+      '/company/TCS?tab=4',
+    );
+    expect(
+      routeForPush({'type': 'flag', 'symbol': 'TCS'}),
+      '/company/TCS?tab=5',
+    );
+    expect(routeForPush({'type': 'results', 'symbol': 'TCS'}), '/company/TCS');
+    expect(routeForPush({'type': 'weekly'}), '/weekly');
+  });
+
+  testWidgets('Unusual activity and why one stock moved', (tester) async {
+    await pumpApp(tester);
+    final down = find
+        .byWidgetPredicate(
+          (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+        )
+        .first;
+    await tester.scrollUntilVisible(
+      find.text('See all'),
+      200,
+      scrollable: down,
+    );
+    await tester.tap(find.text('See all'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Unusual'));
+    await tester.pumpAndSettle();
+    expect(find.text('6x usual trading'), findsOneWidget);
+    expect(find.text('52-week high'), findsOneWidget);
+    await tester.tap(find.text('Sales growing 20%+ only'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('52-week high'),
+      findsNothing,
+    ); // Reliance: 8% sales growth
+    await tester.tap(find.text('KPIT Technologies'));
+    await tester.pumpAndSettle();
+    expect(find.text('Why'), findsOneWidget);
+    expect(find.textContaining('traded at 2.1x'), findsOneWidget);
+    expect(find.text('Open company page'), findsOneWidget);
+  });
+
   testWidgets('Company page, watchlist and concall summary', (tester) async {
     await pumpApp(tester);
     await tester.tap(find.text('HDFC Bank'));

@@ -870,3 +870,90 @@ List<(String, int, Lot)> undatedLots(List<Holding> holdings) => [
     for (final (i, l) in h.lots.indexed)
       if (l.date == null) (h.symbol, i, l),
 ];
+
+// ------------------------------------------------------ results scorecard
+
+/// How one holding's latest results compare: 'Beat' / 'Met' / 'Missed' its
+/// yearly sales guidance (±3 points), or without guidance 'Strong' (sales
+/// 20%+ and profit up), 'Weak' (sales under 10% or profit down), 'Steady';
+/// 'Waiting' if it hasn't reported this season yet.
+String resultVerdict(StockMetrics? m, String? season) {
+  if (m == null || season == null || m.period != season) return 'Waiting';
+  final rev = m.revGrowth, pat = m.profitGrowth, g = m.guidedRevGrowth;
+  if (rev == null) return 'Steady';
+  if (g != null) {
+    if (rev >= g + 3) return 'Beat';
+    if (rev >= g - 3) return 'Met';
+    return 'Missed';
+  }
+  if (rev >= 20 && (pat ?? 0) >= 0) return 'Strong';
+  if (rev < 10 || (pat != null && pat < 0)) return 'Weak';
+  return 'Steady';
+}
+
+class SeasonScore {
+  final String season;
+  final int total;
+  final Map<String, int> counts;
+  final double? medianSales, medianProfit;
+  final List<(String, String, StockMetrics?)> rows; // symbol, verdict, metrics
+  const SeasonScore(
+    this.season,
+    this.total,
+    this.counts,
+    this.medianSales,
+    this.medianProfit,
+    this.rows,
+  );
+  int get reported => total - (counts['Waiting'] ?? 0);
+}
+
+double? _median(List<double> v) {
+  if (v.isEmpty) return null;
+  final s = [...v]..sort();
+  return s.length.isOdd
+      ? s[s.length ~/ 2]
+      : (s[s.length ~/ 2 - 1] + s[s.length ~/ 2]) / 2;
+}
+
+SeasonScore seasonScore(
+  List<Holding> holdings,
+  Map<String, StockMetrics?> metrics,
+  String season,
+) {
+  const order = [
+    'Missed',
+    'Weak',
+    'Met',
+    'Steady',
+    'Beat',
+    'Strong',
+    'Waiting',
+  ];
+  final rows = [
+    for (final h in holdings)
+      (h.symbol, resultVerdict(metrics[h.symbol], season), metrics[h.symbol]),
+  ]..sort((a, b) => order.indexOf(a.$2).compareTo(order.indexOf(b.$2)));
+  final counts = <String, int>{};
+  for (final r in rows) {
+    counts[r.$2] = (counts[r.$2] ?? 0) + 1;
+  }
+  final done = [
+    for (final r in rows)
+      if (r.$2 != 'Waiting') r.$3,
+  ];
+  return SeasonScore(
+    season,
+    rows.length,
+    counts,
+    _median([
+      for (final m in done)
+        if (m?.revGrowth != null) m!.revGrowth!,
+    ]),
+    _median([
+      for (final m in done)
+        if (m?.profitGrowth != null) m!.profitGrowth!,
+    ]),
+    rows,
+  );
+}

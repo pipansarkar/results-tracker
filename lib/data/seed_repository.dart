@@ -1139,6 +1139,40 @@ class SeedRepository implements Repository {
           volumeX: 2.1,
         ),
       ],
+      changes: const {
+        'TCS': 6.2,
+        'KPITTECH': 4.1,
+        'INFY': -3.8,
+        'HDFCBANK': -0.6,
+        'RELIANCE': 3.3,
+      },
+      why: const {
+        'RELIANCE': (
+          reason: 'Moved with the market after a strong day for energy stocks.',
+          tag: 'sector',
+          conf: 'medium',
+          volumeX: 1.4,
+        ),
+      },
+      unusual: const [
+        UnusualStock(
+          symbol: 'KPITTECH',
+          name: 'KPIT Technologies',
+          change: 4.1,
+          price: 1450,
+          volumeX: 6.3,
+          tradedCr: 210,
+          salesGrowthTtm: 22,
+        ),
+        UnusualStock(
+          symbol: 'RELIANCE',
+          name: 'Reliance Industries',
+          change: 3.3,
+          price: 1600,
+          high52w: true,
+          salesGrowthTtm: 8,
+        ),
+      ],
       down: const [
         Mover(
           symbol: 'INFY',

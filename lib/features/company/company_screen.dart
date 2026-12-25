@@ -15,8 +15,11 @@ import 'ownership_tab.dart';
 import 'news_tab.dart';
 
 class CompanyScreen extends ConsumerWidget {
-  const CompanyScreen({super.key, required this.symbol});
+  const CompanyScreen({super.key, required this.symbol, this.initialTab = 0});
   final String symbol;
+
+  /// 0 Results, 1 Growth, 2 Concalls, 3 Financials, 4 Ownership, 5 News.
+  final int initialTab;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -31,6 +34,7 @@ class CompanyScreen extends ConsumerWidget {
 
     return DefaultTabController(
       length: 6,
+      initialIndex: initialTab.clamp(0, 5),
       child: Scaffold(
         appBar: AppBar(
           title: Column(
