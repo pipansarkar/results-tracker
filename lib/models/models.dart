@@ -2555,10 +2555,20 @@ class Pick {
 
   /// PE, forward sales growth estimate (%), PEG on it, EBITDA margin.
   final double? pe, forwardGrowth, peg, ebitdaMargin;
+
+  /// Expected sales / profit growth a year (next 2-3 years) and years to double each.
+  final double? doubleSalesGrowth,
+      doubleProfitGrowth,
+      yearsToDoubleSales,
+      yearsToDoubleProfit;
   const Pick(
     this.symbol, {
     this.pe,
     this.forwardGrowth,
+    this.doubleSalesGrowth,
+    this.doubleProfitGrowth,
+    this.yearsToDoubleSales,
+    this.yearsToDoubleProfit,
     this.peg,
     this.ebitdaMargin,
     this.mlWhy,
@@ -2583,6 +2593,10 @@ class Pick {
     topOdds: _d(m['p10']),
     pe: _d(m['pe']),
     forwardGrowth: _d(m['fg']),
+    doubleSalesGrowth: _d(m['dsc']),
+    doubleProfitGrowth: _d(m['dpc']),
+    yearsToDoubleSales: _d(m['d2s']),
+    yearsToDoubleProfit: _d(m['d2p']),
     peg: _d(m['peg']),
     ebitdaMargin: _d(m['ebm']),
   );

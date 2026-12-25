@@ -42,10 +42,10 @@ class PicksScreen extends ConsumerWidget {
             children: [
               _PickerTab(
                 intro:
-                    'Stocks that pass every rule (25%+ sales growth that lasts, '
-                    'clean books, not cyclical, management guiding 15%+), '
-                    'ranked by past and expected growth, PEG / PE, order book '
-                    'and capex, EBITDA margin and management.',
+                    'Companies on course to double both sales and profit in '
+                    'about 3 years (25%+ a year each, management guiding 20%+), '
+                    'with growth that lasts, clean books and no cyclicals. '
+                    'Fastest doublers rank highest. Estimates, not promises.',
                 date: b.date,
                 picks: b.current,
                 months: [
@@ -282,8 +282,12 @@ class _PickTile extends ConsumerWidget {
       if (ml && pick.sector != null && pick.sector!.isNotEmpty) pick.sector!,
       if (pick.marketCap != null) crore(pick.marketCap!),
       if (ml && reasons.isNotEmpty) reasons.take(2).join(', '),
-      if (!ml && pick.forwardGrowth != null)
+      if (!ml && pick.yearsToDoubleSales != null)
+        'Sales 2x ~${pick.yearsToDoubleSales!.toStringAsFixed(1)} yrs'
+      else if (!ml && pick.forwardGrowth != null)
         'Next yr ~${pick.forwardGrowth!.round()}%',
+      if (!ml && pick.yearsToDoubleProfit != null)
+        'Profit 2x ~${pick.yearsToDoubleProfit!.toStringAsFixed(1)} yrs',
       if (!ml && pick.pe != null) 'PE ${pick.pe!.round()}',
       if (!ml && pick.peg != null) 'PEG ${pick.peg!.toStringAsFixed(1)}',
       if (!ml && pick.ebitdaMargin != null)
