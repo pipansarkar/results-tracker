@@ -2297,6 +2297,7 @@ class Pipeline:
         import time as _t
 
         import flows as fl
+        import headlines as hl
         import movers as mv
         import requests
         from summarize import QuotaExceeded
@@ -2321,7 +2322,9 @@ class Pipeline:
                     heads = mv.fetch_headlines(name, self.today, session)
                 except Exception as e:
                     log.info("movers headlines %s: %s", sym, str(e)[:80])
-                _t.sleep(1.0)  # gentle on the feed
+                    if "429" in str(e):
+                        headlines = False  # the feed asks us to slow down: filings only for now
+                _t.sleep(1.5)  # gentle on the feed
             sec = sector_of.get(sym) or ""
             sm = sec_moves.get(sec)
             lines, src = mv.facts(sym, c, company_of(sym) or {}, trade_date=trade_date, since=since,
@@ -2349,7 +2352,7 @@ class Pipeline:
             w = why.get(sym) or mv.rule_reason(lines, ch[sym]["ch"])
             name = (self.universe.get(sym) or {}).get("name", sym)
             items[sym] = mv.item(sym, ch[sym], name, sec, sm, vx.get(sym), w, src)
-            msg = mv.push_text(name, ch[sym], vx.get(sym), w["reason"])
+            msg = mv.push_text(hl.short_name(name).rstrip(" ."), ch[sym], vx.get(sym), w["reason"])
             if msg and sym not in pushed["s"]:
                 self.notify.send(sym, msg[0], msg[1], {"type": "move", "date": trade_date})
                 pushed["s"].append(sym)
