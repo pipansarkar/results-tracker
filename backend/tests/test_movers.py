@@ -70,3 +70,20 @@ def test_unadjusted_bonus_is_not_a_move():
     ch = mv.changes({"BON": [33.4, 900, 100.0], "REAL": [60, 900, 100.0]}, {"BON": {}, "REAL": {}}, {})
     assert "BON" not in ch  # 2:1 bonus: price a third of the old close
     assert ch["REAL"]["ch"] == -40.0
+
+
+def test_rest_of_movers_unusual_and_alerts():
+    ch = {"A": {"ch": 7.0, "p": 10, "tvl": 300, "mc": 900}, "B": {"ch": -3.5, "p": 10, "tvl": 50, "mc": 900},
+          "C": {"ch": 1.0, "p": 10, "tvl": 500, "mc": 900}, "D": {"ch": 2.0, "p": 10, "tvl": 10, "mc": 900}}
+    assert mv.to_explain(ch, ["A"], ["C"]) == ["C", "B"]  # unusual first, then 3%+ moves; D too thin
+    u = mv.unusual(ch, {"C": 6.2, "A": 2.0}, {"A"}, {"A": {"rgt": 31}}, {})
+    assert [x["s"] for x in u] == ["C", "A"]
+    assert u[1]["hi"] == 1 and u[1]["rgt"] == 31
+    assert mv.push_text("Alpha", ch["A"], None, "Order win")[0] == "Alpha up 7.0% today"
+    assert mv.push_text("Charlie", ch["C"], 6.2, "x")[0].startswith("Charlie: heavy trading (6x usual)")
+    assert mv.push_text("Bravo", ch["B"], None, "x") is None  # under 5%
+    assert mv.high_52w([100.0] * 220 + [101.0]) and not mv.high_52w([100.0] * 50 + [101.0])
+    doc = {}
+    for d in range(1, 4):
+        doc = mv.add_day(doc, {"date": f"2027-01-0{d}", "chg": {"A": 1}, "all": {}})
+    assert [("chg" in d) for d in doc["days"]] == [True, True, False]

@@ -2184,29 +2184,27 @@ class Pipeline:
         """meta/movers: top gainers and losers of the trading day (all stocks
         and large & mid caps), each with a reason built only from its own
         facts (results, concall, filings, deals, ex-dates, headlines, sector
-        and market move). Once per trading day, ~40 news reads."""
+        and market move); every stock's change; unusual activity (heavy
+        trading, 52-week highs). Stocks moving 3%+ beyond the top lists are
+        explained over the next runs (process_movers_more), so "your stocks
+        today" can show why. Once per trading day."""
         import csv
         import io
-        import time as _t
-
         import statistics
 
-        import flows as fl
         import movers as mv
         import prices as px
-        import requests
-        from summarize import QuotaExceeded
 
         if not trade_date or self.state.get("moversDate") == trade_date:
             return
-        deadline = _t.time() + minutes * 60
         td = date.fromisoformat(trade_date)
         day = (hist.days.get(trade_date) if hist is not None else None) or px.fetch_day(self.nse, td)
         if not day:
             return
         earlier = sorted(d for d in (hist.days if hist is not None else {}) if d < trade_date)
         since = earlier[-1] if earlier else (td - timedelta(days=3 if td.weekday() == 0 else 1)).isoformat()
-        mcap = {r["s"]: r.get("mc") for r in rows if r.get("mc")}
+        by_row = {r["s"]: r for r in rows}
+        mcap = {s: r.get("mc") for s, r in by_row.items() if r.get("mc")}
         ch = mv.changes(day, self.universe, mcap)
         if len(ch) < 500:
             return
@@ -2222,58 +2220,142 @@ class Pipeline:
                         pass
         except Exception as e:
             log.info("movers: index file: %s", str(e)[:100])
+        vx, hi = {}, set()
+        if hist is not None:
+            for s in ch:
+                ds, cl, vals = hist.series(s)
+                if ds and ds[-1] == trade_date:
+                    v = mv.volume_multiple(vals)
+                    if v is not None:
+                        vx[s] = v
+                    if mv.high_52w(cl):
+                        hi.add(s)
+        names = {s: (self.universe.get(s) or {}).get("name", s) for s in ch}
+        unusual = mv.unusual(ch, vx, hi, by_row, names)
         up, down = mv.top(ch)
         big_up, big_down = mv.top(ch, big=True)
-        syms = list(dict.fromkeys(up + down + big_up + big_down))
+        first = list(dict.fromkeys(up + down + big_up + big_down))
         sec_moves = mv.sector_moves(ch, sector_of)
+        ctx = {"date": trade_date, "since": since, "mkt": mkt, "sec": sec_moves}
+        items = self._explain_moves(first, ch, vx, companies.get, sector_of, ctx, minutes, headlines=True)
+        out = {"date": trade_date, "mkt": mkt,
+               "up": [items[s] for s in up if s in items], "down": [items[s] for s in down if s in items],
+               "bigUp": [items[s] for s in big_up if s in items],
+               "bigDown": [items[s] for s in big_down if s in items],
+               "unusual": unusual,
+               "chg": {s: round(c["ch"], 1) for s, c in ch.items()},
+               "all": {s: mv.short(it, vx.get(s)) for s, it in items.items()}}
+        self.store.set("meta/movers", mv.add_day(self.store.get("meta/movers"), out))
+        self.state["moversDate"] = trade_date
+        todo = mv.to_explain(ch, first, [u["s"] for u in unusual])
+        self.state["moversMore"] = {**ctx, "todo": todo, "ch": {s: ch[s] for s in todo},
+                                    "vx": {s: vx[s] for s in todo if s in vx},
+                                    "secOf": {s: sector_of.get(s) or "" for s in todo}}
+        log.info("movers %s: top lists explained (%d stocks), %d more to explain, %d unusual",
+                 trade_date, len(items), len(self.state["moversMore"]["todo"]), len(unusual))
+
+    def process_movers_more(self, minutes: float = 3) -> None:
+        """The rest of the day's 3%+ movers (and unusual activity), a few
+        dozen per run, with alerts to holders / followers of 5%+ moves."""
+        import movers as mv
+
+        st = self.state.get("moversMore") or {}
+        todo = st.get("todo") or []
+        if not todo:
+            return
+        ch = st["ch"]
+        sector_of = st.get("secOf") or {}
+
+        def company(sym, _=None):
+            return self.store.get(f"companies/{sym}") or {}
+
+        n = min(len(todo), max(10, int(minutes * 20)))
+        batch, rest = todo[:n], todo[n:]
+        items = self._explain_moves(batch, ch, st.get("vx") or {}, company, sector_of, st, minutes,
+                                    headlines=True)
+        done = [s for s in batch if s in items]
+        st["todo"] = [s for s in batch if s not in items] + rest
+        if len(done) < len(batch) and not done:
+            st["fails"] = st.get("fails", 0) + 1
+            if st["fails"] >= 3:
+                st["todo"] = []  # give up for today
+        if items:
+            doc = self.store.get("meta/movers") or {}
+            for d in doc.get("days", []):
+                if d.get("date") == st["date"]:
+                    allm = d.setdefault("all", {})
+                    for s, it in items.items():
+                        allm[s] = mv.short(it, (st.get("vx") or {}).get(s))
+            self.store.set("meta/movers", doc)
+        self.state["moversMore"] = st if st["todo"] else {}
+        log.info("movers: %d more explained, %d left", len(done), len(st["todo"]))
+
+    def _explain_moves(self, syms: List[str], ch: Dict[str, Dict], vx: Dict[str, float], company_of,
+                       sector_of: Dict[str, str], ctx: Dict, minutes: float, headlines: bool) -> Dict[str, Dict]:
+        """{sym: item} for these stocks (Gemini reasons, rule-based if it's
+        down), and push alerts for big moves to each stock's followers."""
+        import time as _t
+
+        import flows as fl
+        import movers as mv
+        import requests
+        from summarize import QuotaExceeded
+
+        deadline = _t.time() + minutes * 60
+        trade_date, since, mkt, sec_moves = ctx["date"], ctx["since"], ctx["mkt"], ctx["sec"]
         deals: Dict[str, List[Dict]] = {}
         for m in sorted({trade_date[:7], since[:7]}):
             for e in fl.unpack(self.store.get(f"flows/{m}")):
-                if e.get("s") in ch and e.get("d", "") >= since:
+                if e.get("s") in syms and e.get("d", "") >= since:
                     deals.setdefault(e["s"], []).append(e)
         session = requests.Session()
-        asks, ctx = [], {}
+        asks, facts = [], {}
         for sym in syms:
+            if _t.time() > deadline - 45:
+                break
             c, name = ch[sym], (self.universe.get(sym) or {}).get("name", sym)
             news = (self.store.get(f"news/{sym}") or {}).get("items", [])
             heads = []
-            if _t.time() < deadline - 60:
+            if headlines:
                 try:
                     heads = mv.fetch_headlines(name, self.today, session)
                 except Exception as e:
                     log.info("movers headlines %s: %s", sym, str(e)[:80])
                 _t.sleep(1.0)  # gentle on the feed
-            vx = None
-            if hist is not None:
-                ds, _, vals = hist.series(sym)
-                if ds and ds[-1] == trade_date:
-                    vx = mv.volume_multiple(vals)
             sec = sector_of.get(sym) or ""
-            lines, src = mv.facts(sym, c, companies.get(sym) or {}, trade_date=trade_date, since=since,
+            sm = sec_moves.get(sec)
+            lines, src = mv.facts(sym, c, company_of(sym) or {}, trade_date=trade_date, since=since,
                                   news=news, deals=deals.get(sym, []), headlines=heads, sector=sec,
-                                  sector_move=sec_moves.get(sec), mkt=mkt, vx=vx)
-            ctx[sym] = (lines, src, sec, vx)
+                                  sector_move=tuple(sm) if sm else None, mkt=mkt, vx=vx.get(sym))
+            facts[sym] = (lines, src, sec, tuple(sm) if sm else None)
             asks.append({"symbol": sym, "name": name, "facts": lines})
         why: Dict[str, Dict] = {}
+        gemini_ok = True
         for i in range(0, len(asks), mv.BATCH):
             try:
                 why.update(mv.explain(asks[i:i + mv.BATCH]))
             except QuotaExceeded as e:
                 log.warning("movers: Gemini unavailable, rule-based reasons: %s", str(e)[:100])
+                gemini_ok = False
                 break
             except Exception as e:
                 log.warning("movers batch failed, rule-based reasons: %s", str(e)[:150])
-        items = {}
-        for sym in syms:
-            lines, src, sec, vx = ctx[sym]
+        items: Dict[str, Dict] = {}
+        pushed = self.state.setdefault("moversPushed", {})
+        if pushed.get("date") != trade_date:
+            pushed.clear()
+            pushed.update(date=trade_date, s=[])
+        for sym, (lines, src, sec, sm) in facts.items():
             w = why.get(sym) or mv.rule_reason(lines, ch[sym]["ch"])
-            items[sym] = mv.item(sym, ch[sym], (self.universe.get(sym) or {}).get("name", sym), sec,
-                                 sec_moves.get(sec), vx, w, src)
-        out = {"date": trade_date, "mkt": mkt, "up": [items[s] for s in up], "down": [items[s] for s in down],
-               "bigUp": [items[s] for s in big_up], "bigDown": [items[s] for s in big_down]}
-        self.store.set("meta/movers", mv.add_day(self.store.get("meta/movers"), out))
-        self.state["moversDate"] = trade_date
-        log.info("movers %s: %d stocks explained (%d by Gemini)", trade_date, len(items), len(why))
+            name = (self.universe.get(sym) or {}).get("name", sym)
+            items[sym] = mv.item(sym, ch[sym], name, sec, sm, vx.get(sym), w, src)
+            msg = mv.push_text(name, ch[sym], vx.get(sym), w["reason"])
+            if msg and sym not in pushed["s"]:
+                self.notify.send(sym, msg[0], msg[1], {"type": "move", "date": trade_date})
+                pushed["s"].append(sym)
+        if not gemini_ok:
+            log.info("movers: %d explained by rules", len(items))
+        return items
 
     OH_KEYS = ("gr", "ob", "cx", "ce", "tg", "gd", "tn", "gup", "calls12")  # = ml.OUTLOOK_KEYS
 
@@ -2551,10 +2633,14 @@ class Pipeline:
                 log.warning("sector tracker paused (quota): %s", str(e)[:100])
                 queue = batch + queue
                 break
-            except Exception as e:  # e.g. a timeout: try this batch again next run
-                log.warning("sector tracker batch failed (retrying next run): %s", str(e)[:200])
-                queue = batch + queue
-                break
+            except Exception as e:  # e.g. a timeout: try this batch again next run (up to 3 tries)
+                tries = self.state.setdefault("trackerFails", {})
+                tries[batch[0][0]] = tries.get(batch[0][0], 0) + 1
+                log.warning("sector tracker batch failed (try %d): %s", tries[batch[0][0]], str(e)[:200])
+                if tries[batch[0][0]] < 3:
+                    queue = batch + queue
+                    break
+                continue
             if doc is None:
                 doc = self.store.get("meta/tracker") or {}
             for sym, data in got.items():
@@ -3532,6 +3618,12 @@ def main() -> None:
                 pipe.state["screenerV"] = 10  # 10: half-year / concall growth for ex-SME and new listings
             except Exception as e:  # ratios must never block results/summaries
                 log.warning("screener failed: %s", e)
+            if left() > 12 and pipe.budget_ok("movers"):
+                try:  # why the day's other 3%+ movers moved (+ alerts)
+                    pipe.process_movers_more(min(3.0, left() - 10))
+                except Exception as e:
+                    log.warning("movers (more) failed: %s", e)
+                pipe.save_state()
         if not symbols:
             pipe.process_digest()
             pipe.process_weekly()

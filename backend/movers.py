@@ -303,4 +303,70 @@ def item(sym: str, c: Dict, name: str, sector: str, sector_move, vx, why: Dict, 
 def add_day(doc: Dict, day: Dict) -> Dict:
     days = [d for d in (doc or {}).get("days", []) if d.get("date") != day["date"]]
     days = sorted([day] + days, key=lambda d: d["date"], reverse=True)[:KEEP_DAYS]
-    return {"days": days}
+    return trim({"days": days})
+
+
+# ------------------------------------------------------------------ more
+
+EXPLAIN_MIN = 3.0  # % move: every such stock gets a reason (for "your stocks today")
+EXPLAIN_MIN_LAKH = 25  # ₹25 lakh traded
+PUSH_MIN = 5.0  # % move that triggers an alert to holders / followers
+VOL_SPIKE = 5.0  # x usual traded value
+KEEP_DETAIL = 2  # days that keep every stock's change and reason
+
+
+def to_explain(ch: Dict[str, Dict], first: List[str], unusual_syms: List[str]) -> List[str]:
+    """Stocks still to explain after the top lists, biggest moves first."""
+    done = set(first)
+    rest = [s for s, c in ch.items() if s not in done and abs(c["ch"]) >= EXPLAIN_MIN
+            and (c["tvl"] or 0) >= EXPLAIN_MIN_LAKH]
+    rest.sort(key=lambda s: -abs(ch[s]["ch"]))
+    return list(dict.fromkeys([s for s in unusual_syms if s not in done] + rest))
+
+
+def high_52w(closes: List[float]) -> bool:
+    """Today's close is the highest of the past year (needs ~10 months of data)."""
+    if len(closes) < 200:
+        return False
+    return closes[-1] >= max(closes[-251:-1]) * 0.999
+
+
+def unusual(ch: Dict[str, Dict], vx: Dict[str, float], hi: set, rows: Dict[str, Dict],
+            names: Dict[str, str]) -> List[Dict]:
+    """Heavy trading (5x+ usual value, ₹1 Cr+) or a new 52-week high, with growth."""
+    out = []
+    for s, c in ch.items():
+        v = vx.get(s)
+        spike = v is not None and v >= VOL_SPIKE and (c["tvl"] or 0) >= MIN_TRADED_LAKH
+        if not spike and s not in hi:
+            continue
+        r = rows.get(s) or {}
+        it = {"s": s, "n": names.get(s, s), "ch": c["ch"], "p": c["p"], "tv": round((c["tvl"] or 0) / 100, 1),
+              "vx": v, "hi": 1 if s in hi else None, "rg": r.get("rg"), "rgt": r.get("rgt"),
+              "mc": round(c["mc"]) if c.get("mc") else None}
+        out.append({k: x for k, x in it.items() if x is not None})
+    out.sort(key=lambda x: (-(x.get("vx") or 0), -x["ch"]))
+    return out[:60]
+
+
+def short(why: Dict, vx: Optional[float]) -> Dict:
+    out = {"reason": why.get("reason"), "tag": why.get("tag"), "conf": why.get("conf"), "vx": vx}
+    return {k: v for k, v in out.items() if v is not None}
+
+
+def trim(doc: Dict) -> Dict:
+    """Only the latest days keep every stock's change and reason (doc size)."""
+    for i, d in enumerate(doc.get("days", [])):
+        if i >= KEEP_DETAIL:
+            d.pop("chg", None)
+            d.pop("all", None)
+    return doc
+
+
+def push_text(name: str, c: Dict, vx: Optional[float], reason: str) -> Optional[Tuple[str, str]]:
+    """(title, body) of an alert for this move, or None if it isn't big enough."""
+    if abs(c["ch"]) >= PUSH_MIN and (c["tvl"] or 0) >= EXPLAIN_MIN_LAKH:
+        return f"{name} {'up' if c['ch'] > 0 else 'down'} {abs(c['ch']):.1f}% today", reason
+    if vx and vx >= VOL_SPIKE and (c["tvl"] or 0) >= MIN_TRADED_LAKH:
+        return f"{name}: heavy trading ({vx:.0f}x usual), {c['ch']:+.1f}%", reason
+    return None
