@@ -64,3 +64,9 @@ def test_keep_five_days_latest_first():
     for d in range(1, 8):
         doc = mv.add_day(doc, {"date": f"2027-01-0{d}"})
     assert [d["date"] for d in doc["days"]] == ["2027-01-07", "2027-01-06", "2027-01-05", "2027-01-04", "2027-01-03"]
+
+
+def test_unadjusted_bonus_is_not_a_move():
+    ch = mv.changes({"BON": [33.4, 900, 100.0], "REAL": [60, 900, 100.0]}, {"BON": {}, "REAL": {}}, {})
+    assert "BON" not in ch  # 2:1 bonus: price a third of the old close
+    assert ch["REAL"]["ch"] == -40.0

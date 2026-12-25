@@ -46,8 +46,16 @@ def changes(day: Dict[str, list], universe: Dict[str, Dict], mcap: Dict[str, flo
         close, value, prev = row[0], row[1], row[2]
         if not prev or prev <= 0 or not close:
             continue
+        if abs(close / prev - 1) >= 0.3 and _split_like(close / prev):
+            continue  # a bonus / split the previous close wasn't adjusted for, not a real move
         out[sym] = {"ch": round((close / prev - 1) * 100, 2), "p": close, "tvl": value, "mc": mcap.get(sym)}
     return out
+
+
+def _split_like(r: float) -> bool:
+    import prices as px
+
+    return px._clean_ratio(r) or px._clean_ratio(1 / r)
 
 
 def top(ch: Dict[str, Dict], n: int = TOP, big: bool = False) -> Tuple[List[str], List[str]]:
@@ -135,7 +143,7 @@ def facts(sym: str, c: Dict, company: Dict, *, trade_date: str, since: str, news
         if a.get("exDate") == trade_date:
             lines.append(f"Ex-date today: {a.get('subject', '')} (price adjusts down by the payout)")
     for i in news:
-        if (i.get("date") or "")[:10] >= since:
+        if since <= (i.get("date") or "")[:10] <= trade_date:
             t = i.get("title") or ""
             body = (i.get("text") or "")[:220]
             lines.append(f"NSE filing {i['date'][:10]}: {t}" + (f" - {body}" if body else "") +
@@ -143,13 +151,15 @@ def facts(sym: str, c: Dict, company: Dict, *, trade_date: str, since: str, news
             if i.get("url") and len(src) < 4:
                 src.append({"t": t[:80], "url": i["url"]})
     for e in deals:
-        if e.get("d", "") >= since:
+        if since <= e.get("d", "") <= trade_date:
             kind = {"bulk": "Bulk deal", "block": "Block deal", "ins": "Insider trade"}.get(e.get("k"), "Deal")
             side = "bought" if e.get("b", 0) > 0 else "sold"
             who = (e.get("w") or "").title()[:60]
             lines.append(f"{kind} {e['d']}: {who} {side}" + (f" ₹{e['v']:g} Cr" if e.get("v") else "") +
                          (" (promoter)" if e.get("p") else ""))
     for h in headlines:
+        if h.get("d", "") > trade_date:
+            continue
         lines.append(f"Headline {h['d']}: {h['t']} ({h.get('src', '')})")
         if h.get("url") and len(src) < 4:
             src.append({"t": h["t"][:80], "url": h["url"]})
@@ -217,7 +227,11 @@ or causes that are not there, and never guess.
   its key number, e.g. "Q3 profit rose 62% YoY on 28% higher sales; results
   came out yesterday evening." Do not just restate the price change.
 - A headline that only says the shares rose or fell is not a cause; use the
-  cause it names, if any.
+  cause it names, if any. Never quote a price % from a headline (it is often
+  intraday); the day's move is the "Price" fact.
+- Routine filings are not causes: trading window closure, newspaper
+  publication, intimation of a meeting / AGM / EGM / voting results,
+  compliance certificates, change of address, loss of share certificates.
 - If nothing company-specific explains it but its sector or the market moved
   the same way, say it moved with its sector / the market (give the %).
 - Otherwise say plainly: "No clear reason in filings or news" and add what is
