@@ -2174,6 +2174,106 @@ class Pipeline:
             self._saved_screens(rows)
         except Exception as e:
             log.warning("saved screens failed: %s", e)
+        try:  # today's biggest gainers / losers and why
+            self.process_movers(trade_date, rows, companies, sector_of, hist)
+        except Exception as e:
+            log.warning("movers failed: %s", e)
+
+    def process_movers(self, trade_date: str, rows: List[Dict], companies: Dict[str, Dict],
+                       sector_of: Dict[str, str], hist, minutes: float = 4) -> None:
+        """meta/movers: top gainers and losers of the trading day (all stocks
+        and large & mid caps), each with a reason built only from its own
+        facts (results, concall, filings, deals, ex-dates, headlines, sector
+        and market move). Once per trading day, ~40 news reads."""
+        import csv
+        import io
+        import time as _t
+
+        import statistics
+
+        import flows as fl
+        import movers as mv
+        import prices as px
+        import requests
+        from summarize import QuotaExceeded
+
+        if not trade_date or self.state.get("moversDate") == trade_date:
+            return
+        deadline = _t.time() + minutes * 60
+        td = date.fromisoformat(trade_date)
+        day = (hist.days.get(trade_date) if hist is not None else None) or px.fetch_day(self.nse, td)
+        if not day:
+            return
+        earlier = sorted(d for d in (hist.days if hist is not None else {}) if d < trade_date)
+        since = earlier[-1] if earlier else (td - timedelta(days=3 if td.weekday() == 0 else 1)).isoformat()
+        mcap = {r["s"]: r.get("mc") for r in rows if r.get("mc")}
+        ch = mv.changes(day, self.universe, mcap)
+        if len(ch) < 500:
+            return
+        mkt = {"median": round(statistics.median(c["ch"] for c in ch.values()), 2)}
+        try:  # Nifty 50 / Smallcap 250 change from NSE's public daily index file
+            raw = self.nse.download(self.INDEX_URL.format(d=td.strftime("%d%m%Y")))
+            for r in csv.DictReader(io.StringIO(raw.decode("utf-8", "replace"))):
+                k = self.INDEX_KEYS.get((r.get("Index Name") or "").strip())
+                if k in ("n50", "sc250"):
+                    try:
+                        mkt[k] = round(float(r["Change(%)"]), 2)
+                    except (KeyError, ValueError):
+                        pass
+        except Exception as e:
+            log.info("movers: index file: %s", str(e)[:100])
+        up, down = mv.top(ch)
+        big_up, big_down = mv.top(ch, big=True)
+        syms = list(dict.fromkeys(up + down + big_up + big_down))
+        sec_moves = mv.sector_moves(ch, sector_of)
+        deals: Dict[str, List[Dict]] = {}
+        for m in sorted({trade_date[:7], since[:7]}):
+            for e in fl.unpack(self.store.get(f"flows/{m}")):
+                if e.get("s") in ch and e.get("d", "") >= since:
+                    deals.setdefault(e["s"], []).append(e)
+        session = requests.Session()
+        asks, ctx = [], {}
+        for sym in syms:
+            c, name = ch[sym], (self.universe.get(sym) or {}).get("name", sym)
+            news = (self.store.get(f"news/{sym}") or {}).get("items", [])
+            heads = []
+            if _t.time() < deadline - 60:
+                try:
+                    heads = mv.fetch_headlines(name, self.today, session)
+                except Exception as e:
+                    log.info("movers headlines %s: %s", sym, str(e)[:80])
+                _t.sleep(1.0)  # gentle on the feed
+            vx = None
+            if hist is not None:
+                ds, _, vals = hist.series(sym)
+                if ds and ds[-1] == trade_date:
+                    vx = mv.volume_multiple(vals)
+            sec = sector_of.get(sym) or ""
+            lines, src = mv.facts(sym, c, companies.get(sym) or {}, trade_date=trade_date, since=since,
+                                  news=news, deals=deals.get(sym, []), headlines=heads, sector=sec,
+                                  sector_move=sec_moves.get(sec), mkt=mkt, vx=vx)
+            ctx[sym] = (lines, src, sec, vx)
+            asks.append({"symbol": sym, "name": name, "facts": lines})
+        why: Dict[str, Dict] = {}
+        for i in range(0, len(asks), mv.BATCH):
+            try:
+                why.update(mv.explain(asks[i:i + mv.BATCH]))
+            except QuotaExceeded as e:
+                log.warning("movers: Gemini unavailable, rule-based reasons: %s", str(e)[:100])
+                break
+            except Exception as e:
+                log.warning("movers batch failed, rule-based reasons: %s", str(e)[:150])
+        items = {}
+        for sym in syms:
+            lines, src, sec, vx = ctx[sym]
+            w = why.get(sym) or mv.rule_reason(lines, ch[sym]["ch"])
+            items[sym] = mv.item(sym, ch[sym], (self.universe.get(sym) or {}).get("name", sym), sec,
+                                 sec_moves.get(sec), vx, w, src)
+        out = {"date": trade_date, "mkt": mkt, "up": [items[s] for s in up], "down": [items[s] for s in down],
+               "bigUp": [items[s] for s in big_up], "bigDown": [items[s] for s in big_down]}
+        self.store.set("meta/movers", mv.add_day(self.store.get("meta/movers"), out))
+        self.state["moversDate"] = trade_date
+        log.info("movers %s: %d stocks explained (%d by Gemini)", trade_date, len(items), len(why))
 
     OH_KEYS = ("gr", "ob", "cx", "ce", "tg", "gd", "tn", "gup", "calls12")  # = ml.OUTLOOK_KEYS
 
