@@ -2064,6 +2064,7 @@ class Pipeline:
                 if pk.is_cyclical(sector_of.get(r["s"]) or "", industry):
                     r["cyl"] = 1  # cyclical business: kept out of picks
                 r.update(pk.forward(r))  # forward growth estimate and PEG (shown for every stock)
+                r.update(pk.doubling(r))  # years to double sales / profit
                 r.update(pk.score(r, weights))
                 r.update(pk.health(r))
                 # Would the picker buy it today? (failed checks) and the management score.

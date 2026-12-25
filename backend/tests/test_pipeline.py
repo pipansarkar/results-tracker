@@ -22,7 +22,8 @@ FIX = Path(__file__).parent / "fixtures"
 # the picker's quality / durable-growth / management checks all pass.
 QUAL = {"roce": 22, "ebm": 15, "npm": 9, "lc": 30, "tn": 1, "gd": 0, "conf": 75,
         "qs": [{"rg": 20, "pg": 15}] * 4, "oip": 5, "spk": 26, "npy": 8,
-        "yrs": 6, "gyrs": 4, "r3y": 20, "pdy": 0, "mdd": 1, "qrec": 8, "liq": 5}
+        "yrs": 6, "gyrs": 4, "r3y": 20, "pdy": 0, "mdd": 1, "qrec": 8, "liq": 5,
+        "gr": 30}  # management guides 30%: on course to double sales in ~3 years
 
 def test_parse_xbrl_picks_quarter_contexts_and_converts_to_crore():
     qs = parse_xbrl((FIX / "sample_results.xml").read_bytes())
@@ -1195,7 +1196,7 @@ def test_management_outlook_drives_the_score_and_can_veto_a_pick():
     assert m == {"conf": 85, "dem": 1, "mgo": 1, "gny": 25.0}
     base = {**QUAL, "s": "A", "gs": 75, "mc": 2000, "rgt": 25, "pgt": 30, "rg": 20, "pg": 15, "ind": "Pharma"}
     upbeat = pk.parts({**base, **m, "gd": 1, "tn": 1, "cr": 85})["mgmt"]
-    gloomy = pk.parts({**base, "conf": 45, "dem": 0, "gd": 0, "tn": 0, "cr": 40})["mgmt"]
+    gloomy = pk.parts({**base, "conf": 45, "dem": 0, "gd": 0, "tn": 0, "cr": 40, "gr": None})["mgmt"]
     assert upbeat >= 90 and gloomy < 50
     assert pk.score({**base, "tn": -1, "gd": -1}) == {}        # cautious + guidance cut
     assert pk.score({**base, "conf": 25}) == {}                # very low confidence
@@ -1784,8 +1785,9 @@ def test_picker_thinks_like_your_course():
     base = pk.score(good)["mb"]
     assert pk.score({**good, "rgt": 22}) == {}                       # under 25% sales growth: not a growth story
     assert pk.score({**good, "gr": 12}) == {}                        # management guides only 12%
-    assert pk.score({**good, "gr": 12, "gup": 1})["mb"] > 0          # ...unless it just raised guidance
-    assert pk.score({**good, "gr": 15})["mb"] > 0                    # 15%+ guided is enough
+    assert pk.score({**good, "gr": 15}) == {}                        # under 20% guided: won't double in ~3 years
+    assert pk.score({**good, "gr": 30, "rgt": 26, "pgt": 12, "pg": 10}) == {}  # sales yes, profit won't double
+    assert pk.score({**good, "gr": 22})["mb"] > 0                    # 22% guided + 30% delivered: ~double
     assert pk.score({**good, "gr": 45, "gdel": -15})["mb"] > 0       # no delivery check
     assert pk.score({**good, "gr": 32, "gdel": -2})["mb"] > 0        # roughly delivered
     assert pk.score({**good, "yw": 1})["mb"] == min(100, base + pk.YOUR_WINNER_BONUS)

@@ -17,6 +17,8 @@ is 6 months old, records lessons: what the winners and losers looked like.
 """
 from __future__ import annotations
 
+import math
+
 from datetime import date
 from statistics import median
 from typing import Dict, List, Optional
@@ -44,7 +46,7 @@ MIN_W, MAX_W = 3, 60
 FLOORS = {"growth": 30.0, "visibility": 20.0, "margin": 12.0, "mgmt": 12.0}
 N_PICKS = 25
 # Bump when the picking rules change: the current month's list is then remade.
-RULES = "2026-12-11 v44 ML picker: sales 25%+ YoY, score 50+, no padding"
+RULES = "2026-12-25 v45 rules picker: must double sales and profit in ~3 years (25%+ a year each)"
 LESSON_DAYS = 180
 PART_LABELS = {"growth": "growth", "compound": "compounding", "smart": "smart-money buying",
                "undiscovered": "under-discovered", "price": "price strength", "mgmt": "management",
@@ -135,10 +137,53 @@ def forward(r: Dict) -> Dict:
     return out
 
 
+# Your aim (2026-12-25): companies that can double sales AND profit in 2-3
+# years, i.e. ~25%+ a year for both (1.25^3 = 1.95x).
+DOUBLE_BAR = 25.0
+MIN_GUIDED_FOR_DOUBLE = 20.0  # stated guidance below this: management doesn't see it
+
+
+def doubling(r: Dict) -> Dict:
+    """Expected growth a year over the next 2-3 years and years to double.
+    Sales: forward() (guidance 60%, recent growth 40%, order book / capacity).
+    Profit: half the sales path, half recent profit growth (capped at 60%, as a
+    jump off a low base doesn't repeat), +2 if margins are rising, -3 if
+    falling. {'dsc', 'dpc': % a year, 'd2s', 'd2p': years to 2x (left out if slow)}."""
+    g = r.get
+    sc = forward(r).get("fg")
+    past_p = g("pgt") if g("pgt") is not None else g("pg")
+    if sc is None or past_p is None:
+        return {}
+    mt = g("mt") or 0
+    pc = 0.5 * sc + 0.5 * max(-20.0, min(past_p, 60.0)) + (2 if mt >= 1 else -3 if mt <= -1 else 0)
+
+    def years(c):
+        return round(math.log(2) / math.log(1 + c / 100), 1) if c > 12 else None
+
+    out = {"dsc": round(sc, 1), "dpc": round(pc, 1), "d2s": years(sc), "d2p": years(pc)}
+    return {k: v for k, v in out.items() if v is not None}
+
+
+def doubles(r: Dict) -> bool:
+    """On course to double sales and profit in ~3 years. Loss-making companies
+    that are scaling up are judged on sales (profit % means nothing yet)."""
+    g = r.get
+    gr = g("gr")
+    if gr is not None and gr < MIN_GUIDED_FOR_DOUBLE:
+        return False
+    d = doubling(r)
+    if scaling_up(r) and ((g("npm") or 0) <= 0 or (g("pgt") is None and g("pg") is None)):
+        sc = d.get("dsc") if d else forward(r).get("fg")
+        return sc is not None and sc >= DOUBLE_BAR
+    return bool(d) and d["dsc"] >= DOUBLE_BAR and d["dpc"] >= DOUBLE_BAR
+
+
 def parts(r: Dict) -> Dict[str, Optional[int]]:
     g = r.get
     fwd = forward(r)
     fg, peg, pe = fwd.get("fg"), fwd.get("peg"), g("pe")
+    dbl = doubling(r)
+    path = min(dbl["dsc"], dbl["dpc"]) if dbl else fg
     gx = g("gx") or []
     smart_bits = [_band(g("pb12"), 0, 0.5), _band(g("inst6"), 0, 1), _band(g("star12"), 0, 0.5)]
     if g("nstar"):
@@ -149,8 +194,9 @@ def parts(r: Dict) -> Dict[str, Optional[int]]:
         # Profit jumping >100% on modest sales growth is mostly a recovery or
         # one-off, not growth that repeats: cap its credit.
         # Past growth (Growth Score) and the forward growth estimate, equally.
+        # Past growth (Growth Score) and how fast sales AND profit can double (the slower of the two).
         "growth": _avg([(min(g("gs"), 70) if g("gs") is not None and (g("pg") or 0) > 100 and (g("rg") or 0) < 40
-                         else g("gs")), _band(fg, 10, 40)]),
+                         else g("gs")), _band(path, 15, 45), _band(path, 15, 45)]),
         "compound": _avg([_band(g("iroce"), 10, 35), _band(g("gyrs"), 1, 6), _band(g("cc"), 0.5, 1.0),
                           _band(g("r5"), 5, 25)]),
         "smart": _avg(smart_bits),
@@ -445,6 +491,7 @@ def eligible(r: Dict, history: bool = False) -> bool:
     hard = (not g("sme")  # SME: half-yearly results don't fit the quarterly checks
             and g("gs") is not None and g("gs") >= 55 and (g("evf") or 0) == 0 and red_flags(r) <= 1
             and growing_now(r) and durable_growth(r, history) and quality_ok(r, history)
+            and (history or doubles(r))
             and not cyclical_by_numbers(r)
             and not is_holding(g("ind") or "")
             and not g("cyc") and not g("cyl") and not is_cyclical(g("sec") or "", g("ind") or "")
@@ -640,7 +687,7 @@ def choose(rows: List[Dict], key: str = "mb", n: int = N_PICKS,
     `max_industry` per industry, so one theme can't dominate the list."""
     ranked = sorted((r for r in rows if r.get(key) is not None), key=lambda r: -r[key])
     keep = ("p", "gs", "mc", "pe", "mbx", "secl", "rfl", "pgt", "rgt", "sec", "ind", "nl", "why", "p10",
-            "fg", "peg", "ebm")
+            "fg", "peg", "ebm", "dsc", "dpc", "d2s", "d2p")
     per_sec: Dict[str, int] = {}
     per_ind: Dict[str, int] = {}
     out, fresh = [], 0
